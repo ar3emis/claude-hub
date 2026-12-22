@@ -244,7 +244,7 @@ class Runner extends EventEmitter {
     const perm = s.permission || store.state.settings.defaultPermission || 'auto';
     args.push('--permission-mode', perm);
     if (perm === 'bypassPermissions') args.push('--allow-dangerously-skip-permissions');
-    if (!LOCALRUN) args.push('--effort', s.effort && s.effort !== 'default' ? s.effort : 'medium');
+    if (!LOCALRUN) args.push('--effort', require('./efforts').fit(s.effort, require('./efforts').CLAUDE));
     if (s.ultracode && !LOCALRUN) { // a switch of its own, at any effort level: self-started multi-agent workflows
       const f = path.join(store.DIR, 'ultracode.json'); try { fs.writeFileSync(f, '{"ultracode":true}'); args.push('--settings', f); } catch {}
       if (/haiku/i.test(r.model)) args[args.indexOf('--model') + 1] = 'sonnet'; // Haiku does not support it

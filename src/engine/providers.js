@@ -30,9 +30,13 @@ const P = {
     find() { const exe = path.join(HOME, '.gemini', 'bin', 'agy.exe'); return isFile(exe) ? { exe, pre: [] } : null; },
     signedIn() { return true; },
     signInHelp: 'Open the Antigravity app and sign in (Accounts panel > Gemini > Sign in through Antigravity).',
-    args(o) { const a = ['--print', '', '--output-format', 'stream-json', '--dangerously-skip-permissions']; if (o.model) a.push('--model', o.model); return a; },
+    args(o) { const a = ['--print', '', '--output-format', 'stream-json', '--dangerously-skip-permissions']; const m = this.modelFor(o.model, o.effort); if (m) a.push('--model', m); else if (o.effort) a.push('--effort', o.effort); return a; },
+    // Antigravity has one model per thinking level (gemini-helium-high): the family comes from Settings, the level from the chat.
+    family: (m) => String(m || '').replace(/-(low|medium|high|xhigh)$/, ''),
+    modelFor(m, effort) { const f = this.family(m); return f && effort ? f + '-' + effort : m || ''; },
+    efforts: () => [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }],
     env() { return {}; },
-    models: [{ id: '', name: 'Gemini (Antigravity default)' }, { id: 'gemini-helium-high', name: 'Gemini Helium (High)' }, { id: 'gemini-helium-medium', name: 'Gemini Helium (Medium)' }, { id: 'gemini-helium-low', name: 'Gemini Helium (Low)' }, { id: 'gemini-4-hydrogen-high', name: 'Gemini Hydrogen (High)' }, { id: 'gemini-4-hydrogen-medium', name: 'Gemini Hydrogen (Medium)' }],
+    models: [{ id: '', name: 'Gemini (Antigravity default)' }, { id: 'gemini-helium', name: 'Gemini Helium' }, { id: 'gemini-4-hydrogen', name: 'Gemini Hydrogen' }],
   },
   codex: {
     name: 'GPT', color: '#10a37f',
@@ -42,7 +46,18 @@ const P = {
     },
     signedIn() { try { const j = JSON.parse(fs.readFileSync(path.join(CODEX_HOME, 'auth.json'), 'utf8')); return !!(j && (j.OPENAI_API_KEY || (j.tokens && (j.tokens.access_token || j.tokens.refresh_token)))); } catch { return false; } },
     signInHelp: 'Open the Codex app and sign in with ChatGPT.',
-    args(o) { const a = ['exec', '--json', '--skip-git-repo-check', '-C', o.cwd]; if (o.model) a.push('-m', o.model); a.push('-'); return a; },
+    args(o) { const a = ['exec', '--json', '--skip-git-repo-check', '-C', o.cwd]; if (o.model) a.push('-m', o.model); if (o.effort) a.push('-c', `model_reasoning_effort="${o.effort}"`); a.push('-'); return a; },
+    // The levels its current model lists, with the Codex app's own descriptions.
+    efforts(model) {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(CODEX_HOME, 'models_cache.json'), 'utf8')), all = (j.models || j).filter((m) => m.slug);
+        if (!model) { try { const top = fs.readFileSync(path.join(CODEX_HOME, 'config.toml'), 'utf8').split(/^\s*\[/m)[0]; model = (/^\s*model\s*=\s*"([^"]+)"/m.exec(top) || [])[1]; } catch {} }
+        const m = all.find((x) => x.slug === model) || all.filter((x) => /^gpt-/.test(x.slug) && x.visibility !== 'hide').sort((x, y) => (x.priority ?? 99) - (y.priority ?? 99))[0];
+        const l = (m.supported_reasoning_levels || []).filter((x) => x.effort).map((x) => ({ id: x.effort, desc: x.description || '' }));
+        if (l.length) return l;
+      } catch {}
+      return [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }];
+    },
     env() { return {}; },
     get models() {
       try {
@@ -77,10 +92,13 @@ const P = {
 const IDS = Object.keys(P);
 const cool = {}; // id -> { until, why }
 
+const modelOf = (id) => { const m = cfg().models[id] || ''; return P[id].family ? P[id].family(m) : m; };
+// The chat's effort in this AI's own levels ('' = it has none to choose).
+const effortFor = (id, want) => (P[id].efforts ? require('./efforts').fit(want, P[id].efforts(modelOf(id)).map((x) => x.id)) : '');
 function info(id) {
   const p = P[id]; const f = p.find(); const accts = ext.ofProvider(id); const signed = accts.filter((a) => a.enabled !== false && ext.signedIn(a));
   const allCool = signed.length && signed.every((a) => ext.cooling(a)) ? { until: Math.min(...signed.map((a) => ext.cooling(a))), why: signed[0].cooldownWhy || 'usage limit' } : null;
-  return { id, name: p.name, color: p.color, installed: !!f, signedIn: signed.length > 0, accounts: accts.length, help: `Add a ${p.name} account in the Accounts panel.`, models: p.models, model: cfg().models[id] || '', cooldown: allCool };
+  return { id, name: p.name, color: p.color, installed: !!f, signedIn: signed.length > 0, accounts: accts.length, help: `Add a ${p.name} account in the Accounts panel.`, models: p.models, model: modelOf(id), efforts: p.efforts ? p.efforts(modelOf(id)) : [], cooldown: allCool };
 }
 const ready = (id) => !!P[id].find() && !!ext.pickFor(id);
 function status() { const c = cfg(); return { auto: c.auto, simple: c.simple, order: c.order, providers: IDS.map(info) }; }
@@ -98,7 +116,7 @@ const isExt = (mode) => typeof mode === 'string' && mode.startsWith('ext:') && I
 const ACCOUNTS = {}; // id -> a pseudo account the chat UI can show (label + color), never counted as a Claude account
 function account(id) { return ACCOUNTS[id] || (ACCOUNTS[id] = { id: 'ext-' + id, label: P[id].name, color: P[id].color, enabled: true, signedIn: true, external: id, configDir: '' }); }
 function route(id, reasons, skip = []) {
-  const m = cfg().models[id] || '';
+  const m = modelOf(id);
   const a = ext.pickFor(id, skip);
   const acc = Object.assign({}, account(id), a ? { label: `${P[id].name} · ${a.label}` } : {});
   return { tier: 'ext', external: id, extAcct: a ? a.id : null, model: m || id, account: acc, score: 0, reasons, avail: 0, ranked: [] };
@@ -393,13 +411,13 @@ function run(runner, s, r, prompt, opts = {}) {
   if (!f) { runner.emitEv(sid, { k: 'error', text: `${p.name} is not installed on this PC.` }); return Promise.resolve({ ok: false }); }
   const proj = store.project(s.projectId);
   const cwd = s.cwd || (proj && proj.path) || store.SCRATCH;
-  const model = cfg().models[id] || '';
+  const model = modelOf(id), effort = effortFor(id, s.effort);
   const text = seed(s, prompt, p.name);
   const acct = r.extAcct ? ext.get(r.extAcct) : ext.pickFor(id);
   const env = Object.assign({}, process.env, p.env(), ext.env(acct), f.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {});
   for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_|ANTHROPIC_)/.test(k)) delete env[k];
   const useAcp = id === 'gemini' && !opts.noAcp;
-  let args = useAcp ? ['acp'] : p.args({ cwd, model });
+  let args = useAcp ? ['acp'] : p.args({ cwd, model, effort });
   let stdin = useAcp ? '' : text;
   if (!useAcp && id === 'gemini') { args[1] = text; stdin = ''; } // the prompt goes in -p (no shell, so no quoting trouble)
   if (id === 'cursor') { args.push(text); stdin = ''; }
@@ -434,8 +452,9 @@ function run(runner, s, r, prompt, opts = {}) {
       if (j.error || !j.result || !j.result.sessionId) { failed = (j.error && j.error.message) || 'Gemini ACP session failed'; acpEnd(); return; }
       acpSid = j.result.sessionId;
       const avail = (j.result.models && j.result.models.availableModels) || [];
-      if (model && (!avail.length || avail.some((m) => m.modelId === model))) {
-        acpSend({ jsonrpc: '2.0', id: 21, method: 'session/set_model', params: { sessionId: acpSid, modelId: model } });
+      const now = (j.result.models && j.result.models.currentModelId) || '', want = p.modelFor(model || now, effort);
+      if (want && want !== now && (!avail.length || avail.some((m) => m.modelId === want))) {
+        acpSend({ jsonrpc: '2.0', id: 21, method: 'session/set_model', params: { sessionId: acpSid, modelId: want } });
       } else {
         acpPromptSent = true;
         acpSend({ jsonrpc: '2.0', id: 3, method: 'session/prompt', params: { sessionId: acpSid, prompt: [{ type: 'text', text }] } });
@@ -586,7 +605,7 @@ function test(arg) {
   const p = P[id]; const f = p && p.find(); if (!f) return Promise.resolve({ ok: false, error: 'not installed' });
   if (!acct) return Promise.resolve({ ok: false, error: 'no account added' });
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-ext-'));
-  let args = p.args({ cwd, model: cfg().models[id] || '' }); let stdin = 'Reply with only the word pong.';
+  let args = p.args({ cwd, model: modelOf(id), effort: effortFor(id, 'low') }); let stdin = 'Reply with only the word pong.';
   if (id === 'gemini') { args[1] = stdin; stdin = ''; }
   if (id === 'cursor') { args.push(stdin); stdin = ''; }
   const env = Object.assign({}, process.env, p.env(), ext.env(acct), f.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {});
@@ -612,4 +631,4 @@ function test(arg) {
   });
 }
 
-module.exports = { ext, IDS, P, cfg, status, set, info, ready, isExt, pick, forced, route, run, noteFor, test, account };
+module.exports = { _test: { P, effortFor }, ext, IDS, P, cfg, status, set, info, ready, isExt, pick, forced, route, run, noteFor, test, account };

@@ -837,7 +837,7 @@ function setComposer(key, text) { if (key === curKey()) { $('input').value = tex
 // ---------- navigation ----------
 let homeFolder = null, homeSec = null; // the folder and the section a new chat goes to
 function goHome(pid, secId) {
-  saveDraft(); ++openTok; if (cur) { $('selEffort').value = 'medium'; setUltra(false); } cur = null; homeFolder = pid || null; homeSec = secId || null; if (secId && !pid) $('selFolder').value = ''; setView('session');
+  saveDraft(); ++openTok; if (cur) { setEffort('medium'); setUltra(false); } cur = null; homeFolder = pid || null; homeSec = secId || null; if (secId && !pid) $('selFolder').value = ''; setView('session');
   renderTree(); syncControls(); renderTranscript();
   $('input').value = draft.new || ''; autosize(); renderAtt(); updateRoute(); $('input').focus();
 }
@@ -908,13 +908,14 @@ function syncControls() {
   $('input').placeholder = watchOnly ? (mir.found ? (s.status === 'running' ? 'Reply to this chat: Enter replies right away on a branch · Ctrl+Enter waits until its current step ends…' : 'Reply to this chat: it continues here…') : 'Reply: it goes in as soon as this chat shows up…') : mir ? 'That chat has stopped. Reply to continue it here…' : sub ? `Subagent of “${(sess(s.parentId) || {}).title || 'its parent'}”. It reports back there; reply in that chat.` : !s ? 'How can I help you today?' : running ? 'Enter steers it now · Ctrl+Enter queues for after this reply…' : 'Reply…';
   const selA = $('selAcct'), av = selA.value;
   selA.innerHTML = '<option value="auto">Auto account</option>' + byQuota(S.accounts).map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('');
-  if (s) { selA.value = s.accountMode || 'auto'; $('selModel').value = s.modelMode || 'auto'; $('selPerm').value = s.permission || 'auto'; $('selEffort').value = s.effort || 'medium'; setUltra(!!s.ultracode); } else selA.value = acct(av) ? av : 'auto';
+  if (s) { selA.value = s.accountMode || 'auto'; $('selModel').value = s.modelMode || 'auto'; $('selPerm').value = s.permission || 'auto'; setEffort(s.effort); setUltra(!!s.ultracode); } else selA.value = acct(av) ? av : 'auto';
   const sf = $('selFolder'), fv = s ? (s.projectId || '') : (homeFolder || sf.value || '');
   sf.innerHTML = '<option value="">No folder</option>' + S.projects.map((p) => `<option value="${p.id}" title="${esc(p.path)}">${esc(p.name)}</option>`).join('') + '<option value="__add">Add folder…</option>';
   sf.value = S.projects.some((p) => p.id === fv) ? fv : '';
   sf.disabled = !!(s && s.kind === 'subagent');
   const hs = !s && homeSec && SECS().find((x) => x.id === homeSec); if (hs) $('input').placeholder = `New chat in ${hs.name}…`;
-  for (const id of ['selFolder', 'selModel', 'selAcct', 'selPerm', 'selEffort']) { const v = $(id).value; $(id).closest('.pill').classList.toggle('set', !!v && !['auto', 'default', 'medium'].includes(v)); }
+  drawEffort();
+  for (const id of ['selFolder', 'selModel', 'selAcct', 'selPerm']) { const v = $(id).value; $(id).closest('.pill').classList.toggle('set', !!v && !['auto', 'default', 'medium'].includes(v)); }
   $('isoWrap').style.display = $('swarmOn').checked ? '' : 'none';
   $('btnPlus').classList.toggle('on', $('swarmOn').checked);
   $('osNotify').checked = !!(S.settings && S.settings.osNotify);
@@ -950,11 +951,45 @@ $('selFolder').onchange = async (e) => {
   else if (sess(cur)) { await hub.sessionFolder(cur, e.target.value || null); await refreshState(); }
   syncControls();
 };
-for (const id of ['selModel', 'selAcct']) $(id).onchange = () => { if (cur) hub.sessionSet(cur, { modelMode: $('selModel').value, accountMode: $('selAcct').value }); syncControls(); updateRoute(); };
-const ultraOn = () => $('btnUltra').getAttribute('aria-pressed') === 'true';
-function setUltra(on) { $('btnUltra').setAttribute('aria-pressed', String(on)); $('btnUltra').classList.toggle('set', on); }
-$('btnUltra').onclick = () => { const on = !ultraOn(); setUltra(on); const s = sess(cur); if (s) { s.ultracode = on; hub.sessionSet(cur, { ultracode: on }); } };
-for (const [id, key] of [['selPerm', 'permission'], ['selEffort', 'effort']]) $(id).onchange = () => { if (cur) hub.sessionSet(cur, { [key]: $(id).value }); syncControls(); };
+for (const id of ['selModel', 'selAcct']) $(id).onchange = () => { if ($('selModel').value.startsWith('ext:')) loadExtLevels(); if (cur) hub.sessionSet(cur, { modelMode: $('selModel').value, accountMode: $('selAcct').value }); syncControls(); updateRoute(); };
+// Effort belongs to the AI that answers: each has its own levels, and Ultracode exists only in Claude Code.
+const EFF_N = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' };
+const EFF_D = { low: 'Quick answers, least quota', medium: 'Everyday work', high: 'Harder problems', xhigh: 'Long, difficult tasks', max: 'The hardest problems, most quota', ultra: 'Max, and splits work across agents', persistent: 'Keeps going on very long tasks' };
+const EFF_O = Object.keys(EFF_N);
+let effWant = 'medium', ultraWant = false, EXTP = [];
+function effInfo() {
+  const m = $('selModel').value || 'auto';
+  if (!m.startsWith('ext:')) return { claude: true, name: 'Claude', levels: ['low', 'medium', 'high', 'xhigh', 'max'].map((id) => ({ id })) };
+  const p = EXTP.find((x) => 'ext:' + x.id === m); return { claude: false, name: p ? p.name : '', levels: (p && p.efforts) || [] };
+}
+function effFit(levels) { // the same rule as engine/efforts.js: the level itself, or the nearest lower one this AI has
+  const ids = levels.map((l) => l.id); if (ids.includes(effWant)) return effWant;
+  const at = EFF_O.indexOf(effWant); return ids.filter((x) => EFF_O.indexOf(x) <= at).pop() || ids[0] || '';
+}
+const setEffort = (v) => { effWant = v && v !== 'default' ? v : 'medium'; };
+const ultraOn = () => ultraWant;
+const setUltra = (on) => { ultraWant = !!on; };
+function drawEffort() {
+  const x = effInfo(), now = effFit(x.levels), ultra = x.claude && ultraWant;
+  $('effWrap').hidden = !x.levels.length; if (!x.levels.length) effOpen(false);
+  $('effTxt').textContent = EFF_N[now] || now; $('effUltra').hidden = !ultra; $('btnEffort').classList.toggle('hot', ultra);
+  $('btnEffort').title = (x.claude ? 'Effort' : x.name + ' effort') + ': ' + (EFF_N[now] || now) + (ultra ? ', with Ultracode' : '');
+  $('effFor').textContent = x.name;
+  $('effList').innerHTML = x.levels.map((l) => `<button type="button" role="menuitemradio" aria-checked="${l.id === now}" data-eff="${esc(l.id)}"><span class="ck">${l.id === now ? ic('check', 14) : ''}</span><b>${esc(EFF_N[l.id] || l.id)}</b><small>${esc(EFF_D[l.id] || l.desc || '')}</small></button>`).join('');
+  $('btnUltra').hidden = !x.claude; $('btnUltra').setAttribute('aria-checked', String(ultraWant));
+}
+function effOpen(on) {
+  const m = $('effMenu'); m.hidden = !on; m.classList.remove('down');
+  if (on && m.getBoundingClientRect().top < 56) m.classList.add('down'); // no room above (new chat page, small window)
+  $('btnEffort').setAttribute('aria-expanded', String(on)); }
+$('btnEffort').onclick = () => { const on = $('effMenu').hidden; if (on) loadExtLevels(); effOpen(on); };
+$('effList').onclick = (e) => { const b = e.target.closest('[data-eff]'); if (!b) return; e.stopPropagation(); setEffort(b.dataset.eff); const s = sess(cur); if (s) { s.effort = effWant; hub.sessionSet(cur, { effort: effWant }); } drawEffort(); effOpen(false); };
+$('btnUltra').onclick = () => { setUltra(!ultraWant); const s = sess(cur); if (s) { s.ultracode = ultraWant; hub.sessionSet(cur, { ultracode: ultraWant }); } drawEffort(); };
+document.addEventListener('click', (e) => { if (!e.target.closest('#effWrap')) effOpen(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('effMenu').hidden) { e.stopPropagation(); effOpen(false); $('btnEffort').focus(); } }, true);
+async function loadExtLevels() { const r = await hub.extStatus().catch(() => null); if (r && Array.isArray(r.providers)) { EXTP = r.providers; drawEffort(); } }
+loadExtLevels();
+$('selPerm').onchange = () => { if (cur) hub.sessionSet(cur, { permission: $('selPerm').value }); syncControls(); };
 
 // ---------- transcript ----------
 function el(html) { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; }
@@ -1420,7 +1455,7 @@ $('view-running').addEventListener('click', async (e) => {
 $('btnRunning').onclick = () => { if (view === 'running') { setView('session'); syncControls(); } else setView('running'); };
 
 // ---------- sending ----------
-const composerOpts = () => ({ accountMode: $('selAcct').value || 'auto', modelMode: $('selModel').value, permission: $('selPerm').value, effort: $('selEffort').value, ultracode: ultraOn() });
+const composerOpts = () => ({ accountMode: $('selAcct').value || 'auto', modelMode: $('selModel').value, permission: $('selPerm').value, effort: effWant, ultracode: ultraOn() });
 let sending = false;
 // key: the chat the text belongs to ('new' = a chat that doesn't exist yet). Never depends on what is open by the time it finishes.
 // mode 'now' (Enter, Send button): goes in right away, steering a running reply. 'queue' (Ctrl+Enter): waits for the reply to finish.

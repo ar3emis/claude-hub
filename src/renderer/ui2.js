@@ -627,7 +627,7 @@ async function savePromptFromBox() {
 function applyTemplate(t) {
   if (!t) return;
   goHome(t.projectId && S.projects.some((p) => p.id === t.projectId) ? t.projectId : null);
-  if (t.model) $('selModel').value = t.model; if (t.permission) $('selPerm').value = t.permission; $('selEffort').value = t.effort && t.effort !== 'default' ? t.effort : 'medium';
+  if (t.model) $('selModel').value = t.model; if (t.permission) $('selPerm').value = t.permission; setEffort(t.effort); drawEffort();
   setComposer('new', t.text || ''); syncControls(); $('input').focus();
 }
 async function templateFromChat(sid) {

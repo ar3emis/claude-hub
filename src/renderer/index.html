@@ -96,8 +96,14 @@
             <label class="pill" title="Model"><span data-i="cpu"></span><select id="selModel"><option value="auto">Auto model</option><optgroup label="Latest Claude"><option value="fable">Fable 5.2</option><option value="opus">Opus 5.6</option><option value="sonnet">Sonnet 5.6</option><option value="haiku">Haiku 5.5</option></optgroup><optgroup label="Other AIs"><option value="ext:gemini">Gemini</option><option value="ext:codex">GPT (Codex)</option><option value="ext:cursor">Cursor</option></optgroup></select></label>
             <label class="pill" title="Account"><span data-i="user"></span><select id="selAcct"></select></label>
             <label class="pill" title="Permissions"><span data-i="shield"></span><select id="selPerm"><option value="auto">Auto permissions</option><option value="acceptEdits">Accept edits</option><option value="plan">Plan only</option><option value="bypassPermissions">Bypass all</option><option value="manual">Ask (denies)</option></select></label>
-            <label class="pill" title="Thinking effort"><span data-i="gauge"></span><select id="selEffort"><option value="low">Low effort</option><option value="medium" selected>Medium effort</option><option value="high">High effort</option><option value="xhigh">Extra high effort</option><option value="max">Max effort</option></select></label>
-            <button type="button" id="btnUltra" class="pill" aria-pressed="false" title="Ultracode: Claude splits complex work across several agents by itself. Works with any effort level and uses much more quota."><i></i>Ultracode</button>
+            <div class="effWrap" id="effWrap">
+              <button type="button" id="btnEffort" class="pill set" aria-haspopup="menu" aria-expanded="false" title="Effort"><span data-i="gauge"></span><span id="effTxt">Medium</span><span class="eu" id="effUltra" hidden>Ultracode</span></button>
+              <div id="effMenu" class="menu" role="menu" hidden>
+                <div class="em-h"><b>Effort</b><span id="effFor"></span></div>
+                <div id="effList"></div>
+                <button type="button" id="btnUltra" role="switch" aria-checked="false"><span class="et">Ultracode<small>Claude splits complex work across several agents. Works with any effort and uses much more quota.</small></span><i></i></button>
+              </div>
+            </div>
             <span class="sp"></span>
             <button id="btnMic" class="icon mic" title="Dictate (Ctrl M)" data-i="mic"></button>
             <button id="btnSend" class="send" title="Send (Enter)" data-i="arrowUp"></button>

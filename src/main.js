@@ -1037,7 +1037,7 @@ async function selfTest() {
       await js("hub.sessionFolder(" + JSON.stringify(old.id) + ", " + JSON.stringify(pid) + ")"); log('old chat: folder=' + (old.projectId === pid) + ' keeps cwd=' + (old.cwd === store.SCRATCH) + ' access=' + JSON.stringify(old.addDirs));
       await js("openSession(" + JSON.stringify(old.id) + ")"); await sleep(500); log('folder box usable in a started chat: ' + await js("!$('selFolder').disabled"));
       await js("deleteSoft(" + JSON.stringify(n.id) + "); for (let i = 0; i < 5; i++) toast('other ' + i, 9000)"); await sleep(500); log('undo at top right: ' + await js("(() => { const u = document.querySelector('#toasts .undobar'); if (!u) return 'missing'; const r = u.getBoundingClientRect(); return Math.round(r.right) >= innerWidth - 40 && r.top < 300; })()"));
-      await js("$('selEffort').value='low'; $('btnUltra').click()"); await sleep(700); log('ultra saved: ' + old.ultracode + ' effort list: ' + await js("[...$('selEffort').options].map(o=>o.value).join()") + ' opts=' + await js("JSON.stringify(composerOpts())"));
+      await js("document.querySelector('[data-eff=low]').click(); $('btnUltra').click()"); await sleep(700); log('ultra saved: ' + old.ultracode + ' effort list: ' + await js("[...document.querySelectorAll('[data-eff]')].map(o=>o.dataset.eff).join()") + ' opts=' + await js("JSON.stringify(composerOpts())"));
       await shot('sectnew'); app.exit(0); return;
     }
     if (process.env.CLAUDEHUB_SELFTEST_SECT) { // one chat per repeating task, Archive, your own sections, Ctrl/Shift + click
