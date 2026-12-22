@@ -57,4 +57,4 @@ Accounts, chats and settings are in `%APPDATA%\ClaudeHub`, and sign-ins are in C
 
 ## License
 
-MIT. `src/renderer/vendor` contains PDF.js and a Word viewer under their own licenses, included there.
+MIT, see `LICENSE`. `src/renderer/vendor` contains PDF.js and a Word viewer under their own licenses, included there.
