@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: hubmedia:; media-src 'self' hubmedia: file:; font-src 'self' data:; script-src 'self' 'wasm-unsafe-eval';">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Hub</title>
+<script src="theme-init.js"></script>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="ui2.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="brand">
+      <span class="logo" data-i="spark"></span><span class="bname">Claude Hub</span><span class="sp"></span><button id="btnSideHide" class="icon sm" title="Hide the sidebar (Ctrl B)" data-i="panel"></button>
+    </div>
+    <div class="side-actions">
+      <button id="btnNew" class="newchat"><span data-i="compose"></span>New chat<kbd>Ctrl N</kbd></button>
+      <button id="btnAddProject" class="icon" title="Add a project folder" data-i="folderPlus"></button>
+    </div>
+    <nav class="nav">
+      <button id="btnHome" class="navitem" title="Home: what needs you, what is working, what finished"><span data-i="home"></span>Home<span id="homeCount" class="navcount"></span></button>
+      <button id="btnReview" class="navitem" title="Review media: videos and images your chats made"><span data-i="film"></span>Review media<span id="reviewCount" class="navcount"></span></button>
+      <button id="btnSched" class="navitem" title="Scheduled: tasks scheduled to run later or repeatedly: ask any chat to schedule one"><span data-i="clock"></span>Scheduled<span id="schedCount" class="navcount"></span></button>
+      <button id="btnRunning" class="navitem" title="Running: everything running now, who started it, and Stop / Pause"><span data-i="cpu"></span>Running<span id="runCount" class="navcount"></span></button>
+      <button id="btnFleet" class="navitem" title="Fleet: every account and what it is doing"><span data-i="grid"></span>Fleet</button>
+      <button id="btnComputers" class="navitem" title="Computers: use this hub from your other computers, or open theirs here"><span data-i="monitor"></span>Computers</button>
+      <button id="btnSettings" class="navitem" title="Settings"><span data-i="gear"></span>Settings</button>
+    </nav>
+    <div class="search"><span data-i="search"></span><input id="search" placeholder="Filter chats" spellcheck="false"><button id="btnSort" class="sortbtn" title="Sort and group chats"></button></div>
+    <div id="treeFilters" class="tree-filters" aria-label="Filter chats by status"></div>
+    <div id="tree" class="scroll"></div>
+    <div id="sideResizer"></div>
+  </aside>
+
+  <header id="topbar">
+      <button id="btnSideShow" class="icon" title="Show the sidebar (Ctrl B)" data-i="panel" hidden></button>
+      <div class="tt">
+        <input id="title" spellcheck="false" placeholder="New chat">
+        <div id="sub"></div>
+      </div>
+      <button id="btnFiles" class="slotsbtn" title="Files this chat changed" hidden><span data-i="diff"></span><span id="filesCount"></span></button>
+      <button id="btnMore" class="icon" title="Chat actions" data-i="dots" hidden></button>
+      <button id="btnPalette" class="slotsbtn" title="Search chats, messages and actions (Ctrl K)"><span data-i="search"></span><kbd>Ctrl K</kbd></button>
+      <button id="btnSlots" class="slotsbtn" title="Unreal: which project has it and who waits"><span data-i="cpu"></span>Unreal<span id="slotCount"></span></button>
+      <button id="btnStop" class="stopbtn" title="Stop the running turn"><span data-i="stop"></span>Stop</button>
+    <div id="acctDock">
+      <div id="acctPanel" hidden>
+        <div class="acct-head">
+          <b>Accounts</b><span id="acctSummary"></span>
+          <span class="sp"></span>
+          <button id="btnAddAny" class="icon sm" title="Add an account: Claude, GPT, Gemini or Cursor" data-i="plus"></button><button id="btnRefresh" class="icon sm" title="Refresh quota now" data-i="refresh"></button>
+          <button id="btnSync" class="icon sm" title="Share skills, agents, plugins, CLAUDE.md, settings and MCP servers from Account 1 to all accounts" data-i="share"></button>
+        </div>
+        <div id="acctScroll" class="scroll">
+          <div id="accts"></div>
+          <div id="extAccts"></div>
+        </div>
+      </div>
+      <button id="acctToggle" title="Accounts and quota"><span data-i="users"></span><span id="acctBtnText">Accounts</span><i id="acctDot"></i><b id="acctResetN" title="Free resets" hidden></b><span data-i="chevUp" class="chev"></span></button>
+    </div>
+      <div id="bellWrap">
+        <button id="bell" class="icon" title="Notifications"><span data-i="bell"></span><span id="bellCount" hidden></span></button>
+        <div id="notifPanel" hidden>
+          <div class="np-head"><b>Notifications</b><span class="sp"></span><label class="np-os" title="Also show Windows notifications while Claude Hub is in the background"><input type="checkbox" id="osNotify"> Windows alerts</label><button id="notifClear" class="link">Clear</button></div>
+          <div id="notifList"></div>
+        </div>
+      </div>
+  </header>
+  <main id="main">
+
+    <div id="view-session">
+      <div id="transcript" class="scroll"></div>
+      <div id="composerWrap">
+        <button id="jumpLatest" hidden title="Jump to the latest message"><span data-i="arrowDown"></span><span class="jl-t">Latest</span><span class="jl-n" hidden></span></button>
+        <div id="queueBar" hidden></div>
+        <div id="mirrorBar" class="mbar" hidden></div>
+        <div id="contBar" hidden><button id="btnCont" title="Send “continue” to this chat"></button></div>
+        <div id="composer">
+          <div id="voiceBar" hidden><span class="vdot"></span><span id="voiceText">Listening…</span><span class="sp"></span><span class="vhint">Ctrl M to finish · Esc to cancel · say “send message” to send</span></div>
+          <div id="attBar" hidden></div>
+          <textarea id="input" rows="1" placeholder="How can I help you today?"></textarea>
+          <div class="tools">
+            <div class="plusWrap">
+              <button id="btnPlus" class="icon" title="More options" data-i="plus"></button>
+              <div id="plusMenu" class="menu" hidden>
+                <button data-act="folder"><span data-i="folderPlus"></span>Add a project folder…</button>
+                <label class="mi"><input type="checkbox" id="swarmOn"><span data-i="split"></span><span>Split across accounts<small>A planner divides the goal, workers run in parallel on different accounts, an integrator merges</small></span></label>
+                <label class="mi" id="isoWrap"><input type="checkbox" id="swarmIso"><span data-i="branch"></span><span>Isolate workers in git worktrees</span></label>
+                <label class="mi"><input type="checkbox" id="openAtLogin"><span data-i="power"></span><span>Start Claude Hub with Windows<small>Opens in the background at sign-in, without taking focus</small></span></label>
+              </div>
+            </div>
+            <label class="pill" title="Project folder (optional)"><span data-i="folder"></span><select id="selFolder"></select></label>
+            <label class="pill" title="Model"><span data-i="cpu"></span><select id="selModel"><option value="auto">Auto model</option><optgroup label="Latest Claude"><option value="fable">Fable 5.2</option><option value="opus">Opus 5.6</option><option value="sonnet">Sonnet 5.6</option><option value="haiku">Haiku 5.5</option></optgroup><optgroup label="Other AIs"><option value="ext:gemini">Gemini</option><option value="ext:codex">GPT (Codex)</option><option value="ext:cursor">Cursor</option></optgroup></select></label>
+            <label class="pill" title="Account"><span data-i="user"></span><select id="selAcct"></select></label>
+            <label class="pill" title="Permissions"><span data-i="shield"></span><select id="selPerm"><option value="auto">Auto permissions</option><option value="acceptEdits">Accept edits</option><option value="plan">Plan only</option><option value="bypassPermissions">Bypass all</option><option value="manual">Ask (denies)</option></select></label>
+            <label class="pill" title="Thinking effort"><span data-i="gauge"></span><select id="selEffort"><option value="low">Low effort</option><option value="medium" selected>Medium effort</option><option value="high">High effort</option><option value="xhigh">Extra high effort</option><option value="max">Max effort</option></select></label>
+            <button type="button" id="btnUltra" class="pill" aria-pressed="false" title="Ultracode: Claude splits complex work across several agents by itself. Works with any effort level and uses much more quota."><i></i>Ultracode</button>
+            <span class="sp"></span>
+            <button id="btnMic" class="icon mic" title="Dictate (Ctrl M)" data-i="mic"></button>
+            <button id="btnSend" class="send" title="Send (Enter)" data-i="arrowUp"></button>
+          </div>
+        </div>
+        <div id="routechip"></div>
+      </div>
+      <div id="homeBelow" class="scroll"></div>
+    </div>
+    <div id="view-fleet" class="scroll" hidden></div>
+    <div id="view-running" class="scroll" hidden></div>
+    <div id="view-sched" class="scroll" hidden></div>
+    <div id="view-settings" class="scroll" hidden></div>
+    <div id="view-review" class="scroll" hidden>
+      <div class="rv-head">
+        <div id="rvStats" class="rv-stats"></div>
+        <span class="sp"></span>
+        <div class="seg" id="rvKind"><button data-k="all" class="on">All</button><button data-k="video">Videos</button><button data-k="image">Images</button></div>
+        <label class="rv-chk"><input type="checkbox" id="rvHide"> Hide reviewed</label>
+        <div class="seg" id="rvTab" title="Finished: the videos and images Claude handed over as results. Working &amp; references: drafts, frames, test renders, older versions and reference pictures."><button data-t="final" class="on">Finished</button><button data-t="work">Working &amp; references</button></div>
+        <button class="btn ghost" id="rvFold" title="Collapse or expand every chat">Collapse all</button>
+        <label class="pill"><span data-i="clock"></span><select id="rvDays"><option value="3">Last 3 days</option><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+        <div class="search rv-search"><span data-i="search"></span><input id="rvSearch" placeholder="Filter" spellcheck="false"></div>
+        <button id="rvCleanup" class="btn" hidden>Clean up media</button>
+        <button id="rvRefresh" class="icon" title="Scan again" data-i="refresh"></button>
+      </div>
+      <div id="rvBody"></div>
+    </div>
+  </main>
+  <section id="slotPane" hidden>
+    <div id="slotResizer" hidden></div>
+    <div class="sl-head">
+      <span class="sl-logo" data-i="cpu"></span><b>Unreal</b><span id="slotSummary" class="sl-sum"></span>
+      <span class="sp"></span>
+      <button id="slotRefresh" class="icon sm" title="Refresh now" data-i="refresh"></button>
+      <button id="slotDock" class="icon sm" title="Keep open beside the chat" data-i="pin"></button>
+      <button id="slotClose" class="icon sm" title="Hide" data-i="x"></button>
+    </div>
+    <div id="slotBanner" hidden></div>
+    <div id="slotList" class="scroll"></div>
+  </section>
+  <section id="rightPane" hidden></section>
+</div>
+<div id="lightbox" hidden>
+  <div class="lb-top">
+    <div class="lb-t"><div id="lbName"></div><div id="lbMeta"></div></div>
+    <span class="sp"></span>
+    <span id="lbCount"></span>
+    <button id="lbChat" class="lb-btn"><span data-i="chat"></span><span>Open chat</span></button>
+    <button id="lbReviewed" class="lb-btn"><span data-i="check"></span><span>Mark reviewed</span></button>
+    <button id="lbReveal" class="lb-btn" title="Show in folder"><span data-i="folder"></span></button>
+    <button id="lbOpen" class="lb-btn" title="Open in default app"><span data-i="ext"></span></button>
+    <button id="lbClose" class="lb-btn" title="Close (Esc)"><span data-i="x"></span></button>
+  </div>
+  <button id="lbPrev" class="lb-nav" title="Previous (Left arrow)"><span data-i="chevLeft"></span></button>
+  <div id="lbStage"></div>
+  <button id="lbNext" class="lb-nav" title="Next (Right arrow)"><span data-i="chevRight"></span></button>
+  <div class="lb-ask"><input id="lbAsk" placeholder="Ask for a change to this… it goes to the chat that made it" spellcheck="true"><button id="lbAskSend" class="send" title="Send to that chat (Enter)" data-i="arrowUp"></button></div>
+  <div class="lb-hint">← → browse · R mark reviewed and go next · C ask for a change · Space play/pause · Esc close</div>
+</div>
+<div id="palette" class="cm-back" hidden></div>
+<div id="toasts"></div>
+
+<div id="compModal" class="cm-back" hidden><div class="cm">
+  <div class="cm-h"><span data-i="monitor"></span><b>Computers</b><span class="sp"></span><button id="cmClose" class="icon" data-i="x" title="Close"></button></div>
+  <div class="cm-sec"><div class="cm-t">This computer</div>
+    <label class="cm-row"><input type="checkbox" id="cmOn"><span><b>Let my other computers use this hub</b><small>Over Tailscale only, with a pairing key. They see and drive every chat here, run on this computer's accounts.</small></span></label>
+    <div id="cmInfo" class="cm-info"></div>
+  </div>
+  <div class="cm-sec"><div class="cm-t">Other computers</div>
+    <div id="cmList" class="cm-list"></div>
+    <div class="cm-add"><input id="cmLink" placeholder="Paste the link from the other computer (http://100.x.x.x:47120/#k=…)"><button id="cmAdd" class="btn">Add</button></div>
+  </div>
+</div></div>
+<div id="askModal" class="cm-back" hidden><div class="cm sm"><div class="cm-h"><b id="amTitle"></b></div><input id="amInput"><div class="cm-f"><button id="amCancel" class="btn ghost">Cancel</button><button id="amOk" class="btn">OK</button></div></div></div>
+<dialog id="mediaCleanup">
+  <div class="mc-head"><b>Review old media</b><button class="btn" id="mcClose">Close</button></div>
+  <p>Hub working files at least seven days old. Keep anything shared, needed or uncertain. Quarantine is reversible and retains the disk space.</p>
+  <div class="mc-actions"><button class="btn" id="mcDrafts">Working files</button><button class="btn" id="mcHeld">Quarantine</button><button class="btn danger" id="mcPurge" hidden>Permanent purge</button><button class="btn" id="mcRefresh">Refresh</button></div>
+  <p id="mcWarning" hidden><strong>Irreversible deletion.</strong> Select up to five quarantined files. They will bypass the Recycle Bin and cannot be restored. Choose Quarantine to return to Restore.</p>
+  <p id="mcMessage" role="status"></p>
+  <div id="mcRows"></div>
+  <div class="mc-actions"><span id="mcTotal"></span><button class="btn" id="mcApply" disabled>Quarantine selected</button></div>
+</dialog>
+<script src="app.js"></script>
+<script src="media-cleanup.js"></script>
+<script src="ui2.js"></script>
+<script src="docview.js"></script>
+</body>
+</html>

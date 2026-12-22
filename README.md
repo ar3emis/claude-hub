@@ -1,0 +1,60 @@
+# Claude Hub
+
+A Windows desktop app that runs Claude Code chats from several signed-in accounts in one window, side by side.
+
+- Chats in sections with their own folders, pinned chats, scheduled chats, a review page for finished videos and pictures
+- **Auto** picks the account and the model for each message from the quota that is left and when it resets
+- Chats keep running while the app restarts or updates
+- Ultracode with live cards for each subagent, forks, and delegation between accounts
+- GPT (Codex app), Gemini (Antigravity) and Cursor as extra chat AIs
+- Dictation on your own computer (optional)
+
+An independent project, not made or endorsed by Anthropic. It drives the official Claude Code command line with your own sign-ins, and reads plan usage from the same service Claude Code uses. Check that your use fits the terms of each service you sign in to.
+
+## Install (Windows 11)
+
+You need Node.js, Git, the GitHub CLI and [Claude Code](https://code.claude.com/docs/en/setup). In PowerShell:
+
+```powershell
+winget install OpenJS.NodeJS.LTS
+winget install Git.Git
+winget install GitHub.cli
+irm https://claude.ai/install.ps1 | iex
+```
+
+Open a new PowerShell window, then:
+
+```powershell
+gh auth login
+gh repo clone ar3emis/claude-hub
+cd claude-hub
+node scripts/hub.js install
+```
+
+Claude Hub starts and is in the Start menu. Add your accounts with **Accounts > +**.
+
+`gh auth login` is only needed to publish changes. Without it, use `git clone https://github.com/ar3emis/claude-hub.git`.
+
+Dictation (optional, needs Python 3.10 to 3.13 and about 2 GB): `node scripts/hub.js voice`
+
+## Updates
+
+The app checks this repository every half hour, builds a new version and installs it when nobody is using the computer. This is on by default only on the repository owner's computers. Everyone else can turn it on in **Settings > More > Updates from GitHub**.
+
+## Changing the app
+
+Open a chat in the cloned folder and ask for the change, or edit it yourself. Then:
+
+```powershell
+node scripts/hub.js ship -m "What changed"
+```
+
+This gets the latest changes from GitHub, runs the tests, checks for private information, builds, pushes and installs. Only the owner can push here. Everyone else is welcome to open an issue, or a pull request from a fork.
+
+## Your data
+
+Accounts, chats and settings are in `%APPDATA%\ClaudeHub`, and sign-ins are in Claude Code's own folders in your home folder. None of it is in this repository. A check before every commit looks for logins, email addresses, home folders and the words in `%APPDATA%\ClaudeHub\private-words.txt`. Names for dictation go in `voice-words.txt` in the same folder.
+
+## License
+
+MIT. `src/renderer/vendor` contains PDF.js and a Word viewer under their own licenses, included there.

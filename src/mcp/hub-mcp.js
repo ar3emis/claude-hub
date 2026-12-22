@@ -1,0 +1,180 @@
+'use strict';
+// Minimal MCP stdio server exposing one tool, delegate_task, that asks Claude Hub to run a task on another account.
+const http = require('http');
+const PORT = process.env.HUB_PORT, TOKEN = process.env.HUB_TOKEN, PARENT = process.env.HUB_PARENT, ROLE = process.env.HUB_ROLE || '';
+// Claude Hub may be restarting (an update): wait for it before sending, instead of failing the tool call.
+const listening = () => new Promise((res) => { const c = require('net').connect({ host: '127.0.0.1', port: +PORT }); const end = (v) => { c.destroy(); res(v); }; c.once('connect', () => end(true)); c.once('error', () => end(false)); });
+async function hubUp() { for (let i = 0; i < 90 && !(await listening()); i++) await new Promise((r) => setTimeout(r, 2000)); }
+
+const TOOL = {
+  name: 'delegate_task',
+  description: 'Run an independent task in a separate Claude session on the Claude Hub account with the most free quota, and return its final report. Call several times in one message to run tasks in parallel. The delegate starts with no context: give complete, self-contained instructions and the files it owns.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      task: { type: 'string', description: 'Complete, self-contained instructions for the delegated session.' },
+      title: { type: 'string', description: 'Short name for this task (3-6 words), shown in the hub sidebar.' },
+      model: { type: 'string', enum: ['auto', 'haiku', 'sonnet', 'opus', 'fable', 'gemini', 'gpt', 'cursor'], description: 'Model: auto picks by complexity and quota. haiku/sonnet/opus/fable are the newest Claude models (Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.2). gemini, gpt (via the Codex app) and cursor run the task on another AI, for simple chores when Claude quota is short.' },
+    },
+    required: ['task'],
+  },
+};
+
+// Every chat: what was sent to the other agents it works with and what they did (status questions).
+const AGENT = {
+  name: 'agent_status',
+  description: 'Evidence for status questions ("where is it?", "did it run?", "is it done?"): the Unreal Canvas agent conversations (each one\'s last request with the time it was sent, its last reply, whether it is working, finished, was interrupted mid-step or hit a credit/limit error), which Unreal editors are open and the Unreal queue, and this chat\'s delegated tasks. Use it before answering whether something was sent or ran.',
+  inputSchema: { type: 'object', properties: {
+    agent: { type: 'string', enum: ['all', 'canvas', 'unreal', 'delegates'], description: 'What to report (default all).' },
+    days: { type: 'number', description: 'How far back to look for Canvas agent conversations (default 7).' },
+    conversation: { type: 'string', description: 'Optional: the start of one Canvas conversation id.' },
+  } },
+};
+// Every chat: deliver a request to the Unreal Canvas agent (the agent panel inside the Unreal editor) in the background.
+const AGENT_SEND = {
+  name: 'agent_send',
+  description: 'Send a request to the Unreal Canvas agent chat that the open Unreal editor\'s Canvas panel shows, the way the user would type it there, without taking focus or typing into the desktop. Use it when the user says "ask it / tell it / have the Canvas agent do X". It reports which chat got it and whether it reached the agent\'s conversation (then follow it with agent_status). If the agent is busy the request waits in the panel and goes in when its current step ends. It refuses (and sends nothing) when no editor or Canvas chat is open, the editor was started without DevTools (-cefdebug), the panel shows a different chat than "agent", the chat box holds the user\'s unsent draft, or the user is typing in the panel. Never fall back to clicking, pasting or keystrokes into the editor; tell the user what blocked it.',
+  inputSchema: { type: 'object', properties: {
+    text: { type: 'string', description: 'The request, complete and self-contained, as the user wants it delivered.' },
+    agent: { type: 'string', description: 'Optional: the start of the chat\'s title as the panel shows it. Leave it out to send to the chat that is open.' },
+    waitSeconds: { type: 'number', description: 'How long to wait for it to appear in the agent\'s conversation (default 30, max 120).' },
+    check: { type: 'boolean', description: 'true = send nothing; only report which chat the panel shows and whether a request could be delivered now.' },
+  } },
+};
+// The Manager's tools (only when this server runs for the Manager chat).
+const S = (props, req) => ({ type: 'object', properties: props, required: req || [] });
+const MTOOLS = [
+  { name: 'hub_overview', op: 'overview', description: 'Everything at a glance: the Unreal slot (holder, waiters with priority, stopped ones, Unreal log line, watchdog verdict, autopilot actions) and the 40 most recent chats with status, account, idle time and any open question.', inputSchema: S({}) },
+  { name: 'hub_chat', op: 'chat', description: 'Read the latest events of one chat (its messages, tool calls and results) to see what it is doing or why it is stuck.', inputSchema: S({ chat: { type: 'string', description: 'Chat id (Hub id or conversation id) or exact title.' }, events: { type: 'number', description: 'How many recent events (default 40).' } }, ['chat']) },
+  { name: 'hub_send', op: 'send', description: 'Send a chat an instruction as if from the user. It goes in now if the chat is idle (which also restarts a stopped chat), or right after its current step. Set account "auto" to move it to an account with quota.', inputSchema: S({ chat: { type: 'string' }, text: { type: 'string', description: 'Short, concrete instruction: what is wrong and exactly what to do.' }, account: { type: 'string', description: 'Optional: "auto" or an account label.' } }, ['chat', 'text']) },
+  { name: 'hub_stop', op: 'stop', description: 'Stop a chat that is running in a loop or doing the wrong thing (it keeps its history; hub_send continues it).', inputSchema: S({ chat: { type: 'string' } }, ['chat']) },
+  { name: 'slot_act', op: 'slot', description: 'Act on the Unreal queue. pause: skip a waiter, or for the holder save and close its Unreal so the next one runs (it keeps its place). resume: undo pause. remove: take an entry out. order: put owners first in this order. only: Unreal goes to nobody but the chats in "order" (chat ids or titles) until they are finished; an empty list ends it. kick: tidy the queue and reopen a resumed editor.', inputSchema: S({ op: { type: 'string', enum: ['pause', 'resume', 'remove', 'order', 'only', 'kick'] }, owner: { type: 'string', description: 'Slot owner name from hub_overview.' }, order: { type: 'array', items: { type: 'string' }, description: 'For order: owner names, first goes next.' } }, ['op']) },
+  { name: 'video_sheet', op: 'video_sheet', description: 'Make a contact sheet of 16 frames evenly across a video, each stamped with its time, and return its path. Read that image to review the video.', inputSchema: S({ path: { type: 'string' } }, ['path']) },
+  { name: 'video_verdict', op: 'video_verdict', description: 'Record your review of a video: "ok" or "fix" with notes. Shown to the user in Review media.', inputSchema: S({ path: { type: 'string' }, verdict: { type: 'string', enum: ['ok', 'fix'] }, notes: { type: 'string' } }, ['path', 'verdict']) },
+  { name: 'lesson_list', op: 'lesson_list', description: 'The current lessons list that every chat gets in its instructions.', inputSchema: S({}) },
+  { name: 'lesson_add', op: 'lesson_add', description: 'Add one short, general rule learned from a user correction (what to always/never do and why).', inputSchema: S({ lesson: { type: 'string' } }, ['lesson']) },
+  { name: 'lesson_set', op: 'lesson_set', description: 'Replace the whole lessons list (to merge, reword or remove rules). One rule per line starting with "- ".', inputSchema: S({ text: { type: 'string' } }, ['text']) },
+  { name: 'hub_notify', op: 'notify', description: 'Ask the user for a decision only they can make. Use rarely.', inputSchema: S({ text: { type: 'string' } }, ['text']) },
+];
+function mcall(op, args) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify({ parent: PARENT, op, args });
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/manager', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
+    });
+    req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
+    req.end(body);
+  });
+}
+
+function post(p, obj) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify(obj);
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
+    });
+    req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
+    req.end(body);
+  });
+}
+// Every chat (task chats too): a picture from GPT, through the user's own ChatGPT account.
+const IMAGE = {
+  name: 'generate_image',
+  description: 'Make a picture with GPT image generation through the user\'s own ChatGPT account (no key needed), or with Gemini through the Antigravity app (engine). Use it when the user asks for an image, illustration, concept art, icon, texture, background or an edit/restyle of an existing picture "with GPT" / "with ChatGPT", or needs a raster picture you cannot draw yourself. Takes 1-3 minutes. Pass reference_images to edit or restyle existing pictures and say what must stay the same. The result is the saved file path plus a small preview: look at the preview, and if it misses the request call again with a corrected prompt before showing it. Then give the user the full path in your reply so the picture shows in the chat. Image models misspell words and warp logos: add real lettering and logos yourself afterwards. One call makes one picture and the account has a usage limit, so do not make variations nobody asked for; if the tool says the limit is reached, tell the user when it resets instead of retrying. When the Codex app route is at its limit the Hub uses the ChatGPT website in the user\'s browser instead (a few minutes; it leaves a chat in that ChatGPT account\'s history).',
+  inputSchema: { type: 'object', properties: {
+    prompt: { type: 'string', description: 'What the picture shows: subject, setting, style, lighting, composition, colours. Complete and specific.' },
+    reference_images: { type: 'array', items: { type: 'string' }, description: 'Optional: full paths of up to 4 PNG/JPG/WEBP files to edit, restyle or take the look from.' },
+    size: { type: 'string', description: 'square (1024x1024), landscape (1536x1024), portrait (1024x1536), wide (16:9) or tall (9:16). Default: GPT chooses.' },
+    save_to: { type: 'string', description: 'Optional: full path of the file or folder to save into (for example the project\'s art folder). Default: Claude Hub\'s pictures folder.' },
+    name: { type: 'string', description: 'Optional short file name, without extension.' },
+    engine: { type: 'string', enum: ['auto', 'gpt', 'gemini'], description: 'Optional: which AI makes it. auto (default): GPT through the Codex app, then Gemini (Antigravity), then the ChatGPT website. Use gemini when the user asks for Gemini.' },
+  }, required: ['prompt'] },
+};
+// Scheduling tools: every chat gets these.
+const STOOLS = [
+  { name: 'schedule_task', op: 'add', description: 'Schedule a task to run later or repeatedly in Claude Hub (a new chat starts at the time and does the work). Use it whenever the user asks for something "at 3pm", "tomorrow", "every weekday morning", "every 2 hours" and so on. Times are the computer\'s LOCAL time.', inputSchema: { type: 'object', properties: {
+    title: { type: 'string', description: 'Short name, 3-6 words.' },
+    prompt: { type: 'string', description: 'Complete, self-contained instructions for the chat that will run it: goal, files/folders, what done looks like. It has no memory of the current conversation.' },
+    schedule: { type: 'object', description: 'When. {"kind":"once","at":"2026-12-16T15:00"} (local date-time) | {"kind":"every","minutes":120} (at least 5) | {"kind":"daily","time":"09:00","days":["mon","tue","wed","thu","fri"]} (days optional = every day).', properties: { kind: { type: 'string', enum: ['once', 'every', 'daily'] }, at: { type: 'string' }, minutes: { type: 'number' }, time: { type: 'string' }, days: { type: 'array', items: { type: 'string' } } }, required: ['kind'] },
+    target: { type: 'string', enum: ['new_chat', 'this_chat'], description: 'new_chat (default) starts a fresh chat per run; this_chat continues the current chat each time.' },
+    model: { type: 'string', enum: ['auto', 'haiku', 'sonnet', 'opus', 'fable'] },
+  }, required: ['prompt', 'schedule'] } },
+  { name: 'list_schedules', op: 'list', description: 'List the scheduled tasks (id, title, when, next run, enabled).', inputSchema: { type: 'object', properties: {} } },
+  { name: 'cancel_schedule', op: 'cancel', description: 'Remove a scheduled task by id or exact title.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+];
+function scall(op, args) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify({ parent: PARENT, op, args });
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/schedule', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
+    });
+    req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
+    req.end(body);
+  });
+}
+
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
+
+function delegate(args) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify({ parent: PARENT, task: args.task, title: args.title, model: args.model });
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/delegate', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      let out = ''; res.on('data', (d) => (out += d));
+      res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
+    });
+    req.on('error', (e) => resolve({ error: `Claude Hub restarted or is not reachable (${e.message}). If the task had started it goes on in its own chat: check with agent_status before doing it yourself.` }));
+    req.end(body);
+  });
+}
+
+async function handle(m) {
+  const { id, method, params } = m;
+  if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'claude-hub', version: '1.0.0' } } });
+  if (method === 'tools/call') await hubUp();
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t)] } });
+  if (method === 'tools/call' && params && STOOLS.some((t) => t.name === params.name)) {
+    const a = params.arguments || {}; if (params.name === 'schedule_task' && a.target === 'new_chat') a.target = 'new';
+    const r = await scall(STOOLS.find((t) => t.name === params.name).op, a);
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });
+  }
+  if (method === 'tools/call' && params && params.name === 'generate_image') {
+    const r = await post('/image', { parent: PARENT, args: params.arguments || {} });
+    if (r.error) return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: r.error }], isError: true } });
+    const text = `Saved: ${(r.files || []).join('\n')}${r.pixels ? `\nSize: ${r.pixels}` : ''}\nMade by ${r.model} in ${r.seconds} s.${r.note ? `\nNote: ${r.note}` : ''}\nA preview follows. Check it against the request, then give the user the full path.`;
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }].concat(r.preview ? [{ type: 'image', data: r.preview, mimeType: 'image/jpeg' }] : []) } });
+  }
+  if (method === 'tools/call' && params && params.name === 'agent_status') {
+    const r = await post('/agents', { parent: PARENT, args: params.arguments || {} });
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });
+  }
+  if (method === 'tools/call' && params && params.name === 'agent_send') {
+    const r = await post('/agent-send', { parent: PARENT, args: params.arguments || {} });
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!(r.error || r.ok === false) } });
+  }
+  if (method === 'tools/call' && ROLE === 'manager' && params && MTOOLS.some((t) => t.name === params.name)) {
+    const r = await mcall(MTOOLS.find((t) => t.name === params.name).op, params.arguments || {});
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });
+  }
+  if (method === 'tools/call' && ROLE === 'task') return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'This tool is not available in a task chat.' }], isError: true } });
+  if (method === 'tools/call') {
+    if (!params || params.name !== 'delegate_task') return send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'unknown tool' } });
+    const r = await delegate(params.arguments || {});
+    const text = r.error ? `Delegation failed: ${r.error}` : `[${r.session} — ran on ${r.account}, ${r.model}${r.ok ? '' : ', ended with errors'}]\n\n${r.result}`;
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: !!r.error } });
+  }
+  if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
+  if (id !== undefined) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'method not found' } });
+}
+
+let buf = '';
+process.stdin.on('data', (d) => {
+  buf += d.toString('utf8');
+  let i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+    if (!line) continue;
+    let m; try { m = JSON.parse(line); } catch { continue; }
+    handle(m);
+  }
+});
+process.stdin.on('end', () => process.exit(0));

@@ -1,0 +1,62 @@
+{
+  "name": "claude-hub",
+  "productName": "Claude Hub",
+  "version": "1.2.15",
+  "description": "One app for all your Claude accounts: shared projects, auto-routing by task and quota, live sessions, forks and swarms.",
+  "author": "ar3emis",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node scripts/hub.js test",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "test:live": "node test/smoke.js",
+    "ship": "node scripts/hub.js ship"
+  },
+  "devDependencies": {
+    "electron": "^45.3.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "local.private.claudehub",
+    "productName": "Claude Hub",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "src/mcp/**",
+      "src/voice/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Claude Hub",
+      "runAfterFinish": false,
+      "artifactName": "ClaudeHub-Setup-x64.exe"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ar3emis/claude-hub.git"
+  },
+  "homepage": "https://github.com/ar3emis/claude-hub"
+}

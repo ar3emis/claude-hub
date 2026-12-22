@@ -1,0 +1,124 @@
+/* theme.css: the colour themes (2026-12-16). Loaded last, so :root here wins over style.css.
+   A theme sets only variables. --acc-rgb / --ov are space separated channels, used as rgb(var(--acc-rgb) / .3).
+   --ov is the colour of a "lift" on a surface: white on dark themes, a deep tint on light ones. */
+:root,html[data-theme="sky"]{
+  --bg:#0d1a1f; --side:#09151a; --card2:#12252c; --card:var(--card2); --pop:#162c34; --code:#0a161b; --codefg:#dcefee;
+  --ov:226 250 250; --hover:rgb(var(--ov)/.055); --sel:rgb(var(--ov)/.09);
+  --line:rgb(var(--ov)/.075); --line2:rgb(var(--ov)/.135);
+  --fg:#ecf7f6; --fg2:#c5dddd; --mdfg:#e4f1f0; --mut:#8badae; --mut2:#608286;
+  --acc:#45d0c4; --acc2:#33b8ae; --acc-rgb:69 208 196; --accbg:rgb(var(--acc-rgb)/.14);
+  --acc2-rgb:86 190 245;
+  --accgrad:linear-gradient(135deg,#56c4f6,#42dba2); --onacc:#04242a;
+  --ok:#7fe3a4; --err:#ff8e7e; --warn:#f1c76c; --warn-rgb:241 199 108; --link:#7ec9ff; --icode:#bdeee9;
+  --bub1:#1a343c; --bub2:#162c34; --cmp1:#16303a; --cmp2:#122830;
+  --glow:.085; --glow2:.07; --shadow:0 1px 0 rgb(var(--ov)/.05) inset,0 18px 48px -12px rgba(0,0,0,.6);
+  --tb-sym:#9fc2c4; color-scheme:dark;
+}
+html[data-theme="lagoon"]{
+  --bg:#0b1a16; --side:#07130f; --card2:#10261f; --pop:#14302a; --code:#08140f; --codefg:#d9f1e7;
+  --ov:222 252 238; --fg:#eaf8f1; --fg2:#c1e0d1; --mdfg:#e1f3ea; --mut:#86ae9c; --mut2:#5d8372;
+  --acc:#38d9a0; --acc2:#27bf89; --acc-rgb:56 217 160; --acc2-rgb:45 190 214;
+  --accgrad:linear-gradient(135deg,#34dca0,#35c4dc); --onacc:#032419;
+  --ok:#8be8a8; --link:#7fd0ff; --icode:#c3f0db; --bub1:#173a30; --bub2:#133127; --cmp1:#143429; --cmp2:#102b22;
+  --glow:.09; --glow2:.07; --tb-sym:#9cc4b3;
+}
+html[data-theme="ocean"]{
+  --bg:#0c1624; --side:#08111d; --card2:#111f33; --pop:#15263d; --code:#09121f; --codefg:#dbe8f8;
+  --ov:224 238 255; --fg:#eaf2fc; --fg2:#c3d4ea; --mdfg:#e2ecf8; --mut:#8aa3c0; --mut2:#5f7a99;
+  --acc:#5cb2ff; --acc2:#3f98ec; --acc-rgb:92 178 255; --acc2-rgb:70 224 208;
+  --accgrad:linear-gradient(135deg,#5db0ff,#46dfd0); --onacc:#031a33;
+  --ok:#7fe3b4; --link:#8cc6ff; --icode:#c9e0ff; --bub1:#1a3050; --bub2:#152842; --cmp1:#15294a; --cmp2:#112140;
+  --glow:.09; --glow2:.07; --tb-sym:#9db6d4;
+}
+html[data-theme="forest"]{
+  --bg:#0e1a12; --side:#09130c; --card2:#13271a; --pop:#172e1f; --code:#09140d; --codefg:#dff0e1;
+  --ov:230 252 232; --fg:#edf8ee; --fg2:#c8e0cb; --mdfg:#e5f2e7; --mut:#8fae94; --mut2:#648569;
+  --acc:#7fe08a; --acc2:#62c96f; --acc-rgb:127 224 138; --acc2-rgb:196 232 106;
+  --accgrad:linear-gradient(135deg,#6edc8f,#bde86a); --onacc:#082210;
+  --ok:#a2eaa9; --link:#86d2ff; --icode:#d3f1cc; --bub1:#1b3822; --bub2:#162f1c; --cmp1:#173020; --cmp2:#122818;
+  --glow:.085; --glow2:.06; --tb-sym:#a0c4a5;
+}
+html[data-theme="mint"]{
+  --bg:#f2faf9; --side:#e6f3f1; --card2:#ffffff; --pop:#ffffff; --code:#e9f3f1; --codefg:#17302f;
+  --ov:14 70 66; --hover:rgb(var(--ov)/.06); --sel:rgb(var(--ov)/.1);
+  --line:rgb(var(--ov)/.1); --line2:rgb(var(--ov)/.18);
+  --fg:#10302f; --fg2:#2c4f4e; --mdfg:#173836; --mut:#3d5c5f; --mut2:#4f7174;
+  --acc:#0b9f97; --acc2:#08847d; --acc-rgb:11 159 151; --acc2-rgb:34 170 120;
+  --accgrad:linear-gradient(135deg,#1aa6e2,#12b87a); --onacc:#ffffff;
+  --ok:#14915a; --err:#d4452f; --warn:#a96d00; --warn-rgb:169 109 0; --link:#0b6fb8; --icode:#0b6c66;
+  --bub1:#dff2ef; --bub2:#d3ece8; --cmp1:#ffffff; --cmp2:#f7fcfb;
+  --glow:.09; --glow2:.07; --shadow:0 1px 0 rgba(255,255,255,.8) inset,0 18px 40px -16px rgba(16,70,66,.25);
+  --tb-sym:#4a6b6e; color-scheme:light;
+}
+html[data-theme="classic"]{
+  --bg:#181715; --side:#121110; --card2:#1d1c1a; --pop:#201f1d; --code:#121110; --codefg:#e9e6df;
+  --ov:255 255 255; --fg:#f1efe9; --fg2:#d2cfc7; --mdfg:#ebe8e1; --mut:#9a968c; --mut2:#6f6c65;
+  --acc:#e2805c; --acc2:#cf6c48; --acc-rgb:226 128 92; --acc2-rgb:216 108 69;
+  --accgrad:linear-gradient(135deg,#ec926d,#d86c45); --onacc:#ffffff;
+  --ok:#7fcf98; --err:#f0806f; --warn:#e9bd6a; --warn-rgb:233 189 106; --link:#93bcff; --icode:#f3cdbd;
+  --bub1:#2a2926; --bub2:#252422; --cmp1:#252422; --cmp2:#21201e;
+  --glow:.05; --glow2:.03; --tb-sym:#a9a59b;
+}
+
+/* the page glow follows the accent */
+/* (kept away from the top edge, so the top bar and the native window buttons are exactly the page colour) */
+body{background:radial-gradient(1000px 560px at 80% 66%,rgb(var(--acc-rgb)/var(--glow)),transparent 64%),radial-gradient(800px 560px at -4% 104%,rgb(var(--acc2-rgb,var(--acc-rgb))/var(--glow2)),transparent 62%),var(--bg)}
+#topbar{background:transparent;backdrop-filter:none}
+.rv-head{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+::selection{background:rgb(var(--acc-rgb)/.35)}
+:focus-visible{outline-color:rgb(var(--acc-rgb)/.6)}
+
+/* a light theme: the few places that assumed a dark page */
+html[data-theme="mint"] .dv .a{background:rgba(20,145,90,.12);color:#0e6a42}
+html[data-theme="mint"] .dv .d{background:rgba(212,69,47,.1);color:#a8321f}
+html[data-theme="mint"] .dv .c{color:#6a8587}
+html[data-theme="mint"] .fc-h .fs .a{color:#14915a}html[data-theme="mint"] .fc-h .fs .d{color:#d4452f}
+html[data-theme="mint"] body:not(.pane-dock) #slotPane,html[data-theme="mint"] body:not(.pane-dock) #rightPane{box-shadow:-28px 0 50px -26px rgba(16,70,66,.3)}
+html[data-theme="mint"] .send{box-shadow:0 8px 18px -8px rgba(16,150,140,.55)}
+html[data-theme="mint"] .msg.user .bub{box-shadow:0 6px 18px -14px rgba(16,70,66,.35)}
+html[data-theme="mint"] ::-webkit-scrollbar-thumb{background:rgba(16,70,66,.2)}
+html[data-theme="mint"] #composer{box-shadow:0 1px 0 rgba(255,255,255,.9) inset,0 22px 50px -26px rgba(16,70,66,.35)}
+html[data-theme="mint"] .codeblk,html[data-theme="mint"] .codeblk pre{background:var(--code)}
+html[data-theme="mint"] .tgroup{background:rgba(255,255,255,.58);border-color:rgb(var(--ov)/.12)}
+html[data-theme="mint"] .tgroup>.sec{background:rgb(var(--ov)/.048);border-bottom-color:rgb(var(--ov)/.09)}
+html[data-theme="mint"] .tgroup>.sec:hover{background:rgb(var(--ov)/.09)}
+html[data-theme="mint"] .tgroup>.sec .cnt{background:rgb(var(--ov)/.085);color:var(--fg2)}
+html[data-theme="mint"] .tgroup>.sec.schedsec .sico{color:#1d6fb8;background:rgba(29,111,184,.12)}
+html[data-theme="mint"] .tgroup>.sec.schedsec .nm{color:#1d6fb8}
+
+/* theme picker (Settings > Appearance) */
+.thm{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;padding:12px 14px 14px;border-bottom:1px solid var(--line)}
+.thm button{display:flex;flex-direction:column;gap:7px;align-items:stretch;padding:7px;border-radius:12px;border:1px solid var(--line);background:rgb(var(--ov)/.02);text-align:left;color:var(--fg2);font-size:12.5px;font-weight:550;transition:border-color .15s,background .15s,transform .15s}
+.thm button:hover{background:var(--hover);transform:translateY(-1px)}
+.thm button.on{border-color:var(--acc);box-shadow:0 0 0 3px rgb(var(--acc-rgb)/.18);color:var(--fg)}
+.thm .sw{position:relative;height:46px;border-radius:8px;overflow:hidden;border:1px solid rgba(128,128,128,.25)}
+.thm .sw i{position:absolute;display:block}
+.thm .sw .sb{left:0;top:0;bottom:0;width:26%}
+.thm .sw .ln{left:32%;top:9px;height:6px;width:46%;border-radius:3px;opacity:.9}
+.thm .sw .ln2{left:32%;top:20px;height:5px;width:32%;border-radius:3px;opacity:.45}
+.thm .sw .ac{left:32%;bottom:8px;height:11px;width:58%;border-radius:6px}
+.thm .nm{display:flex;align-items:center;gap:6px;padding:0 2px}
+.thm .nm small{margin-left:auto;font-size:10.5px;font-weight:500;color:var(--mut2)}
+
+/* Theme-aware fixes for parts that carried fixed dark colours (2026-12-21): they read as muddy dark blocks on the light theme. */
+.send.stop{background:var(--accgrad);color:var(--onacc);box-shadow:0 0 0 3px rgb(var(--acc-rgb)/.22),0 8px 18px -8px rgb(var(--acc-rgb)/.8)}
+.send.stop:hover{filter:brightness(1.07)}
+.send.stop svg,.send.stop i{color:var(--onacc);fill:currentColor}
+.send:disabled{background:rgb(var(--ov)/.09);color:var(--mut2);box-shadow:none}
+.md code{background:rgb(var(--ov)/.1)}
+#planCard .pc-bar{background:rgb(var(--ov)/.14)}
+.mbar .mb-btn{background:rgb(var(--ov)/.08);color:var(--fg)}
+.mbar .mb-btn:hover{background:rgb(var(--ov)/.15)}
+#attBar .att{background:rgb(var(--ov)/.06)}
+.st i{background:var(--mut2)}
+.cm-dot{background:var(--mut2)}
+#planCard li.completed .pc-i,.planin li.completed .pc-i{background-color:var(--mut2)}
+.mg-h select option{background:var(--pop);color:var(--fg)}
+.th .novthumb,.minline .mi.video .vplay .vp-none{background:rgb(var(--ov)/.08)}
+/* Light theme: these colours were picked for dark backgrounds and faded into the light one (2026-12-22) */
+html[data-theme="mint"] .undobar button,html[data-theme="mint"] .sl-auto b{color:#a8481f}
+html[data-theme="mint"] .rtag{color:#1d6fb8;background:rgba(29,111,184,.12)}
+html[data-theme="mint"] .sln-n{color:#855400}
+html[data-theme="mint"] .slw:first-of-type.s-waiting .slw-n{color:#24519e;background:rgba(60,110,200,.14)}
+html[data-theme="mint"] .tl .tb pre{border-color:rgb(var(--ov)/.16)}
+html[data-theme="mint"] .tl .tb pre.add{color:#0c6440}html[data-theme="mint"] .tl .tb pre.del{color:#a8321f}

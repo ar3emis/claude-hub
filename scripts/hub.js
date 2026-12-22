@@ -1,0 +1,183 @@
+'use strict';
+// Everything around the code: install, test, publish and stay up to date.
+//   node scripts/hub.js install          first time on a computer: build, install, start (also: reinstall this folder)
+//   node scripts/hub.js ship -m "what"   after a change: get GitHub's changes, test, leak check, build, push, install here
+//   node scripts/hub.js sync             get GitHub's changes, test and build them (the Hub runs this by itself)
+//   node scripts/hub.js swap             put the last build in place and restart the Hub (Claude chats keep running)
+//   node scripts/hub.js voice            optional: Python packages and speech models for dictation
+//   node scripts/hub.js test | check | status
+const fs = require('fs'), os = require('os'), path = require('path'), cp = require('child_process'), crypto = require('crypto');
+const ROOT = path.join(__dirname, '..'), WIN = process.platform === 'win32';
+const DATA = process.env.CLAUDEHUB_DATA || path.join(process.env.APPDATA || os.homedir(), 'ClaudeHub');
+const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock'), LOG = path.join(DATA, 'update.log');
+const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
+const APP = 'Claude Hub.exe';
+// Offline tests: throwaway data folders, no account and no quota used.
+const TESTS = ['refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+
+const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+const info = () => readJson(INFO);
+function setInfo(patch) { fs.mkdirSync(DATA, { recursive: true }); const j = Object.assign(info(), patch); fs.writeFileSync(INFO + '.tmp', JSON.stringify(j, null, 2)); fs.renameSync(INFO + '.tmp', INFO); return j; }
+function run(cmd, args, o) {
+  const r = cp.spawnSync(cmd, args, Object.assign({ cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28 }, o));
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`${cmd} ${args.slice(0, 3).join(' ')} failed: ${String(r.stderr || r.stdout || '').trim().slice(-1500)}`);
+  return String(r.stdout || '').trim();
+}
+const git = (...a) => run('git', a, { env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }) });
+const quiet = (f, d) => { try { return f(); } catch { return d; } };
+const npm = (...a) => run(WIN ? 'cmd.exe' : 'npm', WIN ? ['/d', '/s', '/c', 'npm', ...a] : a);
+const head = () => git('rev-parse', 'HEAD');
+const dirty = () => git('status', '--porcelain') !== '';
+
+async function locked(fn) { // one install, ship or sync at a time
+  fs.mkdirSync(DATA, { recursive: true });
+  for (let i = 0; ; i++) {
+    try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); break; } catch {
+      const pid = +quiet(() => fs.readFileSync(LOCK, 'utf8'), 0);
+      const alive = pid && quiet(() => (process.kill(pid, 0), true), false);
+      if (!alive) { quiet(() => fs.unlinkSync(LOCK)); continue; }
+      if (i > 150) throw new Error('another update is still running');
+      await sleep(2000);
+    }
+  }
+  try { return await fn(); } finally { quiet(() => fs.unlinkSync(LOCK)); }
+}
+
+// This folder's git: the leak check before each commit, and a public identity without an email address.
+function setupGit() {
+  if (!fs.existsSync(path.join(ROOT, '.git'))) return false;
+  git('config', 'core.hooksPath', '.githooks');
+  const me = quiet(() => JSON.parse(run('gh', ['api', 'user'])), null);
+  if (me && me.login) { git('config', 'user.name', me.login); git('config', 'user.email', `${me.id}+${me.login}@users.noreply.github.com`); }
+  const owner = (/github\.com[/:]([^/]+)\//.exec(quiet(() => git('remote', 'get-url', 'origin'), '')) || [])[1];
+  return !!(me && owner && me.login.toLowerCase() === owner.toLowerCase());
+}
+function deps() {
+  const want = crypto.createHash('sha1').update(fs.readFileSync(path.join(ROOT, 'package-lock.json'))).digest('hex');
+  const mark = path.join(ROOT, 'node_modules', '.hub-lock');
+  if (quiet(() => fs.readFileSync(mark, 'utf8'), '') === want) return;
+  say('Installing packages...'); npm('ci', '--no-audit', '--no-fund'); fs.writeFileSync(mark, want);
+}
+async function test() {
+  say(`Running ${TESTS.length} tests...`);
+  const bad = [], left = TESTS.slice();
+  const one = (t) => new Promise((res) => cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, windowsHide: true, timeout: 180e3, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push(`${t}: ${String(err || out || e.message).trim().slice(-600)}`); res(); }));
+  await Promise.all(Array.from({ length: 6 }, async () => { while (left.length) await one(left.shift()); }));
+  if (bad.length) throw new Error('Tests failed:\n' + bad.join('\n---\n'));
+  say('Tests passed.');
+}
+function build() {
+  let out = 'dist-hub';
+  try { fs.rmSync(path.join(ROOT, out), { recursive: true, force: true }); } catch { out = 'dist-hub-' + Date.now(); } // in use: build beside it
+  say('Building...');
+  run(process.execPath, [path.join(ROOT, 'node_modules', 'electron-builder', 'cli.js'), '--win', 'dir', '--x64', '--publish', 'never', `--config.directories.output=${out}`]);
+  const dir = path.join(ROOT, out, 'win-unpacked');
+  const asar = require(path.join(ROOT, 'node_modules', '@electron', 'asar')); const f = path.join(dir, 'resources', 'app.asar');
+  (function same(d) { // the build holds exactly this source
+    for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
+      const r = path.join(d, e.name); if (e.isDirectory()) { same(r); continue; }
+      if (!asar.extractFile(f, r).equals(fs.readFileSync(path.join(ROOT, r)))) throw new Error('the build differs from the source: ' + r);
+    }
+  })('src');
+  setInfo({ dir: ROOT, build: dir, buildCommit: quiet(head, '') });
+}
+
+const ps = (script) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]);
+const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const running = () => quiet(() => run('tasklist', ['/FI', `IMAGENAME eq ${APP}`, '/NH']).includes(APP), false);
+function target() { // where the Hub is installed on this computer
+  const known = info().exe; if (known && fs.existsSync(known)) return path.dirname(known);
+  const old = quiet(() => fs.readdirSync(PROGRAMS), []).filter((d) => /^app(-|$)/.test(d) && fs.existsSync(path.join(PROGRAMS, d, APP))).sort((a, b) => fs.statSync(path.join(PROGRAMS, b)).mtimeMs - fs.statSync(path.join(PROGRAMS, a)).mtimeMs)[0];
+  return path.join(PROGRAMS, old || 'app');
+}
+// Started apart from the Hub and from any chat, because it restarts the Hub.
+function swapLater() {
+  const line = `${path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe')} --headless "${process.execPath}" "${__filename}" swap`;
+  const r = ps(`(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=${q(line)}}).ReturnValue`);
+  if (r !== '0') throw new Error('could not start the installer (' + r + ')');
+}
+async function swap(first) {
+  const j = info(), to = target(), res = path.join(to, 'resources'), from = j.build;
+  if (!from || !fs.existsSync(path.join(from, 'resources', 'app.asar'))) throw new Error('there is no build to install');
+  if (!first) await sleep(8000); // lets the chat or window that asked finish its line
+  const was = running();
+  for (let i = 0; i < 30 && running(); i++) { quiet(() => run('taskkill', ['/F', '/IM', APP])); await sleep(1000); }
+  if (running()) throw new Error('Claude Hub did not close');
+  const engine = (d) => quiet(() => crypto.createHash('sha1').update(fs.readFileSync(path.join(d, 'v8_context_snapshot.bin'))).digest('hex'), '');
+  const asar = path.join(res, 'app.asar'), prev = path.join(DATA, 'previous-build');
+  const full = engine(from) !== engine(to);
+  const put = async (src, dst) => { for (let i = 0; ; i++) { try { fs.cpSync(src, dst, { recursive: true, force: true }); return; } catch (e) { if (i > 15) throw e; await sleep(1000); } } };
+  if (!full) { fs.rmSync(prev, { recursive: true, force: true }); fs.mkdirSync(prev, { recursive: true }); for (const n of ['app.asar', 'app.asar.unpacked']) if (fs.existsSync(path.join(res, n))) await put(path.join(res, n), path.join(prev, n)); }
+  if (full) await put(from, to); else for (const n of ['app.asar', 'app.asar.unpacked']) await put(path.join(from, 'resources', n), path.join(res, n));
+  const exe = path.join(to, APP);
+  setInfo({ exe, installedCommit: j.buildCommit, installedAt: Date.now() });
+  const start = () => cp.spawn(exe, was || !first ? ['--at-login'] : [], { detached: true, stdio: 'ignore', cwd: to, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE')) }).unref();
+  start(); await sleep(15000);
+  if (!running() && !full && fs.existsSync(path.join(prev, 'app.asar'))) { // it does not start: back to the version that did
+    for (const n of ['app.asar', 'app.asar.unpacked']) if (fs.existsSync(path.join(prev, n))) await put(path.join(prev, n), path.join(res, n));
+    setInfo({ failedCommit: j.buildCommit, installedCommit: '' }); start(); throw new Error('the new version did not start; the previous one is back');
+  }
+  say(`Installed ${String(j.buildCommit).slice(0, 7)} in ${to}`);
+}
+
+function pull() { // GitHub's changes under ours; a real conflict is left for a person (or a chat) to solve
+  git('fetch', '--quiet', 'origin', 'main');
+  if (git('rev-list', '--count', 'HEAD..origin/main') === '0') return false;
+  try { git('pull', '--quiet', '--rebase', '--autostash', 'origin', 'main'); } catch (e) { quiet(() => git('rebase', '--abort')); throw new Error('GitHub has changes that conflict with the ones here. Merge them by hand, then ship again.\n' + e.message); }
+  if (git('ls-files', '-u')) throw new Error('GitHub has changes that conflict with the uncommitted ones here. Solve the marked files, then ship again.');
+  return true;
+}
+async function ship(msg) {
+  setupGit(); say('Getting changes from GitHub...'); pull(); deps(); await test();
+  if (dirty()) {
+    if (!msg) throw new Error('say what changed: node scripts/hub.js ship -m "what changed"');
+    git('add', '-A'); say(run(process.execPath, [path.join(__dirname, 'check-private.js'), '--staged'])); git('commit', '-q', '-m', msg);
+  }
+  build(); git('push', '-q', 'origin', 'HEAD:main'); say(`Pushed ${head().slice(0, 7)} to GitHub.`);
+  if (WIN) { swapLater(); say('The Hub restarts with this version in about 10 seconds. Claude chats keep running.'); }
+}
+async function sync() {
+  const st = (state, text) => { setInfo({ checkedAt: Date.now(), state, text }); return state; };
+  git('fetch', '--quiet', 'origin', 'main');
+  const behind = +git('rev-list', '--count', 'HEAD..origin/main'), ahead = +git('rev-list', '--count', 'origin/main..HEAD');
+  if (dirty()) return st(behind ? 'waiting' : 'current', behind ? 'GitHub has a newer version, but this folder has unfinished changes. Publish them first.' : 'This folder has unfinished changes.');
+  if (behind) pull();
+  if (ahead) git('push', '-q', 'origin', 'HEAD:main');
+  const j = info(), h = head();
+  if (j.failedCommit === h) return st('error', 'The newest version did not start here, so the previous one was kept.');
+  if (j.installedCommit === h) return st('current', 'Up to date.');
+  if (j.buildCommit !== h || !fs.existsSync(path.join(j.build || '', 'resources', 'app.asar'))) { deps(); await test(); build(); }
+  return st('ready', 'A new version is ready and installs when you are away from the computer for a moment.');
+}
+async function install() {
+  if (!WIN) throw new Error('installing works on Windows only; "npm start" runs the app from this folder');
+  const owner = setupGit(); deps(); build();
+  if (info().autoUpdate == null) setInfo({ autoUpdate: owner });
+  await swap(true);
+  const exe = info().exe, lnk = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Claude Hub.lnk');
+  ps(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut(${q(lnk)}); $s.TargetPath=${q(exe)}; $s.WorkingDirectory=${q(path.dirname(exe))}; $s.Save()`);
+  say('Claude Hub is installed and in the Start menu. ' + (info().autoUpdate ? 'It follows GitHub by itself.' : 'Automatic updates are off (Settings > More).'));
+}
+function voice() {
+  const o = { stdio: 'inherit' };
+  run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
+  const dir = path.join(PROGRAMS, 'speech-models');
+  for (const m of ['large-v3-turbo', 'small.en']) if (!fs.existsSync(path.join(dir, m, 'model.bin'))) run('python', ['-c', 'import sys;from faster_whisper.utils import download_model;download_model(sys.argv[1],output_dir=sys.argv[2])', m, path.join(dir, m)], o);
+  say('Speech is ready. Restart Claude Hub.');
+}
+
+(async () => {
+  const [cmd, ...a] = process.argv.slice(2); const mi = a.findIndex((x) => x === '-m' || x === '--message');
+  if (cmd === 'ship') await locked(() => ship(mi >= 0 ? a[mi + 1] : ''));
+  else if (cmd === 'sync') { try { say('sync: ' + await locked(sync)); } catch (e) { setInfo({ checkedAt: Date.now(), state: 'error', text: e.message.slice(0, 600) }); throw e; } }
+  else if (cmd === 'swap') await locked(() => swap(false));
+  else if (cmd === 'install') await locked(install);
+  else if (cmd === 'test') await test();
+  else if (cmd === 'check') console.log(run(process.execPath, [path.join(__dirname, 'check-private.js')]));
+  else if (cmd === 'voice') voice();
+  else if (cmd === 'status') console.log(JSON.stringify(info(), null, 2));
+  else { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exitCode = cmd ? 1 : 0; }
+})().catch((e) => { say('Failed: ' + e.message); process.exit(1); });

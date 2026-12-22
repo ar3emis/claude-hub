@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stops a commit that contains a login, an email address or a private name.
+exec node scripts/check-private.js --staged

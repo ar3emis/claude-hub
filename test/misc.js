@@ -1,0 +1,12 @@
+'use strict';
+const os=require('os'),path=require('path'),fs=require('fs');
+process.env.CLAUDEHUB_DATA=fs.mkdtempSync(path.join(os.tmpdir(),'hub-m-'));
+const store=require('../src/engine/store'),sync=require('../src/engine/sync'),voice=require('../src/engine/voice');
+const t=fs.mkdtempSync(path.join(os.tmpdir(),'hub-cfg-'));
+const mk=(n)=>{const d=path.join(t,n);fs.mkdirSync(d,{recursive:true});return d;};
+const m=mk('m'); fs.mkdirSync(path.join(m,'skills','x'),{recursive:true}); fs.writeFileSync(path.join(m,'CLAUDE.md'),'hi'); fs.writeFileSync(path.join(m,'.claude.json'),JSON.stringify({mcpServers:{foo:{command:'x'}}}));
+store.state.accounts=[{id:'1',label:'M',configDir:m},{id:'2',label:'B',configDir:mk('b')}]; store.state.settings.masterAccountId='1';
+console.log(sync.syncAll().join('\n'));
+console.log('linked skill visible:',fs.existsSync(path.join(t,'b','skills','x')),'mcp:',fs.readFileSync(path.join(t,'b','.claude.json'),'utf8').includes('foo'));
+voice.on('ready',()=>console.log('voice ready')); voice.on('error',e=>console.log('voice error:',e)); voice.on('final',x=>console.log('heard',x));
+voice.start(); setTimeout(()=>{voice.stop();setTimeout(()=>process.exit(0),800);},9000);

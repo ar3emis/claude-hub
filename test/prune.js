@@ -1,0 +1,11 @@
+'use strict';
+const os=require('os'),path=require('path'),fs=require('fs'),assert=require('assert');
+const d=fs.mkdtempSync(path.join(os.tmpdir(),'hub-pr-')); process.env.CLAUDEHUB_DATA=d;
+const t=fs.mkdtempSync(path.join(os.tmpdir(),'hub-prc-'));
+const dirs=[1,2,3,4,5].map(i=>{const x=path.join(t,'a'+i);fs.mkdirSync(x);return x;});
+fs.writeFileSync(path.join(dirs[0],'.credentials.json'),'{}');
+fs.writeFileSync(path.join(d,'state.json'),JSON.stringify({accounts:dirs.map((c,i)=>({id:'id'+i,label:'Account '+(i+1),configDir:c,signedIn:i===0,loggingIn:i===1,enabled:true})),projects:[],sessions:[],settings:{masterAccountId:'id0'}}));
+const store=require('../src/engine/store'); store.seedAccounts();
+console.log(store.state.accounts.map(a=>a.label+' loggingIn='+a.loggingIn));
+assert.strictEqual(store.state.accounts.length,1); assert.strictEqual(store.state.accounts[0].loggingIn,false);
+console.log('PRUNE OK');

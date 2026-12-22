@@ -1,0 +1,13 @@
+'use strict';
+const assert = require('assert');
+const { onSystem } = require('../src/engine/flows');
+const flows = {};
+const a = (state) => ({ type: 'workflow_agent', index: 1, label: 'alpha', phaseIndex: 1, agentId: 'a1', state });
+assert(onSystem(flows, { subtype: 'task_started', task_id: 't', task_type: 'local_workflow', description: 'd' }).persist);
+assert.strictEqual(onSystem(flows, { subtype: 'task_started', task_id: 'bash', task_type: 'local_bash' }), null);
+const p = onSystem(flows, { subtype: 'task_progress', task_id: 't', workflow_progress: [{ type: 'workflow_phase', index: 1, title: 'Count' }, a('start')] });
+assert.strictEqual(p.persist, false);
+assert.strictEqual(p.ev.agents[0].state, 'start');
+const end = onSystem(flows, { subtype: 'task_notification', task_id: 't', status: 'completed', workflow_progress: [a('done')] });
+assert(end.persist && end.ev.status === 'completed' && end.ev.agents[0].state === 'done' && end.ev.phases[1] === 'Count');
+console.log('FLOWS OK');
