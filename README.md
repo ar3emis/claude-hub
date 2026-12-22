@@ -53,6 +53,8 @@ node scripts/hub.js ship -m "What changed"
 
 This gets the latest changes from GitHub, runs the tests, checks for private information, builds, pushes and installs. Only the owner can push here. Everyone else is welcome to open an issue, or a pull request from a fork.
 
+You can also ask the pinned **GitHub** chat for a change, or ask it what changed recently.
+
 ## Your data
 
 Accounts, chats and settings are in `%APPDATA%\ClaudeHub`, and sign-ins are in Claude Code's own folders in your home folder. None of it is in this repository. A check before every commit looks for logins, email addresses, home folders and the words in `%APPDATA%\ClaudeHub\private-words.txt`. Names for dictation go in `voice-words.txt` in the same folder.
