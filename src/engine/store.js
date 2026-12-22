@@ -36,6 +36,8 @@ const state = load();
 for (const x of state.sections || []) if (x.folderId === undefined) x.folderId = (x.projects || []).length === 1 ? x.projects[0] : null;
 for (const s of state.sessions || []) if (s.effort === 'ultracode') { s.effort = 'xhigh'; s.ultracode = true; } // Ultracode is a switch, not an effort level
 for (const s of state.sessions || []) if (!s.effort || s.effort === 'default') s.effort = 'medium'; // there is no "default effort" any more
+// Folders the hub added by itself for a chat that is gone (worker and test folders) do not stay in the folder list.
+state.projects = (state.projects || []).filter((p) => !p.auto || (state.sessions || []).some((s) => s.projectId === p.id) || (state.sections || []).some((x) => x.folderId === p.id));
 let timer = null;
 
 function writeNow() {
@@ -139,6 +141,8 @@ function folderFor(cwd) {
   for (const p of state.projects) { const pp = norm(p.path); if ((d === pp || d.startsWith(pp + path.sep)) && (!best || pp.length > norm(best.path).length)) best = p; }
   if (best) return best.id;
   if ((state.removedFolders || []).includes(d)) return null;
+  // Working folders of tools and temporary files are not places the user works in.
+  if ([os.tmpdir(), process.env.APPDATA, process.env.LOCALAPPDATA].some((x) => x && (d + path.sep).startsWith(norm(x) + path.sep)) || /[\\/]\.[^\\/]+([\\/]|$)/.test(d)) return null;
   if (!fs.existsSync(cwd)) return null;
   const p = { id: uid(), name: path.basename(path.resolve(cwd)) || cwd, path: path.resolve(cwd), auto: true };
   state.projects.push(p);

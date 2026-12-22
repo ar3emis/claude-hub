@@ -175,10 +175,24 @@ function moveItems(sids) {
   if (secs.some(Boolean)) items.push(['Take out of the section', () => moveTo(ids, null), 'x']);
   return items;
 }
+// Folders in the order they are useful: those of your sections, then those with chats (newest first), then the unused rest.
+function folderGroups(now) {
+  const last = {}; for (const s of S.sessions) if (s.projectId) last[s.projectId] = Math.max(last[s.projectId] || 1, s.updatedAt || s.createdAt || 1);
+  const secOfP = {}; for (const x of SECS()) if (x.folderId) (secOfP[x.folderId] = secOfP[x.folderId] || []).push(x.name);
+  const all = S.projects.filter((p) => !p.auto || last[p.id] || secOfP[p.id] || p.id === now), az = (a, b) => a.name.localeCompare(b.name);
+  return { secOfP, sec: all.filter((p) => secOfP[p.id]).sort(az), used: all.filter((p) => !secOfP[p.id] && last[p.id]).sort((a, b) => last[b.id] - last[a.id]), rest: all.filter((p) => !secOfP[p.id] && !last[p.id]).sort(az) };
+}
+async function folderForget(pid) { // takes it off the list; files and chats stay
+  const p = S.projects.find((x) => x.id === pid); if (!p) return; const r = await hub.projectRemove(pid); if (homeFolder === pid) homeFolder = null; await refreshState();
+  const bar = el(`<div class="toast undobar"><span>Removed “${esc(p.name)}” from the list. Its files are untouched.</span><button>Undo</button></div>`), t = setTimeout(() => bar.remove(), 8000);
+  bar.querySelector('button').onclick = async () => { clearTimeout(t); bar.remove(); await hub.projectRestore(r); await refreshState(); };
+  $('toasts').prepend(bar);
+}
 // The folder choices for a section or a chat: your folders, a new one, or none.
 function folderItems(now, set) {
   const p = S.projects.find((x) => x.id === now);
-  return [...S.projects.slice().sort((a, b) => a.name.localeCompare(b.name)).map((x) => [x.name, () => set(x.id), 'folder', { check: x.id === now }]), null,
+  const g = folderGroups(now), line = (x) => [x.name, () => set(x.id), 'folder', { check: x.id === now }];
+  return [...g.sec.map(line), ...(g.sec.length && g.used.length ? [null] : []), ...g.used.map(line), ...(g.rest.length ? [['Not used yet', null, 'dots', { sub: g.rest.map(line) }]] : []), null,
     ['Choose another folder…', async () => { const before = new Set(S.projects.map((x) => x.id)), ids = await hub.projectAdd(); await refreshState(); const a = S.projects.find((x) => (ids || [])[0] === x.id) || S.projects.find((x) => !before.has(x.id)); if (a) set(a.id); }, 'folderPlus'],
     ...(p ? [['Open the folder', () => hub.projectOpen(now), 'ext'], ['No folder', () => set(null), 'x']] : [])];
 }
@@ -648,7 +662,7 @@ function settingsRender() {
   const chk = (key, on, w) => `<input type="checkbox" data-set="${key}" data-w="${w || 'hub'}"${on ? ' checked' : ''}>`;
   const sel = (key, val, opts, w) => `<select data-set="${key}" data-w="${w || 'hub'}">${opts.map(([x, l]) => `<option value="${esc(x)}"${String(x) === String(val) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const prompts = s.prompts || [], tpls = s.templates || [];
-  const folders = [['', 'No folder']].concat(S.projects.map((p) => [p.id, p.name]));
+  const folders = [['', 'No folder']].concat((({ sec, used, rest }) => [...sec, ...used, ...rest])(folderGroups()).map((p) => [p.id, p.name]));
   v.innerHTML = `<div class="stg">
     <h3>Appearance</h3><div class="set-card">
       <div class="thm" role="radiogroup" aria-label="Colour theme">${THEMES.map((t) => `<button data-thm="${t[0]}" role="radio" aria-checked="${t[0] === themeId()}" class="${t[0] === themeId() ? 'on' : ''}"><span class="sw" style="background:${t[4]}"><i class="sb" style="background:${t[3]}"></i><i class="ln" style="background:${t[5]}"></i><i class="ln2" style="background:${t[5]}"></i><i class="ac" style="background:${t[6]}"></i></span><span class="nm">${t[1]}<small>${t[2]}</small></span></button>`).join('')}</div>
@@ -873,6 +887,89 @@ $('input').addEventListener('keydown', (e) => {
 
 if (hub.onUi) hub.onUi((m) => { if (m && m.act === 'new') goHome(); });
 
+// ---------- dropdowns ----------
+// Every <select> opens this list instead of the one Windows draws. The select stays the source of the value and of onchange.
+const PK = { m: null, sel: null, rows: [], at: -1, more: false, q: '' };
+const stamp = (t) => new Date(t).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const PK_MODEL = { auto: 'Best model and account for each message', fable: 'The hardest work, most quota', opus: 'Complex work', sonnet: 'Everyday work', haiku: 'Quick, simple tasks' };
+const PK_PERM = { auto: 'Claude checks each step for risk', acceptEdits: 'Edits files freely, other steps are checked', plan: 'Reads and plans, changes nothing', bypassPermissions: 'Runs everything without checks', manual: 'Refuses whatever needs your approval' };
+const PK_VIA = { gemini: 'Antigravity app', codex: 'Codex app', cursor: 'Cursor' };
+function pkRows(sel) {
+  const id = sel.id, now = sel.value;
+  if (id === 'selFolder') {
+    const g = folderGroups(now), q = PK.q.toLowerCase(), hit = (p) => !q || (p.name + ' ' + p.path).toLowerCase().includes(q);
+    const row = (p) => ({ v: p.id, name: p.name, desc: (g.secOfP[p.id] || []).join(', ') || p.path, tip: p.path, icon: 'folder', rm: p.id }), out = [];
+    if (!q) out.push({ v: '', name: 'No folder', icon: 'chat' });
+    for (const [h, l] of [['Your sections', g.sec], ['Recent', g.used]]) { const x = l.filter(hit); if (x.length) out.push({ h }, ...x.map(row)); }
+    const rest = g.rest.filter(hit);
+    if (rest.length) { if (q || PK.more || rest.some((p) => p.id === now)) out.push({ h: 'Not used yet' }, ...rest.map(row)); else out.push({ more: true, name: rest.length + ' not used yet', icon: 'dots' }); }
+    if (q && !out.length) out.push({ h: 'No folder matches' });
+    return out.concat({ line: true }, { v: '__add', name: 'Add a folder…', icon: 'folderPlus' });
+  }
+  const out = [], opt = (o) => {
+    const r = { v: o.value, name: o.textContent, off: o.disabled };
+    if (id === 'selModel') {
+      const x = o.value.startsWith('ext:') && EXTP.find((p) => 'ext:' + p.id === o.value); r.icon = o.value === 'auto' ? 'spark' : ''; r.desc = PK_MODEL[o.value] || '';
+      if (o.value.startsWith('ext:')) { r.dot = x && x.color; r.desc = !x ? PK_VIA[o.value.slice(4)] : !x.installed ? 'Not installed' : !x.signedIn ? 'Not signed in' : x.cooldown ? 'At its limit until ' + stamp(x.cooldown.until) : PK_VIA[x.id]; r.dim = !!x && (!x.installed || !x.signedIn || !!x.cooldown); }
+    } else if (id === 'selAcct') {
+      const a = acct(o.value), w = a && a.usage && a.usage.week;
+      if (!a) { r.icon = 'spark'; r.desc = 'Uses first what would expire first'; }
+      else { r.dot = a.color; r.dim = quotaLeft(a) <= 1; r.desc = !a.signedIn ? 'Not signed in' : !a.enabled ? 'Disabled' : w ? Math.round(weekLeft(a)) + '% of the week left' + (w.resetsAt > Date.now() ? ', resets ' + stamp(w.resetsAt) : '') : ''; }
+    } else if (id === 'selPerm') r.desc = PK_PERM[o.value] || '';
+    out.push(r);
+  };
+  for (const c of sel.children) { if (c.tagName === 'OPTGROUP') { out.push({ h: c.label }); [...c.children].forEach(opt); } else opt(c); }
+  return out;
+}
+function pkDraw() {
+  const { m, sel } = PK, now = sel.value; PK.rows = pkRows(sel);
+  m.querySelector('.pk-l').innerHTML = PK.rows.map((r, n) => r.line ? '<hr>' : r.h ? `<div class="wm-h">${esc(r.h)}</div>` : `<div class="pk${r.v === now && !r.more ? ' on' : ''}${r.off || r.dim ? ' dim' : ''}" role="option" aria-selected="${r.v === now && !r.more}" data-n="${n}"${r.tip ? ` title="${esc(r.tip)}"` : ''}>${r.dot ? `<i class="wm-dot" style="background:${esc(r.dot)}"></i>` : r.icon ? ic(r.icon, 15) : ''}<span class="pk-t"><b>${esc(r.name)}</b>${r.desc ? `<small>${esc(r.desc)}</small>` : ''}</span>${r.rm ? `<button type="button" class="pk-x" data-rm="${esc(r.rm)}" title="Remove from this list">${ic('x', 13)}</button>` : ''}${r.v === now && !r.more ? `<span class="pk-c">${ic('check', 14, 2.4)}</span>` : ''}</div>`).join('');
+}
+function pkPlace() {
+  const { m, sel } = PK, r = (sel.closest('.pill') || sel).getBoundingClientRect(), up = r.top - 60, down = innerHeight - r.bottom - 14;
+  m.style.maxHeight = 'none'; const h = m.offsetHeight, above = sel.closest('#composer') ? up >= Math.min(h, 460) || up > down : down < h && up > down;
+  m.style.maxHeight = Math.min(460, above ? up : down) + 'px';
+  m.style.minWidth = Math.max(sel.closest('.pill') ? 0 : r.width, 200) + 'px';
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 10)) + 'px';
+  if (above) { m.style.top = 'auto'; m.style.bottom = innerHeight - r.top + 6 + 'px'; } else { m.style.bottom = 'auto'; m.style.top = r.bottom + 6 + 'px'; }
+}
+function pkClose(back) {
+  if (!PK.m) return; PK.m.remove(); PK.m = null; if (back) PK.sel.focus();
+  document.removeEventListener('pointerdown', pkAway, true); document.removeEventListener('keydown', pkKey, true); removeEventListener('blur', pkBlur); removeEventListener('resize', pkBlur);
+}
+const pkAway = (e) => { if (!e.target.closest('.pickm')) { const again = e.target.closest('.pill, select'); PK.skip = again && (again === PK.sel || again.contains(PK.sel)) ? Date.now() : 0; pkClose(); } };
+const pkBlur = () => pkClose();
+function pkMark(n) { PK.at = n; PK.m.querySelectorAll('.pk').forEach((x) => { const on = +x.dataset.n === n; x.classList.toggle('kf', on); if (on) x.scrollIntoView({ block: 'nearest' }); }); }
+function pkTake(n) {
+  const r = PK.rows[n]; if (!r || r.off) return; if (r.more) { PK.more = true; pkDraw(); pkPlace(); return; }
+  const sel = PK.sel; pkClose(true); if (sel.value === r.v || ![...sel.options].some((o) => o.value === r.v)) return;
+  sel.value = r.v; sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function pkKey(e) {
+  const can = PK.rows.map((r, n) => (r.h || r.line || r.off ? -1 : n)).filter((n) => n >= 0), i = can.indexOf(PK.at);
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); pkClose(true); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); pkMark(can[(i + (e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1) + can.length) % can.length]); }
+  else if (e.key === 'Enter' || (e.key === ' ' && e.target.tagName !== 'INPUT')) { e.preventDefault(); e.stopPropagation(); if (PK.at >= 0) pkTake(PK.at); }
+  else if (e.key === 'Tab') pkClose(true);
+  else if (e.key.length === 1 && !e.ctrlKey && e.target.tagName !== 'INPUT') { e.preventDefault(); const l = e.key.toLowerCase(), hit = can.filter((n) => PK.rows[n].name.toLowerCase().startsWith(l)); if (hit.length) pkMark(hit.find((n) => n > PK.at) ?? hit[0]); }
+}
+function pkOpen(sel) {
+  closeMenus(); pkClose(); effOpen(false); if (sel.id === 'selModel') loadExtLevels();
+  Object.assign(PK, { sel, at: -1, more: false, q: '' });
+  const find = sel.id === 'selFolder' && S.projects.length > 7, rich = /^sel(Folder|Model|Acct|Perm)$/.test(sel.id);
+  PK.m = el(`<div class="menu pickm${rich ? ' rich' : ''}" role="listbox">${find ? `<label class="pk-q">${ic('search', 14)}<input placeholder="Find a folder" spellcheck="false"></label>` : ''}<div class="pk-l"></div></div>`);
+  document.body.appendChild(PK.m); pkDraw(); pkPlace(); pkMark(PK.rows.findIndex((r) => r.v === sel.value && !r.h && !r.line && !r.more));
+  PK.m.addEventListener('mousemove', (e) => { const x = e.target.closest('.pk'); if (x && +x.dataset.n !== PK.at) { PK.at = +x.dataset.n; PK.m.querySelectorAll('.pk.kf').forEach((y) => y.classList.remove('kf')); x.classList.add('kf'); } });
+  PK.m.addEventListener('click', async (e) => {
+    const rm = e.target.closest('[data-rm]'); if (rm) { e.stopPropagation(); await folderForget(rm.dataset.rm); if (PK.m) { pkDraw(); pkPlace(); } return; }
+    const x = e.target.closest('.pk'); if (x) pkTake(+x.dataset.n);
+  });
+  if (find) { const q = PK.m.querySelector('input'); q.oninput = () => { PK.q = q.value.trim(); pkDraw(); pkPlace(); pkMark(PK.rows.findIndex((r) => !r.h && !r.line && !r.more)); }; q.focus(); } else sel.focus();
+  document.addEventListener('pointerdown', pkAway, true); document.addEventListener('keydown', pkKey, true); addEventListener('blur', pkBlur); addEventListener('resize', pkBlur);
+}
+const pkSel = (t) => { const s = t && t.closest && t.closest('select'); return s && !s.multiple && !(s.size > 1) ? s : null; };
+document.addEventListener('mousedown', (e) => { const s = pkSel(e.target); if (!s || e.button) return; e.preventDefault(); if (s.disabled) return; if (PK.skip && Date.now() - PK.skip < 400 && PK.sel === s) { PK.skip = 0; return; } pkOpen(s); }, true);
+document.addEventListener('keydown', (e) => { const s = !PK.m && pkSel(e.target); if (s && !s.disabled && !e.ctrlKey && ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); pkOpen(s); } }, true);
 Object.assign(window, { homeHtml, ui2Sync, ui2Render, settingsRender, paletteOpen, sideToggle, rightClose, rightDoc, UNREAD, chatMenu, popMenu, closeMenus, moveItems, moveTo, newSection, folderItems, setSecFolder, secItems, selItems, archiveChats,
   ui2Test: { U, CM, rightOpen, homeRefresh, loadDigest, cmplCheck, palUpdate, filesOf, chatMenu, applyTemplate, applyLook } });
 ui2Render(); ui2Sync();

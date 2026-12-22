@@ -915,7 +915,13 @@ function syncControls() {
   sf.disabled = !!(s && s.kind === 'subagent');
   const hs = !s && homeSec && SECS().find((x) => x.id === homeSec); if (hs) $('input').placeholder = `New chat in ${hs.name}…`;
   drawEffort();
-  for (const id of ['selFolder', 'selModel', 'selAcct', 'selPerm']) { const v = $(id).value; $(id).closest('.pill').classList.toggle('set', !!v && !['auto', 'default', 'medium'].includes(v)); }
+  for (const id of ['selFolder', 'selModel', 'selAcct', 'selPerm']) {
+    const x = $(id), v = x.value, own = !!v && !['auto', 'default', 'medium'].includes(v), p = x.closest('.pill');
+    p.classList.toggle('set', own || id === 'selModel'); p.classList.toggle('quiet', !own); // the model is always written out
+    p.title = { selFolder: 'Folder', selModel: 'Model', selAcct: 'Account', selPerm: 'Permissions' }[id] + ': ' + ((x.selectedOptions[0] || {}).textContent || '');
+  }
+  const otherAi = $('selModel').value.startsWith('ext:'); // Claude accounts and Claude Code permissions mean nothing to the other AIs
+  $('selAcct').closest('.pill').hidden = $('selPerm').closest('.pill').hidden = otherAi;
   $('isoWrap').style.display = $('swarmOn').checked ? '' : 'none';
   $('btnPlus').classList.toggle('on', $('swarmOn').checked);
   $('osNotify').checked = !!(S.settings && S.settings.osNotify);
@@ -972,7 +978,7 @@ const setUltra = (on) => { ultraWant = !!on; };
 function drawEffort() {
   const x = effInfo(), now = effFit(x.levels), ultra = x.claude && ultraWant;
   $('effWrap').hidden = !x.levels.length; if (!x.levels.length) effOpen(false);
-  $('effTxt').textContent = EFF_N[now] || now; $('effUltra').hidden = !ultra; $('btnEffort').classList.toggle('hot', ultra);
+  $('effTxt').textContent = EFF_N[now] || now; $('effUltra').hidden = !ultra; $('btnEffort').classList.toggle('hot', ultra); $('btnEffort').classList.toggle('quiet', now === 'medium' && !ultra);
   $('btnEffort').title = (x.claude ? 'Effort' : x.name + ' effort') + ': ' + (EFF_N[now] || now) + (ultra ? ', with Ultracode' : '');
   $('effFor').textContent = x.name;
   $('effList').innerHTML = x.levels.map((l) => `<button type="button" role="menuitemradio" aria-checked="${l.id === now}" data-eff="${esc(l.id)}"><span class="ck">${l.id === now ? ic('check', 14) : ''}</span><b>${esc(EFF_N[l.id] || l.id)}</b><small>${esc(EFF_D[l.id] || l.desc || '')}</small></button>`).join('');

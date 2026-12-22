@@ -194,10 +194,19 @@ H('project:add', async (p) => {
   return picked.map((d) => (store.state.projects.find((x) => x.path.toLowerCase() === d.toLowerCase()) || {}).id).filter(Boolean); // also folders that were already here
 });
 H('project:remove', (id) => {
-  const p = store.project(id);
+  const p = store.project(id); if (!p) return null;
+  const secs = (store.state.sections || []).filter((x) => x.folderId === id).map((x) => x.id), at = store.state.projects.indexOf(p);
+  for (const s of store.state.sessions) if (s.projectId === id && !s.cwd) s.cwd = p.path; // its chats keep working where they were
   if (p) { store.state.removedFolders = Array.from(new Set([...(store.state.removedFolders || []), path.resolve(p.path).replace(/[\\/]+$/, '').toLowerCase()])); }
   store.state.projects = store.state.projects.filter((x) => x.id !== id);
   for (const x of store.state.sections || []) { if (x.folderId === id) x.folderId = null; if (x.projects) x.projects = x.projects.filter((y) => y !== id); }
+  store.save(); pushState(); return { p, at, secs };
+});
+H('project:restore', (r) => { // Undo
+  if (!r || !r.p || !r.p.path || store.project(r.p.id)) return;
+  store.state.projects.splice(r.at >= 0 ? r.at : store.state.projects.length, 0, r.p);
+  for (const x of store.state.sections || []) if ((r.secs || []).includes(x.id)) x.folderId = r.p.id;
+  const d = path.resolve(r.p.path).replace(/[\\/]+$/, '').toLowerCase(); store.state.removedFolders = (store.state.removedFolders || []).filter((y) => y !== d);
   store.save(); pushState();
 });
 // Chats opened from elsewhere (live views, adopted Claude chats) go under the folder they work in. A chat with no

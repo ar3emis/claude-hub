@@ -1171,3 +1171,22 @@ body.dense #btnEffort{font-size:12px}
 @container (max-width:560px){#btnEffort .eu{display:none}#btnEffort.hot [data-i]{color:var(--acc)}#effMenu{left:auto;right:-90px;width:300px}}
 #effMenu.down{bottom:auto;top:38px}
 #btnEffort::after{content:"";width:5px;height:5px;margin:-3px 3px 0 1px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);opacity:.55}
+
+/* dropdowns: one look for every choice (ui2.js, "dropdowns") */
+.pill.quiet.set,#btnEffort.quiet{background:none;color:var(--fg2)}.pill.quiet.set:hover,#btnEffort.quiet:hover{background:rgb(var(--ov)/.06)}.pill.quiet.set [data-i],#btnEffort.quiet [data-i]{color:var(--mut)}
+.pickm{position:fixed;left:0;bottom:auto;z-index:95;width:max-content;max-width:min(420px,calc(100vw - 20px));display:flex;flex-direction:column;padding:6px;border-radius:14px;box-shadow:var(--shadow,0 18px 50px rgba(0,0,0,.45))}
+.pickm.rich{width:356px}
+.pk-l{overflow:auto;min-height:0}
+.pk-q{display:flex;align-items:center;gap:8px;flex:none;height:34px;margin:0 0 6px;padding:0 10px;border-radius:9px;background:rgb(var(--ov)/.06);color:var(--mut)}
+.pk-q input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:13px;color:var(--fg)}
+.pk{display:flex;align-items:center;gap:10px;min-height:32px;padding:6px 10px;border-radius:9px;color:var(--fg);cursor:pointer}
+.pk>svg{flex:none;color:var(--mut)}.pk .wm-dot{flex:none;width:9px;height:9px;margin:0 3px;border-radius:50%}
+.pk-t{flex:1;min-width:0}.pk-t b,.pk-t small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pk-t b{font-size:13px;font-weight:550}.pk-t small{font-size:11.5px;color:var(--mut);margin-top:1px}
+.pk.kf{background:rgb(var(--ov)/.07)}.pk.on{background:var(--accbg)}.pk.on b{font-weight:700}.pk.on>svg,.pk-c{color:var(--acc)}.pk-c{flex:none;display:inline-flex}
+.pk.dim .pk-t,.pk.dim .wm-dot{opacity:.6}
+.pk-x{flex:none;display:grid;place-items:center;width:24px;height:24px;border:0;border-radius:7px;background:none;color:var(--mut);cursor:pointer;opacity:0}
+.pk.kf .pk-x,.pk-x:focus-visible{opacity:1}.pk-x:hover{background:rgb(var(--ov)/.1);color:var(--err)}
+.pickm hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
+.pickm .wm-h{font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut2);padding:8px 10px 4px}
+.pk-l{scrollbar-width:thin;scrollbar-color:rgb(var(--ov)/.25) transparent}
