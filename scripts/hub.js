@@ -13,7 +13,7 @@ const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -131,7 +131,7 @@ function pull() { // GitHub's changes under ours; a real conflict is left for a 
   return true;
 }
 async function ship(msg) {
-  setupGit(); say('Getting changes from GitHub...'); pull(); deps(); await test();
+  setInfo({ owner: setupGit() }); say('Getting changes from GitHub...'); pull(); deps(); await test();
   if (dirty()) {
     if (!msg) throw new Error('say what changed: node scripts/hub.js ship -m "what changed"');
     git('add', '-A'); say(run(process.execPath, [path.join(__dirname, 'check-private.js'), '--staged'])); git('commit', '-q', '-m', msg);
@@ -154,7 +154,7 @@ async function sync() {
 }
 async function install() {
   if (!WIN) throw new Error('installing works on Windows only; "npm start" runs the app from this folder');
-  const owner = setupGit(); deps(); build();
+  const owner = setupGit(); setInfo({ owner }); deps(); build();
   if (info().autoUpdate == null) setInfo({ autoUpdate: owner });
   await swap(true);
   const exe = info().exe, lnk = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Claude Hub.lnk');

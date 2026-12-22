@@ -387,6 +387,7 @@ H('machines:open', (id) => {
 H('source:status', () => require('./engine/source').status());
 H('source:set', (on) => require('./engine/source').set(on));
 H('source:check', () => require('./engine/source').check());
+H('source:chat', () => require('./engine/keeper').open());
 H('sync:run', (force) => sync.syncAll({ force }));
 H('settings:set', (patch) => { Object.assign(store.state.settings, patch); store.save(); if ('openAtLogin' in patch) applyLogin(); if ('zoom' in patch) store.state.settings.zoom = applyZoom(patch.zoom); if (typeof ui2Settings === 'function') ui2Settings(patch); pushState(); });
 H('ui:theme', (t) => { // the window's own title bar follows the colour theme (colours come from the page, so they are checked)
@@ -1762,6 +1763,7 @@ app.whenReady().then(async () => {
   const tidy = () => require('./engine/share').dedupe([...new Set(store.state.accounts.map((a) => a.configDir).filter(Boolean))], (id) => store.state.sessions.some((s) => s.cliSessionId === id && (runner.procs.has(s.id) || s.status === 'running')), (m) => fs.appendFile(path.join(app.getPath('appData'), 'ClaudeHub', 'startup.log'), `${new Date().toISOString()} ${m}\n`, () => {})).catch(() => {});
   setTimeout(tidy, 3 * 60e3); setInterval(tidy, 24 * 3600e3);
   require('./engine/disk').start((n) => send('hub:notify', n));
+  require('./engine/keeper').start(runner); // the GitHub chat
   // Hosted Claude turns outlive a restart; any other running turn would be cut off, so an update waits for it.
   require('./engine/source').start((n) => send('hub:notify', n), () => require('electron').powerMonitor.getSystemIdleTime() >= 180 && [...runner.procs.values()].every((p) => p && p.meta && p.dir));
   setTimeout(() => runner.backfillTitles().catch(() => {}), 20000);

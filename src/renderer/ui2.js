@@ -717,7 +717,7 @@ function settingsRender() {
     <h3>More</h3><div class="set-card">
       ${row('Other computers', 'Use this hub from your other computers, or open theirs here.', '<button class="btn" id="setComputers">Open</button>')}
       ${row('Accounts and quota', 'Sign in, add or remove accounts and see what each has left.', '<button class="btn" id="setAccounts">Open</button>')}
-      ${REMOTE ? '' : `<div id="setSource" hidden>${row('Updates from GitHub', '<span id="setSrcTxt"></span>', '<button class="btn" id="setSrcNow">Check now</button><input type="checkbox" id="setSrcOn" title="Get and install new versions by itself">')}</div>`}
+      ${REMOTE ? '' : `<div id="setSource" hidden>${row('Updates from GitHub', '<span id="setSrcTxt"></span>', '<button class="btn" id="setSrcChat" hidden>Open the GitHub chat</button><button class="btn" id="setSrcNow">Check now</button><input type="checkbox" id="setSrcOn" title="Get and install new versions by itself">')}</div>`}
       ${REMOTE ? '' : row('Data folder', '<span id="setData"></span>', '<button class="btn" id="setOpenData">Open folder</button>')}
     </div>
     <div class="set-note" id="setVer"></div>
@@ -741,9 +741,10 @@ function settingsRender() {
 function sourceRow() { // only for an installation made from the source on GitHub
   const box = document.getElementById('setSource'); if (!box || !hub.sourceStatus) return;
   const show = (s) => {
-    if (!s || s.error || !document.getElementById('setSource')) return; $('setSource').hidden = false; $('setSrcOn').checked = s.on; $('setSrcNow').disabled = s.busy;
+    if (!s || s.error || !document.getElementById('setSource')) return; $('setSource').hidden = false; $('setSrcOn').checked = s.on; $('setSrcNow').disabled = s.busy; $('setSrcChat').hidden = !(s.on && s.owner);
     $('setSrcTxt').textContent = s.busy ? 'Checking…' : [s.commit && 'Version ' + s.commit, s.text, s.checkedAt && 'Checked ' + new Date(s.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })].filter(Boolean).join(' · ');
   };
+  $('setSrcChat').onclick = async () => { const id = await hub.sourceChat(); if (typeof id === 'string') openSession(id); };
   $('setSrcOn').onchange = (e) => hub.sourceSet(e.target.checked).then(show);
   $('setSrcNow').onclick = () => { $('setSrcNow').disabled = true; $('setSrcTxt').textContent = 'Checking…'; hub.sourceCheck().then(show); };
   hub.sourceStatus().then(show).catch(() => {});

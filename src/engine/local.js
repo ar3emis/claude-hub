@@ -155,7 +155,7 @@ const DAY = 864e5;
 function candidates(runner) {
   const now = Date.now();
   return store.state.sessions.filter((s) => {
-    if ((s.kind || 'chat') !== 'chat' || s.role === 'manager' || !s.started || s.mirror) return false;
+    if ((s.kind || 'chat') !== 'chat' || s.role === 'manager' || s.role === 'github' || !s.started || s.mirror) return false;
     if (runner.procs.has(s.id) || s.status === 'running' || (s.queue || []).length) return false;
     if (s.userStopped || s.paused || s.autoDone || s.autoAsks || s.asking || s.bgPending || s.priority) return false; // the rules in runner.js own those
     const end = s.turnEndAt || 0; if (!end || now - end < 4 * 60e3 || now - end > 12 * 3600e3) return false;

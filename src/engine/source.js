@@ -10,7 +10,7 @@ let busy = null, swapping = false, tell = () => {}, told = '';
 
 function status() {
   const j = read(); if (!j || !fs.existsSync(script(j) || '')) return null;
-  return { on: !!j.autoUpdate, dir: j.dir, commit: String(j.installedCommit || '').slice(0, 7), checkedAt: j.checkedAt || 0, state: j.state || '', text: j.text || '', busy: !!busy };
+  return { on: !!j.autoUpdate, dir: j.dir, commit: String(j.installedCommit || '').slice(0, 7), checkedAt: j.checkedAt || 0, state: j.state || '', text: j.text || '', busy: !!busy, owner: !!j.owner };
 }
 function set(on) { const j = read(); if (!j) return null; j.autoUpdate = !!on; fs.writeFileSync(FILE, JSON.stringify(j, null, 2)); return status(); }
 function hub(cmd) {
@@ -38,4 +38,4 @@ function start(notify, away) {
   setTimeout(() => { if (on()) check(); }, 90e3); setInterval(() => { if (on()) check(); }, 30 * 60e3);
   setInterval(() => { const s = on(); if (s && s.state === 'ready' && !busy && away()) swap(); }, 30e3);
 }
-module.exports = { status, set, check, swap, start };
+module.exports = { raw: read, status, set, check, swap, start };

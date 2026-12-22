@@ -1193,7 +1193,7 @@ function askDone(d, how, answers) {
 // In the chat they are notes (who sent it, one line, click for all of it), never one of your own messages.
 // The same list as engine/autonote.js: old chats and chats read from Claude's own apps hold them as plain messages.
 const AUTO_RULES = [[/^Message from the Claude Hub Manager \([^)]*\):\s*/, 'Manager'], [/^Claude Hub autopilot:\s*/, 'Autopilot'], [/^Claude Hub \(local brain\):\s*/, 'Local brain'], [/^Claude Hub auto-continue:\s*/, 'Auto-continue'], [/^Claude Hub morning resume:\s*/, 'Morning resume'], [/^Claude Hub report .{0,40}?:\s*(?=\d+ thing)/, 'Check-in'], [/^Claude Hub \(the app running this session\)\s*/, 'Claude Hub'], [/^Claude Hub:\s*/, 'Claude Hub']];
-const AUTO_IC = { Manager: 'users', 'Check-in': 'users', Autopilot: 'cpu', 'Local brain': 'bot', 'Auto-continue': 'refresh', 'Morning resume': 'clock' };
+const AUTO_IC = { Manager: 'users', 'Check-in': 'users', Autopilot: 'cpu', 'Local brain': 'bot', 'Auto-continue': 'refresh', 'Morning resume': 'clock', 'GitHub watch': 'branch' };
 function autoClass(text) { const t = String(text || ''); for (const [re, by] of AUTO_RULES) { const m = re.exec(t); if (m) return { by, body: t.slice(m[0].length) }; } return null; }
 function autoOf(ev) {
   if (ev.k === 'auto') { const c = autoClass(ev.text); return { by: ev.by || (c && c.by) || 'Claude Hub', body: c ? c.body : String(ev.text || '') }; }

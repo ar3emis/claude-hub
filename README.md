@@ -41,6 +41,8 @@ Dictation (optional, needs Python 3.10 to 3.13 and about 2 GB): `node scripts/hu
 
 The app checks this repository every half hour, builds a new version and installs it when nobody is using the computer. This is on by default only on the repository owner's computers. Everyone else can turn it on in **Settings > More > Updates from GitHub**.
 
+On the owner's computers there is also a pinned **GitHub** chat. The app looks at the source folder every two minutes; when finished changes were left unpublished, or an update failed, it asks that chat to check and publish them. It uses no quota while there is nothing to do, and you can talk to it like any other chat.
+
 ## Changing the app
 
 Open a chat in the cloned folder and ask for the change, or edit it yourself. Then:

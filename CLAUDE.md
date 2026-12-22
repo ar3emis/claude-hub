@@ -11,3 +11,5 @@ This folder is the source of the installed Claude Hub app and is public on GitHu
 - Never stop processes by a name or text pattern. Restart the Hub only through `hub.js`: Claude chats keep running through it.
 - Tests in `scripts/hub.js` are offline. `test/smoke.js`, `auto.js`, `cross.js` and `swarm.js` use real accounts and quota.
 - User data is in `%APPDATA%\ClaudeHub`. Tests must use a throwaway folder through `CLAUDEHUB_DATA`.
+
+The pinned GitHub chat (`src/engine/keeper.js`) publishes finished changes that a chat left behind for 8 minutes. It is a safety net: still ship your own changes.
