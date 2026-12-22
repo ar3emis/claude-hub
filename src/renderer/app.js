@@ -433,6 +433,18 @@ const rootOf = (s) => { let x = s; for (let n = 0; x && x.parentId && sess(x.par
 const par = (s) => (s.parentId && sess(s.parentId) ? s.parentId : TWIN[s.id] || null);
 const homeOf = (s) => { let x = s; for (let n = 0; x && n < 20; n++) { const p = par(x); if (!p) break; x = sess(p); } return x || s; }; // where it is shown
 const secOf = (s) => { const r = homeOf(s); return r && r.sectionId && SECS().some((x) => x.id === r.sectionId) ? r.sectionId : ''; };
+const taskOf = (s) => (s.schedId && (S.sched || []).find((t) => t.id === s.schedId)) || null;
+function nextTxt(t) { // when a schedule runs next, short: 21:30 today, else the day too
+  if (!t.next) return 'paused';
+  const d = new Date(t.next), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }), days = Math.round((new Date(t.next).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  return days <= 0 ? hm : (days < 7 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' })) + ' ' + hm;
+}
+const taskTip = (t) => t.when + (t.next ? ', next ' + new Date(t.next).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : ', paused');
+// A schedule without a chat of its own: it has not run yet, its chat was deleted, or it writes in another chat.
+function taskRow(t) {
+  const s = t.sid && sess(t.sid);
+  return `<div class="trow${t.on ? '' : ' off'}" data-task="${esc(t.id)}" title="${esc(t.title + '\n' + taskTip(t) + '\n' + (s ? 'Runs in the chat “' + s.title + '”: click to open it' : 'No chat yet: click to see the schedule'))}"><span class="tic">${ic('clock', 12)}</span><span class="ttl">${esc(t.title)}</span><span class="nx">${esc(nextTxt(t))}</span></div>`;
+}
 const zoneAttr = (s) => { const r = homeOf(s), u = secOf(s), z = rootOf(s).archived ? 'arch' : !u && r.schedId ? 'sched' : ''; return (u ? ` data-usec="${u}"` : '') + (z ? ` data-zone="${z}"` : ''); };
 function findTwins(list) {
   TWIN = {}; const g = {}, rank = (s) => (s.pinned ? 0 : s.status === 'running' ? 1 : needsYou(s) ? 2 : 3);
@@ -464,7 +476,7 @@ function sessRow(s, depth, kd, dup) {
   const model = s.model ? tierName(s.model) : '';
   const age = s.status === 'running' ? '' : shortAge(s.updatedAt || s.createdAt);
   const drag = !depth && !dup && s.kind !== 'subagent' ? ' draggable="true"' : '';
-  return `<div class="srow${s.id === cur ? ' sel' : ''}${depth ? ' child' : ''}${dup ? ' dup' : ''}${MSEL.has(s.id) ? ' msel' : ''}${window.UNREAD && window.UNREAD.has(s.id) ? ' unread' : ''}" data-sid="${s.id}"${zoneAttr(s)} data-pid="${S.projects.some((p) => p.id === s.projectId) ? s.projectId : ''}"${drag} style="padding-left:${9 + depth * 14}px;--d:${depth}"><span class="st ${s.asking && s.status !== 'running' ? 'asking' : s.status}"${s.asking ? ` title="Waiting for your answer: ${esc(s.asking.text)}"` : ''}><i></i></span>${s.pinned ? `<span class="rpin" title="Pinned">${ic('pin', 10)}</span>` : ''}<span class="ttl" title="${esc(s.asking ? 'Waiting for your answer: ' + s.asking.text : s.title)}">${kind}${esc(s.title)}</span>${s.priority ? `<span class="priob" title="Priority: gets Unreal before other chats">${ic('bolt', 12)}</span>` : ''}${s.asking && s.status !== 'running' ? '<span class="asktag">needs you</span>' : ''}${s.paused && s.status !== 'running' ? '<span class="tag warn" title="Paused by you: nothing continues it until you press Resume (Running) or write to it">paused</span>' : ''}${s.queued ? `<span class="m">+${s.queued}</span>` : ''}<span class="m mdl">${esc(model)}</span>${age ? `<span class="m age" title="Last active ${esc(new Date(s.updatedAt || s.createdAt).toLocaleString())}">${esc(age)}</span>` : ''}${kd ? `<button class="kidt${kd.open ? ' open' : ''}" data-kids="1" title="${kd.open ? 'Hide' : 'Show'} ${kd.n} nested chat${kd.n > 1 ? 's' : ''}${kd.dups ? ` (${kd.dups} earlier duplicate${kd.dups > 1 ? 's' : ''})` : ''}">${kd.dups && !kd.open ? '+' + kd.n : kd.n}${ic('chevDown', 11)}</button>` : ''}${a ? `<span class="ac" style="background:${a.color}" title="${esc(a.label)}"></span>` : ''}${depth ? '' : `<button class="pinb${s.pinned ? ' on' : ''}" data-pin="1" title="${s.pinned ? 'Unpin' : 'Pin to top'}">${ic('pin', 13)}</button>`}</div>`;
+  return `<div class="srow${s.id === cur ? ' sel' : ''}${depth ? ' child' : ''}${dup ? ' dup' : ''}${MSEL.has(s.id) ? ' msel' : ''}${window.UNREAD && window.UNREAD.has(s.id) ? ' unread' : ''}" data-sid="${s.id}"${zoneAttr(s)} data-pid="${S.projects.some((p) => p.id === s.projectId) ? s.projectId : ''}"${drag} style="padding-left:${9 + depth * 14}px;--d:${depth}"><span class="st ${s.asking && s.status !== 'running' ? 'asking' : s.status}"${s.asking ? ` title="Waiting for your answer: ${esc(s.asking.text)}"` : ''}><i></i></span>${s.pinned ? `<span class="rpin" title="Pinned">${ic('pin', 10)}</span>` : ''}<span class="ttl" title="${esc(s.asking ? 'Waiting for your answer: ' + s.asking.text : s.title)}">${kind}${esc(s.title)}</span>${s.priority ? `<span class="priob" title="Priority: gets Unreal before other chats">${ic('bolt', 12)}</span>` : ''}${s.asking && s.status !== 'running' ? '<span class="asktag">needs you</span>' : ''}${s.paused && s.status !== 'running' ? '<span class="tag warn" title="Paused by you: nothing continues it until you press Resume (Running) or write to it">paused</span>' : ''}${s.queued ? `<span class="m">+${s.queued}</span>` : ''}<span class="m mdl">${esc(model)}</span>${taskOf(s) && !depth ? `<span class="nx" title="${esc(taskTip(taskOf(s)))}">${esc(nextTxt(taskOf(s)))}</span>` : age ? `<span class="m age" title="Last active ${esc(new Date(s.updatedAt || s.createdAt).toLocaleString())}">${esc(age)}</span>` : ''}${kd ? `<button class="kidt${kd.open ? ' open' : ''}" data-kids="1" title="${kd.open ? 'Hide' : 'Show'} ${kd.n} nested chat${kd.n > 1 ? 's' : ''}${kd.dups ? ` (${kd.dups} earlier duplicate${kd.dups > 1 ? 's' : ''})` : ''}">${kd.dups && !kd.open ? '+' + kd.n : kd.n}${ic('chevDown', 11)}</button>` : ''}${a ? `<span class="ac" style="background:${a.color}" title="${esc(a.label)}"></span>` : ''}${depth ? '' : `<button class="pinb${s.pinned ? ' on' : ''}" data-pin="1" title="${s.pinned ? 'Unpin' : 'Pin to top'}">${ic('pin', 13)}</button>`}</div>`;
 }
 // Sorting / grouping / pinning. Pins live on the chat (state.json), the view choice in this window.
 const VIEW = Object.assign({ sort: 'active', group: 'folder', filter: 'all' }, (() => { try { return JSON.parse(localStorage.getItem('treeView') || '{}'); } catch { return {}; } })());
@@ -585,7 +597,13 @@ function renderTree0() {
   if (MSEL.size) html += `<div class="selbar"><b>${MSEL.size} selected</b><span class="sp"></span><button data-selact="move" title="Move the selected chats to a section">${ic('bookmark', 13)}Move to section</button><button data-selact="menu" title="More">${ic('dots', 14)}</button><button data-selact="clear" title="Clear the selection (Esc)">${ic('x', 13)}</button></div>`;
   if (need.length) html += grp('g-need', sec('s:need', 'need', 'Needs you', need.length, '', 'alert'), sortChats(need).map((s) => sessRow(s, 0, null, true)).join(''), collapsed.has('s:need'));
   // Scheduled sits above Pinned (asked 2026-12-18): one row per repeating task
-  if (sched.length) html += grp('g-sched', sec('s:sched', 'schedsec', 'Scheduled', roots(sched), '', 'clock', liveCount(sched)), tree(sched), collapsed.has('s:sched'));
+  // and one for every schedule that has no chat there (asked 2026-12-22: all of them must show), soonest first.
+  const inGroup = new Set(sched.map((s) => s.schedId)), bare = VIEW.filter && VIEW.filter !== 'all' ? [] : (S.sched || []).filter((t) => !inGroup.has(t.id));
+  if (sched.length || bare.length) {
+    const own = sched.filter((s) => !par(s)), when = (t) => (t && t.next) || Infinity;
+    const rows = own.map((s) => ({ at: when(taskOf(s)), h: tree(sched.filter((x) => homeOf(x) === s)) })).concat(bare.map((t) => ({ at: when(t), h: taskRow(t) }))).sort((a, b) => a.at - b.at);
+    html += grp('g-sched', sec('s:sched', 'schedsec', 'Scheduled', rows.length, '', 'clock', liveCount(sched)), rows.map((r) => r.h).join(''), collapsed.has('s:sched'));
+  }
   if (pinned.length) html += grp('g-pin', sec('s:pin', 'pinsec', 'Pinned', roots(pinned), '', 'pin', liveCount(pinned)), tree(pinned), collapsed.has('s:pin'));
   let usecHtml = '';
   for (const x of SECS()) { // your sections, in your order
@@ -682,6 +700,8 @@ $('tree').addEventListener('click', (e) => {
   const ao = e.target.closest('[data-archold]'); if (ao) { e.stopPropagation(); archiveOlderIdle(); return; }
   const sa = e.target.closest('[data-selact]');
   if (sa) { e.stopPropagation(); const r = sa.getBoundingClientRect(), a = sa.dataset.selact; if (a === 'clear') { MSEL.clear(); renderTree(); } else popMenu(a === 'move' ? moveItems([...MSEL]) : selItems([...MSEL]), r.left, r.bottom + 4); return; }
+  const tk = e.target.closest('[data-task]');
+  if (tk) { const t = (S.sched || []).find((x) => x.id === tk.dataset.task); if (t && t.sid && sess(t.sid)) { setView('session'); openSession(t.sid); } else { setView('sched'); SC.focus = tk.dataset.task; } return; }
   const pr = e.target.closest('.proj'), sr = e.target.closest('.srow');
   const pb = e.target.closest('[data-pin]'); if (pb && sr) { e.stopPropagation(); togglePin(sr.dataset.sid); return; }
   const kb = e.target.closest('[data-kids]');
@@ -1391,6 +1411,7 @@ const SC = { data: null };
 async function schedLoad() {
   SC.data = await hub.schedList().catch(() => null); schedRender();
   const n = SC.data ? SC.data.tasks.filter((t) => t.enabled).length : 0; $('schedCount').textContent = n || '';
+  if (SC.focus) { const el = document.querySelector(`#view-sched .sch[data-id="${CSS.escape(SC.focus)}"]`); SC.focus = null; if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 2500); } }
 }
 function schedRender() {
   const d = SC.data; if (!d) return;

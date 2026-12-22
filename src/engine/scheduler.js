@@ -84,8 +84,11 @@ function remove(id) {
   const i = D.tasks.findIndex((x) => x.id === id || x.title.toLowerCase() === String(id).toLowerCase()); if (i < 0) throw new Error('no such task');
   const [t] = D.tasks.splice(i, 1);
   for (const s of store.state.sessions) if (s.schedId === t.id && !s.archived) delete s.schedId; // its chat becomes an ordinary chat
+  for (const x of D.tasks) adopt(x); // the same task made again keeps the chat
   store.save(); D.log.push({ at: new Date().toISOString(), what: `removed "${t.title}"` }); save(); runnerRef && runnerRef.emit('state'); return { ok: true, removed: t.title };
 }
+// For the left panel: every schedule that will still run, or repeats and is paused. Finished one-offs are on the Scheduled page only.
+const brief = () => D.tasks.filter((t) => t.enabled || t.schedule.kind !== 'once').map((t) => ({ id: t.id, title: t.title, when: describe(t.schedule), next: t.enabled && !D.paused ? t.next : null, on: t.enabled && !D.paused, sid: (t.target === 'chat' ? t.sid : t.chatSid) || null }));
 const list = () => ({ paused: D.paused, tasks: D.tasks.map(view), log: D.log.slice(-15) });
 function setPaused(p) { D.paused = !!p; save(); runnerRef && runnerRef.emit('state'); return list(); }
 
@@ -184,8 +187,16 @@ async function tick(first) {
   finally { busy = false; }
 }
 async function runNow(id) { const t = D.tasks.find((x) => x.id === id); if (!t) return { error: 'no such task' }; await fire(t, 'started by you'); save(); runnerRef.emit('state'); return { ok: true, sid: t.lastSid }; }
+// A repeating task whose chat is not linked (the task was made again, or its chat lost the link) takes back the chat with its name.
+function adopt(t) {
+  if (!repeats(t) || store.session(t.chatSid)) return false;
+  const s = store.state.sessions.find((x) => (x.kind || 'chat') === 'chat' && !x.parentId && !x.mirror && !x.role && !x.archived && !x.schedId && x.title === t.title); if (!s) return false;
+  t.chatSid = s.id; s.schedId = t.id; delete s.sectionId; return true;
+}
 function toScheduledGroup() {
   let n = 0;
+  for (const t of D.tasks) if (adopt(t)) n++;
+  if (n) save();
   for (const t of D.tasks) {
     const s = t.chatSid && store.session(t.chatSid);
     if (s && (s.schedId !== t.id || s.sectionId)) { s.schedId = t.id; delete s.sectionId; n++; }
@@ -198,4 +209,4 @@ function start(runner) { runnerRef = runner; try { toScheduledGroup(); } catch {
 const PROMPT = `Scheduling: when the user asks you to do something later or repeatedly ("tomorrow at 3pm", "every weekday at 9", "every 2 hours", "remind me Friday"), call mcp__hub__schedule_task yourself instead of explaining how. Convert their words to a schedule in the computer's LOCAL time (current local time: {NOW}). Write "prompt" as a complete, self-contained instruction for the chat that will run it (it starts with no memory of this conversation unless target is "this_chat"). Use mcp__hub__list_schedules / cancel_schedule to show or remove them. After scheduling, say in one line what runs and when.`;
 const promptNote = () => PROMPT.replace('{NOW}', new Date().toLocaleString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
 
-module.exports = { toScheduledGroup, tidy, tidyAll, runNow, start, add, update, remove, list, setPaused, tick, promptNote, normSchedule, nextRun };
+module.exports = { brief, toScheduledGroup, tidy, tidyAll, runNow, start, add, update, remove, list, setPaused, tick, promptNote, normSchedule, nextRun };

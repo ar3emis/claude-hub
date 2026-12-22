@@ -1198,3 +1198,12 @@ body.dense #btnEffort{font-size:12px}
 .ushots img{display:block;max-width:100%;max-height:260px;min-height:40px;object-fit:contain}
 .ushots.many img{height:150px;width:auto;max-width:260px;object-fit:cover}
 .ushots .gone{padding:8px 12px;font-size:12px;color:var(--mut);cursor:default}
+
+/* schedules in the left panel */
+.trow{display:flex;align-items:center;gap:7px;min-height:27px;padding:4px 7px 4px 9px;border-radius:7px;font-size:12.8px;box-sizing:border-box;color:var(--fg2);cursor:pointer;margin:1px 0}
+.trow:hover{background:var(--hover);color:var(--fg)}
+.trow .ttl{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow .tic{display:grid;width:8px;overflow:visible;place-items:center;color:var(--mut);flex:none}
+.trow.off{opacity:.6}
+.srow .nx,.trow .nx{flex:none;font-size:11.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.sch.hit{outline:2px solid var(--acc);outline-offset:1px}

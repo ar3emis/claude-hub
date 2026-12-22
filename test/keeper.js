@@ -2,6 +2,7 @@
 // Offline: when the GitHub chat is woken, and when it is left alone.
 const os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert'), cp = require('child_process');
 process.env.CLAUDEHUB_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-keep-'));
+require('../src/engine/nighthold').active = () => false; // whatever this computer's night mode says
 const store = require('../src/engine/store'), keeper = require('../src/engine/keeper');
 (async () => {
   const now = Date.now(), min = 60e3, f = (ago) => [{ f: 'src/a.js', how: 'M', at: now - ago * min }], ok = { state: 'current', text: '', checkedAt: now };
