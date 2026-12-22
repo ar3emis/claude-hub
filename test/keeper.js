@@ -29,5 +29,10 @@ const store = require('../src/engine/store'), keeper = require('../src/engine/ke
   await keeper.tick(); assert.equal(sent.length, 1, 'another chat is working there');
   other.status = 'idle'; await keeper.tick(); assert.equal(sent.length, 2); assert(/a b\.txt/.test(sent[1].text)); await keeper.tick(); assert.equal(sent.length, 2);
   store.state.sessions = store.state.sessions.filter((s) => s.role !== 'github'); await keeper.tick(); assert(!keeper.session(), 'a deleted chat stays deleted'); assert.equal(keeper.open(), keeper.session().id);
+  // under the chat named in keeper.json; pinned again when that chat is gone
+  fs.writeFileSync(path.join(store.DIR, 'keeper.json'), JSON.stringify({ parent: 'other' })); delete require.cache[require.resolve('../src/engine/keeper')];
+  global.setTimeout = global.setInterval = () => 0; const k2 = require('../src/engine/keeper'); k2.start(R); global.setTimeout = realTimeout; global.setInterval = realInterval;
+  assert.equal(k2.session().parentId, 'other'); assert.equal(k2.session().pinned, false);
+  store.state.sessions = store.state.sessions.filter((s) => s.id !== 'other'); k2.open(); assert.equal(k2.session().parentId, null); assert(k2.session().pinned);
   console.log('KEEPER OK'); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

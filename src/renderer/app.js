@@ -472,7 +472,7 @@ function shortAge(ts) {
 }
 function sessRow(s, depth, kd, dup) {
   const a = acct(s.accountId);
-  const kind = TWIN[s.id] ? '<span class="kindtag" title="An older chat with the same name">earlier</span>' : s.kind === 'swarm' ? '<span class="kindtag">split</span>' : s.kind === 'subagent' ? '<span class="kindtag">agent</span>' : s.kind === 'delegate' ? '<span class="kindtag">task</span>' : '';
+  const kind = TWIN[s.id] ? '<span class="kindtag" title="An older chat with the same name">earlier</span>' : s.kind === 'swarm' ? '<span class="kindtag">split</span>' : s.kind === 'subagent' || (s.role === 'github' && depth) ? '<span class="kindtag">agent</span>' : s.kind === 'delegate' ? '<span class="kindtag">task</span>' : '';
   const model = s.model ? tierName(s.model) : '';
   const age = s.status === 'running' ? '' : shortAge(s.updatedAt || s.createdAt);
   const drag = !depth && !dup && s.kind !== 'subagent' ? ' draggable="true"' : '';

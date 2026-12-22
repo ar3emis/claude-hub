@@ -28,8 +28,15 @@ function ensure() {
     Object.assign(s, { role: 'github', pinned: true, titleManual: true });
   }
   if (K.id !== s.id) { K.id = s.id; save(); }
-  s.appendPrompt = PROMPT; s.cwd = dir; store.save(); R.emit('state');
+  s.appendPrompt = PROMPT; s.cwd = dir; store.save(); R.emit('state'); place();
   return s;
+}
+// keeper.json "parent": the chat it sits under in the left panel. Without one (or when that chat is deleted) it is pinned.
+function place() {
+  const s = session(); if (!s) return;
+  const up = K.parent && K.parent !== s.id && store.session(K.parent);
+  if (up && K.placed !== K.parent) { s.parentId = up.id; s.pinned = false; delete s.sectionId; K.placed = K.parent; save(); store.save(); R.emit('state'); }
+  else if (s.parentId && !store.session(s.parentId)) { s.parentId = null; s.pinned = true; store.save(); R.emit('state'); }
 }
 const git = (dir, args) => new Promise((res) => cp.execFile('git', args, { cwd: dir, windowsHide: true, timeout: 30e3, maxBuffer: 1 << 24 }, (e, out) => res(e ? null : String(out))));
 // Uncommitted files with the time each was last touched (a deleted file counts from its folder).
@@ -72,5 +79,5 @@ async function tick() {
 // Settings > Updates from GitHub > Open the GitHub chat (also brings a deleted one back).
 const open = () => (R && enabled() ? ensure().id : null);
 const tell = (s, text) => R.send(s.id, text, { auto: true, by: 'GitHub watch', from: 'GitHub watch' });
-function start(runner) { R = runner; setTimeout(() => tick().catch(() => {}), 45e3); setInterval(() => tick().catch(() => {}), 2 * 60e3); }
+function start(runner) { R = runner; try { place(); } catch {} setTimeout(() => tick().catch(() => {}), 45e3); setInterval(() => tick().catch(() => {}), 2 * 60e3); }
 module.exports = { start, open, tick, session, decide, changes, inUse, PROMPT };
