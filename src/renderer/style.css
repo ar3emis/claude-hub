@@ -1190,3 +1190,11 @@ body.dense #btnEffort{font-size:12px}
 .pickm hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
 .pickm .wm-h{font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut2);padding:8px 10px 4px}
 .pk-l{scrollbar-width:thin;scrollbar-color:rgb(var(--ov)/.25) transparent}
+
+/* screenshots inside your own messages */
+.ushots{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 4px}.ushots:first-child{margin-top:2px}
+.ushots button{display:block;padding:0;border:1px solid var(--line2);border-radius:10px;overflow:hidden;background:rgb(var(--ov)/.05);cursor:zoom-in;max-width:100%}
+.ushots button:hover{border-color:rgb(var(--acc-rgb)/.6)}
+.ushots img{display:block;max-width:100%;max-height:260px;min-height:40px;object-fit:contain}
+.ushots.many img{height:150px;width:auto;max-width:260px;object-fit:cover}
+.ushots .gone{padding:8px 12px;font-size:12px;color:var(--mut);cursor:default}

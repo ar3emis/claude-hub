@@ -281,7 +281,7 @@ async function forkAt(sid, n) {
   try { r = await hub.sessionForkAt(sid, { n }); }
   catch (e) { return toast('Fork failed\n' + (e && e.message || e)); }
   if (!r || r.error) return toast('Fork failed\n' + ((r && r.error) || ''));
-  await refreshState(); setComposer(r.id, r.text); await openSession(r.id); $('input').focus();
+  await refreshState(); putBack(r.id, r.text); await openSession(r.id); $('input').focus();
   notify({ title: 'Forked from that message', body: 'Edit it and send. The original chat is unchanged.' + (r.warn ? ' ' + r.warn : ''), kind: 'info', keep: false, ms: 4500 });
 }
 

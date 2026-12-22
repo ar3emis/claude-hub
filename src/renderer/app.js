@@ -1214,7 +1214,7 @@ function renderEvent(ev, sid) {
   const au = autoOf(ev);
   if (au) { host._cards = null; host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(autoNote(au, ev)); return; }
   switch (ev.k) {
-    case 'user': host._cards = null; host._turnMedia = new Set(); host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(el(`<div class="msg user"><div class="bub">${esc(ev.text)}</div><div class="uacts"><button class="rty" title="Retry: take back this message and its replies, and send it again">${ic('refresh', 13)}Retry</button><button class="frk" title="Fork: continue from this point in a new chat; this chat stays as it is">${ic('branch', 13)}Fork</button><button class="rwd" title="Rewind: take back this message and everything after it, and put the text back in the box to edit">${ic('undo', 13)}Rewind</button><button class="rmv" title="Remove this message and everything after it, as if it never happened">${ic('x', 13)}</button></div></div>`)); host.querySelectorAll('.msg.user.lastu').forEach((x) => x.classList.remove('lastu')); host.lastElementChild.classList.add('lastu'); if (ev.by) { const m0 = host.lastElementChild; m0.classList.add('byother'); m0.insertBefore(el(`<div class="ufrom">${esc(fromLabel(ev.by))}</div>`), m0.firstChild); } { const um = mediaInline(ev.text, sid, 4); if (um) host.lastElementChild.querySelector('.bub').after(um); } break;
+    case 'user': host._cards = null; host._turnMedia = new Set(); host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(el(`<div class="msg user"><div class="bub"></div><div class="uacts"><button class="rty" title="Retry: take back this message and its replies, and send it again">${ic('refresh', 13)}Retry</button><button class="frk" title="Fork: continue from this point in a new chat; this chat stays as it is">${ic('branch', 13)}Fork</button><button class="rwd" title="Rewind: take back this message and everything after it, and put the text back in the box to edit">${ic('undo', 13)}Rewind</button><button class="rmv" title="Remove this message and everything after it, as if it never happened">${ic('x', 13)}</button></div></div>`)); host.querySelectorAll('.msg.user.lastu').forEach((x) => x.classList.remove('lastu')); host.lastElementChild.classList.add('lastu'); if (ev.by) { const m0 = host.lastElementChild; m0.classList.add('byother'); m0.insertBefore(el(`<div class="ufrom">${esc(fromLabel(ev.by))}</div>`), m0.firstChild); } { const um = mediaInline(bubFill(host.lastElementChild.querySelector('.bub'), ev.text, sid), sid, 4); if (um) host.lastElementChild.querySelector('.bub').after(um); } break;
     case 'text': { clearLive('text'); const m = host.appendChild(el(`<div class="msg asst"><div class="md">${md(ev.text)}</div><div class="aacts"><button class="cpm" title="Copy this reply">${ic('copy', 13)}Copy</button></div></div>`)); m._t = ev.text; if (!ev.parent) { const seen = host._turnMedia || (host._turnMedia = new Set()); const fresh = mediaList(ev.text, 6).filter((p) => { const k = p.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); const ms = fresh.length ? mediaInline(fresh.join('\n'), sid, 6) : null; if (ms) m.appendChild(ms); } docDecorate(m, sid, host); break; }
     case 'thinking': {
       clearLive('thinking');
@@ -1481,7 +1481,7 @@ async function submitKey(key, mode = 'now') {
       const pid = homeFolder || ($('selFolder').value && $('selFolder').value !== '__add' ? $('selFolder').value : null);
       if ($('swarmOn').checked) {
         const id = await hub.swarmStart({ projectId: pid, goal: text, isolate: $('swarmIso').checked, permission: $('selPerm').value });
-        if (id && id.error) { setComposer(key, text); return toast(id.error); }
+        if (id && id.error) { putBack(key, text); return toast(id.error); }
         if (homeSec) await hub.sectionMove([id], homeSec); await refreshState(); if (curKey() === 'new') openSession(id); return;
       }
       const id = await hub.sessionNew(Object.assign({ projectId: pid, sectionId: homeSec }, composerOpts()));
@@ -1512,6 +1512,25 @@ $('input').addEventListener('input', () => { autosize(); syncSendBtn(); if (!MIC
 $('input').addEventListener('focus', () => hub.voiceWarm());
 $('input').addEventListener('input', () => { if (MIC.finishing && !MIC.on && MIC.key === curKey()) hub.voiceFinish(); }); // you started editing: take the text as it is
 // ---------- pasted / dropped screenshots ----------
+// In the text Claude gets, a screenshot is a line with its path. In the chat it is always shown as the picture itself.
+function splitShots(text) {
+  const paths = []; const t = String(text || '').replace(/\n*\[Screenshot: ([^\]\n]+)\][ \t]*/g, (m, p) => { paths.push(p.trim()); return ''; });
+  return { text: paths.length ? t.trim() : t, paths };
+}
+function bubFill(bub, text, sid) {
+  const x = splitShots(text), paths = [...new Set(x.paths)]; bub.textContent = x.text; if (!paths.length) return x.text;
+  const s = sess(sid) || {}, items = paths.map((p) => ({ g: { title: s.title || '', account: (acct(s.accountId) || {}).label || '', hubSession: sid }, i: { path: p, name: p.split(/[\\/]/).pop(), kind: 'image' } }));
+  const d = el(`<div class="ushots${paths.length > 1 ? ' many' : ''}">${paths.map((p, n) => `<button type="button" data-n="${n}" title="Open full size"><img decoding="async" src="${mediaUrl(p)}" alt="Screenshot"></button>`).join('')}</div>`);
+  d.querySelectorAll('img').forEach((im) => { im.onload = () => { if (FOLLOW.on) toBottom(); }; im.onerror = () => { const b = im.parentElement; b.className = 'gone'; b.textContent = 'Screenshot no longer on disk'; }; });
+  d.onclick = (e) => { const b = e.target.closest('button'); if (b && !b.classList.contains('gone')) lbShow(items, +b.dataset.n, 'chat'); };
+  bub.appendChild(d); return x.text;
+}
+// A message back in the box to edit: its text as text, its screenshots as attached pictures.
+function putBack(key, text, after) {
+  const x = splitShots(text), more = (after || '').trim();
+  if (x.paths.length) { const have = ATT[key] = ATT[key] || []; for (const p of x.paths) if (!have.some((a) => a.path === p)) have.push({ path: p, url: mediaUrl(p) }); }
+  setComposer(key, more ? (x.text ? x.text + '\n' : '') + after : x.text); if (key === curKey()) renderAtt();
+}
 function renderAtt() {
   const list = ATT[curKey()] || [], b = $('attBar');
   b.hidden = !list.length;
@@ -1590,7 +1609,7 @@ function renderQueue() {
   host.innerHTML = mine.map((x, i) => `<div class="upend" data-q="${esc(x.id)}"><div class="bub"></div><div class="pacts"><span class="pw">${ic('clock', 12)}Queued${mine.length > 1 ? ` ${i + 1} of ${mine.length}` : ''} · ${when}</span><button data-op="now" title="Send now: interrupt the current reply and send this next">${ic('arrowUp', 13, 2.4)}Send now</button><button data-op="edit" title="Take it back into the box to edit">${ic('edit', 13)}Edit</button><button data-op="remove" class="x" title="Remove it: it is never sent">${ic('x', 13, 2.4)}</button></div></div>`).join('') +
     (auto.length ? `<div class="await${open ? ' open' : ''}"><button class="aw-h" title="Sent to this chat by the hub's helpers while it was busy. They go in together${mine.length ? ', after your own messages,' : ''} when the reply finishes. Nothing for you to do.">${ic('clock', 13)}<span>${auto.length} automatic message${auto.length > 1 ? 's' : ''} waiting</span><i>${esc(who)}</i>${ic('chevDown', 13)}</button>` +
       (open ? `<div class="aw-l">${auto.map((x) => `<div class="aw-i" data-q="${esc(x.id)}"><b>${esc(x.from)}</b><time>${x.at ? clock(x.at) : ''}</time><span class="aw-x"></span><button data-op="remove" class="x" title="Discard it: it is never sent">${ic('x', 12, 2.4)}</button></div>`).join('')}<div class="aw-f"><span>They go in as one message${mine.length ? ', after yours' : ''}.</span><button data-op="clearauto">Discard all</button></div></div>` : '') + '</div>' : '');
-  host.querySelectorAll('.upend .bub').forEach((b, i) => { b.textContent = mine[i].text; });
+  host.querySelectorAll('.upend .bub').forEach((b, i) => { bubFill(b, mine[i].text, cur); });
   host.querySelectorAll('.aw-x').forEach((b, i) => { b.textContent = (autoClass(auto[i].text) || { body: auto[i].text }).body; });
   if (follow) toBottom();
 }
@@ -1598,7 +1617,7 @@ async function pendClick(b) {
   if (b.classList.contains('aw-h')) { PEND.open[cur] = !PEND.open[cur]; renderQueue(); return; }
   const sid = cur, op = b.dataset.op, row = b.closest('[data-q]'); if (!op) return;
   const r = await hub.sessionQueue(sid, op, row ? row.dataset.q : '');
-  if (op === 'edit' && typeof r === 'string') { const curText = $('input').value.trim(); setComposer(sid, curText ? r + '\n' + curText : r); $('input').focus(); }
+  if (op === 'edit' && typeof r === 'string') { putBack(sid, r, $('input').value); $('input').focus(); }
   await refreshState();
 }
 // Rewind (text back in the box) or remove (gone, as if never sent) one of your messages and everything after it.
@@ -1608,10 +1627,10 @@ async function rewindAt(sid, n, remove) {
   try { r = await hub.sessionRewind(sid, { n }); }
   catch (e) { return toast('Could not rewind: ' + (e && e.message || e)); }
   if (!r || r.error) return toast((r && r.error) || 'Could not rewind');
-  const prevDraft = draft[sid] || '';
+  const prevDraft = draft[sid] || '', prevAtt = (ATT[sid] || []).slice();
   delete EV[sid]; delete BUF[sid];
   await refreshState();
-  if (!remove) setComposer(sid, prevDraft.trim() ? r.text + '\n' + prevDraft : r.text);
+  if (!remove) putBack(sid, r.text, prevDraft);
   if (cur === sid) await openSession(sid);
   if (!remove) $('input').focus();
   const what = n > 1 ? 'that message and everything after it' : 'that message and its reply';
@@ -1621,7 +1640,7 @@ async function rewindAt(sid, n, remove) {
     clearTimeout(kill); bar.remove();
     const u = await hub.sessionRewind(sid, { undo: true });
     if (!u || u.error) return toast((u && u.error) || 'Could not undo');
-    if (!remove) setComposer(sid, prevDraft);
+    if (!remove) { ATT[sid] = prevAtt; setComposer(sid, prevDraft); if (sid === curKey()) renderAtt(); }
     delete EV[sid]; delete BUF[sid]; await refreshState(); if (cur === sid) await openSession(sid);
   };
   $('toasts').prepend(bar); // same place as every other notification: top right
