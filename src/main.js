@@ -1768,7 +1768,7 @@ app.whenReady().then(async () => {
   require('./engine/disk').start((n) => send('hub:notify', n));
   require('./engine/keeper').start(runner); // the GitHub chat
   // Hosted Claude turns outlive a restart; any other running turn would be cut off, so an update waits for it.
-  require('./engine/source').start((n) => send('hub:notify', n), () => require('electron').powerMonitor.getSystemIdleTime() >= 180 && [...runner.procs.values()].every((p) => p && p.meta && p.dir));
+  require('./engine/source').start((n) => send('hub:notify', n), () => require('electron').powerMonitor.getSystemIdleTime() >= 180 && [...runner.procs.values()].every((p) => p && p.meta && p.dir) && !store.state.sessions.some((s) => s.recovering) && !(((slots.raw() || {}).ue || []).length)); // and between Unreal jobs
   setTimeout(() => runner.backfillTitles().catch(() => {}), 20000);
 });
 // You clicked the Start menu / desktop icon while it already runs (e.g. started at sign-in): bring that window up.

@@ -36,6 +36,6 @@ function swap() {
 function start(notify, away) {
   tell = notify; const on = () => { const s = status(); return s && s.on ? s : null; };
   setTimeout(() => { if (on()) check(); }, 90e3); setInterval(() => { if (on()) check(); }, 30 * 60e3);
-  setInterval(() => { const s = on(); if (s && s.state === 'ready' && !busy && away()) swap(); }, 30e3);
+  setInterval(() => { const s = on(); const j = read() || {}; if (s && s.state === 'ready' && j.installedCommit !== j.buildCommit && !busy && away()) swap(); }, 30e3);
 }
 module.exports = { raw: read, status, set, check, swap, start };

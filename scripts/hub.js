@@ -13,7 +13,7 @@ const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['renderguard', 'live', 'spent', 'quota', 'tempstore', 'voicefast', 'subchats', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['renderguard', 'live', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'subchats', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -116,6 +116,9 @@ function progressWindow() {
   return step;
 }
 async function swap(first) {
+  // Installed already: no restart (2026-12-23: the state stayed "ready" after an update, so the Hub put the same build in place
+  // again and again while nobody was at the keyboard). "install" does it anyway.
+  { const j = info(); if (!first && j.buildCommit && j.installedCommit === j.buildCommit) { setInfo({ state: 'current', text: 'Up to date.' }); say('This version is already installed.'); return; } }
   const show = first ? () => {} : progressWindow();
   try { await replace(first, show); } catch (e) { show(100, 'The update did not go through: ' + e.message, { done: true, failed: true }); throw e; }
 }
@@ -136,7 +139,7 @@ async function replace(first, show) {
   show(55, 'Installing the new version');
   if (full) await put(from, to); else for (const n of ['app.asar', 'app.asar.unpacked']) await put(path.join(from, 'resources', n), path.join(res, n));
   const exe = path.join(to, APP);
-  setInfo({ exe, installedCommit: j.buildCommit, installedAt: Date.now() });
+  setInfo({ exe, installedCommit: j.buildCommit, installedAt: Date.now(), state: 'current', text: 'Up to date.' });
   show(75, 'Opening Claude Hub');
   const start = () => cp.spawn(exe, !first ? ['--at-login', '--updated'] : was ? ['--at-login'] : [], { detached: true, stdio: 'ignore', cwd: to, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE')) }).unref();
   start();
