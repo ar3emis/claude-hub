@@ -68,12 +68,19 @@ function prepare(base, sid) {
   }
   return dir;
 }
+// base: the data folder, or a list of folders that hold one folder per chat (tempstore.bases()): then true = none is left.
 function cleanup(base, s, live, slot, now = Date.now()) {
+  if (Array.isArray(base)) {
+    const dirs = scratch('.', s.id) ? base.map((b) => path.join(b, s.id)).filter((d) => fs.existsSync(d)) : [];
+    let all = true; for (const d of dirs) if (!cleanup(null, s, live, slot, now, d)) all = false;
+    return all;
+  }
+  const given = arguments[5];
   const cutoff = now - 24 * 60 * MIN;
   if (!live || live.length || slot || !s.disposable || !s.autoDone || !s.turnEndAt ||
       s.turnEndAt > cutoff || s.status !== 'idle' || s.bgPending || s.interrupted ||
       s.paused || s.userStopped || s.asking || s.queue?.length) return false;
-  const dir = scratch(base, s.id);
+  const dir = given || scratch(base, s.id);
   if (!dir || !fs.lstatSync(path.dirname(dir)).isDirectory()) return false;
   const entries = [];
   function collect(p, depth) {

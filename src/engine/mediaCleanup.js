@@ -42,8 +42,8 @@ function blocked(store, runner, pt, slot, workCount) {
 function create(store, review, check, refresh = async () => {}) {
   const base = store.DIR, vault = path.join(base, 'media-quarantine');
   const sheets = path.join(base, 'manager', 'sheets'), images = path.join(base, 'images');
-  const temp = path.join(base, 'disposable'), sessions = path.join(base, 'sessions');
-  const roots = [sheets, images, temp, store.SCRATCH, path.join(base, 'videos')];
+  const temps = [...new Set([path.join(base, 'disposable'), ...(store === require('./store') ? require('./tempstore').bases() : [])])], sessions = path.join(base, 'sessions');
+  const videos = path.join(base, 'videos'), roots = [sheets, images, store.SCRATCH, videos, ...temps];
   let shown = new Map(), locked = false;
   function allowed(p) {
     return path.isAbsolute(p) && path.resolve(p) === p && media.test(p) &&
@@ -124,18 +124,20 @@ function create(store, review, check, refresh = async () => {}) {
           if (!/^ffmpeg(?:\.exe)?\s/i.test(cmd) || /[;&|\r\n<>$%\x60]/.test(cmd) || !/\s-i\s/.test(cmd)) continue;
           const match = cmd.match(/\s(?:"([^"]+)"|'([^']+)'|([^\s"']+))$/);
           const p = match && (match[1] || match[2] || match[3]);
-          if (p && path.isAbsolute(p) && [store.SCRATCH,temp,roots[4]].some(r => inside(r,p)))
+          if (p && path.isAbsolute(p) && [store.SCRATCH,videos,...temps].some(r => inside(r,p)))
             add(path.resolve(p),'Hub FFmpeg output',sid,t.t,e.t);
         }
       }
     }
     for (const s of byId.values()) {
       if (!s.disposable || !uuid.test(s.id)) continue;
+      for (const temp of temps) {
       const dir = path.join(temp,s.id,'media');
       let names;
       try { names = files(dir); } catch { continue; } // A junction cannot contribute candidates.
       if (heldRow && path.dirname(heldRow.path) === dir) names.push(path.basename(heldRow.path));
       for (const name of names) add(path.join(dir,name),'Chat media staging folder',s.id);
+      }
     }
     const rows = [];
     for (const [key,row] of found) {

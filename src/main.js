@@ -1758,6 +1758,7 @@ app.whenReady().then(async () => {
   setInterval(() => runner.refreshAll().catch(() => {}), 4 * 60 * 1000);
   await Promise.race([refreshP, new Promise((r) => setTimeout(r, 6000))]);
   for (const qs of store.state.sessions) if ((qs.queue || []).length) { runner.dropStale(qs); runner.tidyQueue(qs); } // automatic messages an older version queued twice
+  setInterval(() => { try { runner.resumeQuota(); } catch {} }, 60e3); // chats that wait for quota
   const resumed = runner.resumeInterrupted();
   if (resumed.length) setTimeout(() => send('hub:notify', { title: 'Continuing ' + resumed.length + ' interrupted session' + (resumed.length > 1 ? 's' : ''), body: resumed.map((id) => (store.session(id) || {}).title).join(' · '), kind: 'info', sid: resumed[0] }), 2500);
   // Older copies of chats that moved between accounts share one file from now on (share.js); once after the start, then daily.

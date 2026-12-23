@@ -10,6 +10,7 @@ const store = require('./store');
 const share = require('./share');
 const review = require('./review');
 const life = require('./lifecycle');
+const tempstore = require('./tempstore');
 const pt = require('./proctrack');
 
 const WB = path.join(os.homedir(), '.claude', 'tools', 'workboard');
@@ -810,13 +811,16 @@ function startAutopilot(runner) {
     for (const s of store.state.sessions) {
       if (!s.disposable || !s.autoDone || s.recovering || runner.procs.has(s.id)) continue;
       try {
-        if (life.cleanup(store.DIR, s, life.workers(pt, s.id), slotOf(s, snapshot))) {
+        if (life.cleanup(tempstore.bases(), s, life.workers(pt, s.id), slotOf(s, snapshot))) {
           delete s.disposable;
           store.save();
         }
       } catch (e) { if (e.code !== 'ENOENT') console.warn('Deferred cleanup', s.id, e.message); }
     }
   };
+  const inUse = (sid) => { const s = store.session(sid); return !!s && (runner.procs.has(sid) || s.status === 'running' || !!s.recovering || !!s.interrupted || !!s.bgPending || !!s.quotaWait || (s.queue || []).length > 0 || pt.has('hub:' + sid)); };
+  const trim = () => { if (!TEST && !runner.quitting) tempstore.trim(inUse).catch(() => {}); };
+  setTimeout(trim, 10 * 60e3); setInterval(trim, 3 * 3600e3);
   setTimeout(sweep, 120000);
   setInterval(sweep, 3600000);
 }
