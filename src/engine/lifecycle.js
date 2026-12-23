@@ -54,6 +54,15 @@ function canRelease(h, slot, live, now) {
     !/you are (using|working)/i.test(w.why || '');
 }
 
+// Unreal that a chat's own script opened while the chat was idle and that nobody uses: may the next project have it?
+// slot-admin looks once more for a render or files being written before it closes anything.
+function canPassOn(h, slot, now) {
+  const c = slot && slot.holder, w = h.wd, m = (c && c.members) || [];
+  return !!(c && w) && !slot.userHold && !slot.paused && !c.external && c.owner === h.owner && c.since === h.since &&
+    m.length === 1 && m[0].owner === h.owner && h.procs.length === 1 && h.procs[0].pid === h.uePid && w.pid === h.uePid &&
+    now - Date.parse(w.at) < 3 * MIN && !w.rendering && w.logQuietMin >= 5 && !/you are (using|working)/i.test(w.why || '');
+}
+
 // Only opt-in disposable files. Never traverse a project, a junction or a symlink.
 function scratch(base, sid) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sid)) return null;
@@ -103,4 +112,4 @@ function cleanup(base, s, live, slot, now = Date.now()) {
   }
   return true;
 }
-module.exports = { resumeBlockers, killedOutside, outcome, workers, diskFailure, canRelease, prepare, cleanup };
+module.exports = { resumeBlockers, killedOutside, outcome, workers, diskFailure, canRelease, canPassOn, prepare, cleanup };

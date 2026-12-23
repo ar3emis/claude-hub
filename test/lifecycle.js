@@ -120,10 +120,39 @@ test('cleanup preserves young, busy, unowned, linked and unfinished data', () =>
 });
 test.after(() => {
   // Only remove the empty fixture folders this test created.
-  for (const dir of fs.readdirSync(path.join(root,'disposable'))) fs.rmdirSync(path.join(root,'disposable',dir));
+  for (const dir of fs.readdirSync(path.join(root,'disposable'))) { const d = path.join(root,'disposable',dir); if (fs.existsSync(path.join(d,'tmp'))) fs.rmdirSync(path.join(d,'tmp')); fs.rmdirSync(d); }
   fs.rmSync(path.join(root,'mcp'), { recursive: true, force: true }); // the turns' prompt files
   for (const dir of ['disposable','images','keep']) fs.rmdirSync(path.join(root,dir));
   fs.rmdirSync(root);
+});
+test('a script that got Unreal for an idle chat: the chat is woken, or Unreal is passed on without quota', () => {
+  const at = now - 10 * min, g = { ...h, mode: 'headless', state: 'active', since: new Date(at).toISOString(), procs: [{ pid: 51, gui: false }] };
+  const wd = (o) => ({ ...h.wd, script: true, progress: true, logQuietMin: 6, ...o }), wait = { items: [{ state: 'waiting', project: 'D:/Other.uproject' }] };
+  const plan = (o, s, room, st = wait) => slots.holderPlan({ ...g, wd: wd(o) }, { turnEndAt: at - min, ...s }, st, now, room).do;
+  assert.equal(plan({}, {}, true), 'wake');
+  assert.equal(plan({ logQuietMin: 0 }, {}, true), 'wake');
+  assert.equal(plan({}, {}, false), 'release');
+  assert.equal(plan({}, {}, false, { items: [] }), 'wait');
+  assert.equal(plan({ rendering: true }, {}, false), 'wait');
+  assert.equal(plan({ logQuietMin: 1 }, { autoDone: true }, true), 'wait'); // its script works for a finished chat
+  assert.equal(plan({}, { autoDone: true }, true), 'wake');
+  assert.equal(plan({}, { paused: true }, true), 'wait');
+  assert.equal(plan({}, { turnEndAt: now - 3 * min }, true), 'wait'); // left running by a turn that had Unreal: a job with pauses
+  const own = { holder: { owner: h.owner, since: g.since, members: [{ owner: h.owner, job: 51 }] } };
+  assert.ok(life.canPassOn({ ...g, wd: wd({}) }, own, now));
+  for (const o of [{ rendering: true }, { logQuietMin: 2 }, { pid: 9 }, { why: 'you are using it' }]) assert.ok(!life.canPassOn({ ...g, wd: wd(o) }, own, now));
+  assert.ok(!life.canPassOn({ ...g, wd: wd({}) }, { holder: { ...own.holder, members: [{ owner: h.owner }, { owner: 'mate' }] } }, now));
+});
+test('a finished chat keeps its place while its own script still asks', () => {
+  const s = { turnEndAt: now - 60 * min }, iso = (m) => new Date(now - m * min).toISOString();
+  assert.ok(slots.stillAsks({ lastPoll: iso(1) }, s, now));
+  assert.ok(!slots.stillAsks({ lastPoll: iso(1), kept: true }, s, now)); // only the Hub kept it
+  assert.ok(!slots.stillAsks({ lastPoll: iso(61) }, s, now));
+  assert.ok(!slots.stillAsks({ lastPoll: iso(20) }, s, now));
+  const was = { sid: 'x', seen: now - min };
+  const e = (o) => slots.endedPlan({ ...was, ...o }, null, { id: 'x', autoDone: true, turnEndAt: now - 60 * min }, { items: [] }, now, true, false);
+  assert.equal(e({ late: true }), 'wake');
+  assert.equal(e({}), null);
 });
 test('unstarted grant expires after ten idle minutes without quota', () => {
   const start = { ...h, state:'starting', uePid:null, ueOpen:false, wd:null };

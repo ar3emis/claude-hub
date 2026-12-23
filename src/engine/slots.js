@@ -582,6 +582,15 @@ function userHeld(it) {
 }
 const DRIVE = (o, proj, n) => `Claude Hub autopilot: you still hold Unreal (owner "${o}"${proj ? `, project ${proj}` : ''}) and your turn ended. Other work waits for it, so carry on with the Unreal steps now and stay in this turn until they are finished: wait for renders, compiles and captures in the foreground (up to 10 minutes per command, repeat as needed).
 When the Unreal steps are finished, run ue-guard.ps1 stop for the project. When the whole task is finished, say where the result is and end your reply with the line: ALL DONE. If you need a decision only the user can make, run ue-guard.ps1 stop first, then ask it plainly.${n ? ` Your last ${n === 1 ? 'turn' : n + ' turns'} changed nothing: find out why before you repeat a step, and take another way if the same step keeps failing.` : ''}`;
+// A script the chat left running got Unreal for it after its turn had ended, and opened it.
+const late = (h, s) => !!(h.uePid || h.ueOpen) && (s.turnEndAt || 0) < new Date(h.since).getTime();
+// The entry of a finished chat is dropped, unless a script it left running still asks for Unreal itself (2026-12-23: a chat's
+// filming script was taken off the list every minute, queued again at the end each time and would never have had a turn).
+// Entries the Hub keeps alive for a chat (kept) are not such a script.
+function stillAsks(q, s, now) { const p = q ? new Date(q.lastPoll).getTime() : 0; return !!q && !q.kept && p > (s.turnEndAt || 0) + 30e3 && now - p < 15 * 60e3; }
+const LAUNCHED = (o, proj) => `Claude Hub autopilot: the script you left running got Unreal (owner "${o}"${proj ? `, project ${proj}` : ''}) and opened it. Nobody uses it until you do, and other projects wait.
+Look first at what your script does with it. If it does the Unreal work by itself, let it, wait for it in this turn and check the result. If the open editor waits for you, continue the task in it now. Do not start a second one.
+When the Unreal steps are finished, run ue-guard.ps1 stop for the project. When the whole task is finished, say where the result is and end your reply with the line: ALL DONE.`;
 // What to do about a chat of Claude Hub that has Unreal while no turn of it runs. Returns { do: 'wait' | 'wake' | 'release', why }.
 function holderPlan(h, s, st, now, room) {
   const wd = h.wd || {}; const since = new Date(h.since).getTime();
@@ -591,11 +600,18 @@ function holderPlan(h, s, st, now, room) {
   const user = /you are (using|working)/.test(wd.why || '');
   // Unreal itself is working: a render, a compile. Or a script the chat left running drives it (a recording, a chain of
   // renders): such a job has pauses, so it counts until Unreal has been silent for 45 min.
-  const lq = wd.logQuietMin; const busy = !!wd.rendering || lq != null && (lq < 3 || (!!wd.script && lq < 45));
+  const lq = wd.logQuietMin; const busy = !!wd.rendering || lq != null && (lq < 3 || (!late(h, s) && !!wd.script && lq < 45));
   if (user) return { do: 'wait', why: 'you are using it' };
   if (s.userStopped || s.paused || s.archived) return { do: 'wait' };
   if (!mates && h.state === 'starting' && !h.uePid && !h.ueOpen && quiet >= 10 && !room)
     return { do: 'release', why: 'the reservation expired before an editor started', stuck: true };
+  // Opened by its script while the chat was idle: that chat is woken for it, or the next project gets its turn when no account
+  // has quota (2026-12-23: such an editor stood unused for 28 min while 20 chats waited).
+  if (late(h, s) && !mates && !s.autoAsks && !s.asking && h.state !== 'starting') {
+    if (busy && s.autoDone) return { do: 'wait' }; // the script does the work of a finished chat
+    if (room) return (now - since) / 60e3 < 1 ? { do: 'wait' } : { do: 'wake', why: 'its script got Unreal', late: true };
+    return !busy && others && lq >= 5 ? { do: 'release', why: 'no account has quota to use it', late: true } : { do: 'wait', why: 'no account has quota' };
+  }
   if (s.autoDone) return busy || mates || quiet < (others ? 2 : 30) ? { do: 'wait' } : { do: 'release', why: 'its task is finished' };
   if (s.autoAsks || s.asking) return others && !busy && quiet >= 5 && !mates ? { do: 'release', why: 'it waits for your answer' } : { do: 'wait' };
   if ((s.idleWakes || 0) >= 3) return busy || mates ? { do: 'wait' } : { do: 'release', why: 'three turns in a row did nothing with it', stuck: true };
@@ -611,7 +627,9 @@ function holderPlan(h, s, st, now, room) {
 // look (and when); cur: who has it now. Returns 'wake' | 'later' | null (nothing to do).
 function endedPlan(was, cur, s, st, now, room, running) {
   if (!was || (cur && cur.sid === was.sid)) return null;
-  if (!s || now - was.seen > 14 * 3600e3 || !chatWants(s) || s.wakeStop) return null;
+  // A finished chat too, when the script it left running did the work: its result still has to be looked at.
+  const wants = chatWants(s) || !!(was.late && s && s.autoDone && !s.userStopped && !s.paused && !s.archived && !s.mirror);
+  if (!s || now - was.seen > 14 * 3600e3 || !wants || s.wakeStop) return null;
   if (running || (s.queue || []).length || (s.turnEndAt || 0) > was.seen) return null; // it was there when it ended
   if (st.items.some((x) => x.hubSid === s.id && x.state === 'waiting')) return null; // queued again: it goes on by itself
   return room ? 'wake' : 'later';
@@ -619,7 +637,7 @@ function endedPlan(was, cur, s, st, now, room, running) {
 const ENDED = (o, proj, at) => `Claude Hub autopilot: the Unreal work you left running (owner "${o}"${proj ? `, project ${proj}` : ''}) has ended; Unreal was given back at about ${at}. Look at its log and output now, check the result yourself, and go on with the task until the finished result exists.
 If it needs Unreal again, ask for it with ue-guard.ps1 (your place is kept when it says BLOCKED). When the whole task is finished, say where the result is and end your reply with the line: ALL DONE.`;
 async function ended(h, st, runner, note) {
-  const cur = h && h.hubSid && !h.external && h.kind !== 'user' ? { owner: h.owner, sid: h.hubSid, project: h.project, seen: Date.now() } : null;
+  const cur = h && h.hubSid && !h.external && h.kind !== 'user' ? { owner: h.owner, sid: h.hubSid, project: h.project, seen: Date.now(), late: late(h, store.session(h.hubSid) || {}) } : null;
   const list = [AP.ended, AP.held].filter(Boolean); AP.held = cur; AP.ended = null;
   for (const was of list) {
     const s = store.session(was.sid); const p = endedPlan(was, cur, s, st, Date.now(), !!s && runner.hasRoom(s), !!s && (runner.procs.has(s.id) || s.status === 'running'));
@@ -651,7 +669,8 @@ async function holder(h, st, runner, note) {
   const live = life.workers(pt, s.id);
   const p = holderPlan(h, s, st, now, runner.hasRoom(s));
   if (p.do === 'release') {
-    if (!life.canRelease(h, slotFile(), live, now)) {
+    if (!(p.late ? life.canPassOn(h, slotFile(), now) : life.canRelease(h, slotFile(), live, now))) {
+      if (p.late) return true; // looked at again in a minute
       warn('unsafe', 'Automatic release deferred. Could not confirm sole ownership and an idle editor with no other workers.');
       return true;
     }
@@ -687,10 +706,10 @@ async function holder(h, st, runner, note) {
     return true;
   }
   if (p.do === 'wake') {
-    if (!live || live.some(x => x.pid !== h.uePid) || h.wd?.script && h.wd.progress) return true;
+    if (!p.late && (!live || live.some(x => x.pid !== h.uePid) || h.wd?.script && h.wd.progress)) return true;
     const first = h.state === 'starting' || (s.turnEndAt || 0) < new Date(h.since).getTime();
     s.autoWoke = true; s.bgPending = false; s.turnEndAt = Date.now(); delete s.wakeStop; store.save();
-    try { await wake(h, first ? GRANTED(h.owner, h.project, 'no turn of yours was running') : DRIVE(h.owner, h.project, s.idleWakes || 0), runner, true); note(h, first ? 'Unreal is its turn: woken to do its Unreal work' : 'Still had Unreal: continued', s.id); }
+    try { await wake(h, p.late ? LAUNCHED(h.owner, h.project) : first ? GRANTED(h.owner, h.project, 'no turn of yours was running') : DRIVE(h.owner, h.project, s.idleWakes || 0), runner, true); note(h, p.late ? 'Its script got Unreal: woken to use it' : first ? 'Unreal is its turn: woken to do its Unreal work' : 'Still had Unreal: continued', s.id); }
     catch (e) { note(h, `Has Unreal but could not be woken (${e.message})`); }
   }
   return true;
@@ -740,7 +759,7 @@ async function autopilot(runner) {
     // A chat of Claude Hub that said ALL DONE is finished: nothing puts it back in the Unreal queue.
     for (const x of st.items.filter((y) => y.hubSid && !y.member)) {
       const xs = store.session(x.hubSid);
-      if (xs && xs.autoDone && xs.status !== 'running' && !runner.procs.has(xs.id)) { await ps(['remove', x.owner]).catch(() => {}); note(x, 'Taken off the Unreal list: its task is finished', xs.id); return; }
+      if (xs && xs.autoDone && xs.status !== 'running' && !runner.procs.has(xs.id) && !stillAsks(arr(s.queue).find((q) => q.owner === x.owner), xs, now)) { await ps(['remove', x.owner]).catch(() => {}); note(x, 'Taken off the Unreal list: its task is finished', xs.id); return; }
     }
     if (h && h.hubSid && !h.external && h.kind !== 'user' && await holder(h, st, runner, note)) { /* handled */ }
     else if (h && h.kind !== 'user' && !h.external && (h.cliId || h.task || h.hubSid) && !userHeld(h)) {
@@ -1018,4 +1037,4 @@ async function actNow(op, o, runner, extra) {
   throw new Error('unknown op ' + op);
 }
 
-module.exports = { slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
+module.exports = { stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
