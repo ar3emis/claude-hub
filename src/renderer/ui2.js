@@ -970,7 +970,8 @@ function pkOpen(sel) {
   if (find) { const q = PK.m.querySelector('input'); q.oninput = () => { PK.q = q.value.trim(); pkDraw(); pkPlace(); pkMark(PK.rows.findIndex((r) => !r.h && !r.line && !r.more)); }; q.focus(); } else sel.focus();
   document.addEventListener('pointerdown', pkAway, true); document.addEventListener('keydown', pkKey, true); addEventListener('blur', pkBlur); addEventListener('resize', pkBlur);
 }
-const pkSel = (t) => { const s = t && t.closest && t.closest('select'); return s && !s.multiple && !(s.size > 1) ? s : null; };
+// The whole pill opens its list, the icon and the edges too (they did nothing once a folder was chosen).
+const pkSel = (t) => { const c = t && t.closest ? t.closest('select, label.pill') : null, s = c && c.tagName === 'LABEL' ? c.querySelector('select') : c; return s && !s.multiple && !(s.size > 1) ? s : null; };
 document.addEventListener('mousedown', (e) => { const s = pkSel(e.target); if (!s || e.button) return; e.preventDefault(); if (s.disabled) return; if (PK.skip && Date.now() - PK.skip < 400 && PK.sel === s) { PK.skip = 0; return; } pkOpen(s); }, true);
 document.addEventListener('keydown', (e) => { const s = !PK.m && pkSel(e.target); if (s && !s.disabled && !e.ctrlKey && ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); pkOpen(s); } }, true);
 Object.assign(window, { homeHtml, ui2Sync, ui2Render, settingsRender, paletteOpen, sideToggle, rightClose, rightDoc, UNREAD, chatMenu, popMenu, closeMenus, moveItems, moveTo, newSection, folderItems, setSecFolder, secItems, selItems, archiveChats,

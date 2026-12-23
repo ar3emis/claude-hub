@@ -987,11 +987,18 @@ function syncSendBtn() {
   const dictating = (MIC.on || MIC.finishing) && MIC.key === curKey();
   b.disabled = !stop && ((!has && !dictating) || $('input').disabled);
 }
+// Every "add a folder" button. Returns the folder that was picked, also one that was on the list already.
+async function addFolder() {
+  try {
+    const before = new Set(S.projects.map((p) => p.id)), ids = await hub.projectAdd(); await refreshState();
+    return S.projects.find((p) => (ids || [])[0] === p.id) || S.projects.find((p) => !before.has(p.id)) || null;
+  } catch (e) { toast('Could not add the folder: ' + (e && e.message || e)); return null; }
+}
+// From a button outside the folder box: a new chat being written goes into the folder just picked.
+async function addFolderForNew() { const added = await addFolder(); if (added && !cur) { homeFolder = added.id; syncControls(); } }
 $('selFolder').onchange = async (e) => {
   if (e.target.value === '__add') {
-    const before = new Set(S.projects.map((p) => p.id));
-    const ids = await hub.projectAdd(); await refreshState();
-    const added = S.projects.find((p) => (ids || [])[0] === p.id) || S.projects.find((p) => !before.has(p.id));
+    const added = await addFolder();
     if (!added) { syncControls(); return; } // cancelled: the folder stays as it was
     e.target.value = added.id;
   }
@@ -1607,7 +1614,7 @@ $('composer').addEventListener('dragleave', () => $('composer').classList.remove
 $('composer').addEventListener('drop', (e) => { const f = [...(e.dataTransfer.files || [])].filter((x) => x.type.startsWith('image/')); $('composer').classList.remove('dropping'); if (!f.length) return; e.preventDefault(); addImageFiles(f); });
 $('attBar').addEventListener('click', (e) => { const x = e.target.closest('.ax'); if (!x) return; (ATT[curKey()] || []).splice(+x.closest('.att').dataset.n, 1); renderAtt(); }); // speech model loads in the background so dictation is instant
 $('btnPlus').onclick = (e) => { e.stopPropagation(); $('plusMenu').hidden = !$('plusMenu').hidden; };
-$('plusMenu').addEventListener('click', async (e) => { const b = e.target.closest('button[data-act="folder"]'); if (!b) return; $('plusMenu').hidden = true; const before = new Set(S.projects.map((p) => p.id)); await hub.projectAdd(); await refreshState(); const added = S.projects.find((p) => !before.has(p.id)); if (added && !cur) { homeFolder = added.id; syncControls(); } });
+$('plusMenu').addEventListener('click', (e) => { if (!e.target.closest('button[data-act="folder"]')) return; $('plusMenu').hidden = true; addFolderForNew(); });
 $('swarmOn').onchange = () => { syncControls(); updateRoute(); };
 async function updateRoute() {
   const chip = $('routechip');
@@ -1632,7 +1639,7 @@ $('btnStop').onclick = () => { if (!cur) return; $('btnStop').classList.add('bus
 hub.onRename((sid) => renameHere(sid));
 hub.onDeleted(async (sid) => { delete EV[sid]; setDraft(sid, ''); await refreshState(); if (sid === cur) goHome(); });
 $('btnNew').onclick = () => goHome();
-$('btnAddProject').onclick = () => hub.projectAdd();
+$('btnAddProject').onclick = () => addFolderForNew();
 
 $('btnRefresh').onclick = async () => { toast('Refreshing quota…', 1500); await hub.usageRefresh(); };
 $('btnSync').onclick = async () => { const r = await hub.syncRun(false); toast(Array.isArray(r) ? (r.join('\n') || 'Nothing to sync.') : String(r && r.error)); };
