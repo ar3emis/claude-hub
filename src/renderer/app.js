@@ -917,6 +917,7 @@ function syncControls() {
   $('title').disabled = !s;
   const a = s && acct(s.accountId);
   const bits = s ? [a ? `<span class="dotc" style="background:${a.color}"></span>${esc(a.label)}` : 'Auto account', s.model ? esc(tierName(s.model)) : '', s.turns ? `${s.turns} turn${s.turns > 1 ? 's' : ''}` : '', s.tokens ? `${fmtTok(s.tokens)} tokens` : '', s.ctx ? `<span class="ctx${s.ctx / ctxMax(s) >= 0.85 ? ' hot' : ''}" title="How full this chat's memory is: ${fmtTok(s.ctx)} of ${fmtTok(ctxMax(s))} tokens. Near 100% Claude compacts older messages.">context ${Math.round((s.ctx / ctxMax(s)) * 100)}%</span>` : '', s.projectId && S.projects.find((p) => p.id === s.projectId) ? esc(S.projects.find((p) => p.id === s.projectId).name) : ''].filter(Boolean) : [];
+  if (s && s.kind === 'subagent' && sess(s.parentId)) bits.unshift(`<button class="sub-back" data-back="${s.parentId}" title="Back to the chat that called this subagent">← ${esc(sess(s.parentId).title)}</button>`);
   $('sub').innerHTML = bits.join('<span>·</span>');
   const mir = s && s.mirror;
   const running = !!(s && s.status === 'running' && s.kind !== 'subagent' && !mir);
@@ -961,7 +962,7 @@ function syncSendBtn() {
   const stop = running && !has && !MIC.on;
   b.classList.toggle('stop', stop);
   b.innerHTML = ic(stop ? 'stop' : 'arrowUp', 17, 2.2);
-  b.title = stop ? 'Stop' : running ? (s.live ? 'Send (Enter): Claude reads it after the current step, nothing is stopped' : 'Send now: interrupts the reply (Enter) · Ctrl+Enter queues it') : 'Send (Enter) · Ctrl+Enter queues';
+  b.title = stop ? 'Stop' : running ? (s.live ? 'Send (Enter): Claude reads it after the current step · Ctrl+Enter waits until the reply is finished' : 'Send now: interrupts the reply (Enter) · Ctrl+Enter queues it') : 'Send (Enter) · Ctrl+Enter queues';
   const dictating = (MIC.on || MIC.finishing) && MIC.key === curKey();
   b.disabled = !stop && ((!has && !dictating) || $('input').disabled);
 }
@@ -1244,6 +1245,7 @@ function renderEvent(ev, sid) {
     }
     case 'flow': flowCard(sid, ev, host); break;
     case 'tool': {
+      if (ev.name === 'SubagentHandback' && ev.input && ev.input.message) return renderEvent({ k: 'text', text: ev.input.message, t: ev.t }, sid); // a subagent's report
       const isDel = ev.name === 'mcp__hub__delegate_task';
       if (isDel || /^(Task|Agent)$/.test(ev.name)) {
         const i = ev.input || {};
@@ -1354,7 +1356,8 @@ function renderTranscript(keepPos) {
   else toBottom();
 }
 $('transcript').addEventListener('scroll', () => $('topbar').classList.toggle('scrolled', $('transcript').scrollTop > 4));
-$('transcript').addEventListener('click', (e) => {
+$('sub').addEventListener('click', (e) => { const b = e.target.closest('[data-back]'); if (b) openSession(b.dataset.back); });
+$('transcript').addEventListener('click', async (e) => {
   const ah = e.target.closest('.an-h');
   if (ah) { const n = ah.parentElement, b = n.querySelector('.an-b'); b.hidden = !b.hidden; n.classList.toggle('open', !b.hidden); return; }
   const pb = e.target.closest('#pend button'); if (pb && cur) { pendClick(pb); return; }
@@ -1365,8 +1368,12 @@ $('transcript').addEventListener('click', (e) => {
   if (cp) { const code = cp.closest('.codeblk').querySelector('code').innerText; navigator.clipboard.writeText(code).then(() => { cp.lastChild.textContent = 'Copied'; setTimeout(() => (cp.lastChild.textContent = 'Copy'), 1400); }); return; }
   const c = e.target.closest('.subcard'); if (!c) return;
   const kids = S.sessions.filter((x) => x.parentId === cur && x.kind === 'delegate');
-  const s = c.dataset.tool ? S.sessions.find((x) => x.toolUseId === c.dataset.tool) : kids.find((x) => x.title === c.dataset.title) || kids.sort((a, b) => a.createdAt - b.createdAt)[+c.dataset.n || 0];
-  if (s) openSession(s.id); else toast('That session is still starting.');
+  if (!c.dataset.tool) { const s = kids.find((x) => x.title === c.dataset.title) || kids.sort((a, b) => a.createdAt - b.createdAt)[+c.dataset.n || 0]; if (s) openSession(s.id); else toast('That session is still starting.'); return; }
+  const from = cur, r = await hub.sessionSub(from, c.dataset.tool);
+  if (!r || !r.id) return toast('No record of that subagent’s work was found.');
+  if (cur !== from) return;
+  if (r.fresh) delete EV[r.id];
+  await refreshState(); openSession(r.id);
 });
 
 hub.onEvent((sid, ev) => {

@@ -1,0 +1,20 @@
+'use strict';
+// A subagent with no chat of its own is opened from its transcript, and failing that from what the caller recorded.
+const os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert');
+const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-sub-')); process.env.CLAUDEHUB_DATA = D; process.env.CLAUDEHUB_NO_WISP = '1';
+const store = require('../src/engine/store'), runner = require('../src/engine/runner');
+const acct = path.join(D, 'acct'), dir = path.join(acct, 'projects', 'p', 'chat-1', 'subagents'); fs.mkdirSync(dir, { recursive: true });
+store.state.accounts.push({ id: 'a', label: 'a', configDir: acct, enabled: true });
+const line = (type, content) => JSON.stringify({ type, timestamp: '2026-01-01T10:00:00Z', message: { content } });
+fs.writeFileSync(path.join(dir, 'agent-1.meta.json'), JSON.stringify({ toolUseId: 'toolu_test_a' }));
+fs.writeFileSync(path.join(dir, 'agent-1.jsonl'), [line('user', 'look it up'), line('assistant', [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }]), line('user', [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }]), line('assistant', [{ type: 'text', text: 'found it' }])].join('\n'));
+const p = runner.createSession({ title: 'caller' }); p.cliSessionId = 'chat-1';
+for (const id of ['toolu_test_a', 'toolu_test_b']) store.appendEvent(p.id, { k: 'tool', id, name: 'Agent', input: { description: id, prompt: 'task' } });
+store.appendEvent(p.id, { k: 'toolres', id: 'toolu_test_b', text: 'answer' });
+const a = runner.subChat(p.id, 'toolu_test_a'), b = runner.subChat(p.id, 'toolu_test_b');
+assert.deepStrictEqual(store.readEvents(a.id).map((e) => e.k), ['user', 'tool', 'toolres', 'text']);
+assert.deepStrictEqual(store.readEvents(b.id).map((e) => e.k), ['user', 'notice', 'text']);
+const s = store.session(a.id); assert.ok(s.parentId === p.id && s.kind === 'subagent' && s.title === 'toolu_test_a');
+assert.strictEqual(runner.subChat(p.id, 'toolu_test_a').id, a.id, 'opened again, not made again'); assert.strictEqual(store.readEvents(a.id).length, 4);
+assert.strictEqual(runner.subChat(p.id, 'toolu_test_none'), null);
+console.log('SUBCHATS OK'); process.exit(0);

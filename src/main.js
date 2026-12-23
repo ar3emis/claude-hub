@@ -239,16 +239,16 @@ fileChats();
 H('project:open', (id) => { const p = store.project(id); if (p) shell.openPath(p.path); });
 
 H('session:new', (o) => { const s = runner.createSession(o); return s.id; });
-// A running Claude turn takes the message after its current step (live.js), whichever way it is sent.
-// Other AIs and slash commands: mode 'now' (Enter) interrupts the reply, 'queue' (Ctrl+Enter) or none waits for its end.
+// mode 'now' (Enter): a running Claude turn takes it after its current step (live.js); other AIs and slash commands
+// interrupt the reply. 'queue' (Ctrl+Enter): it waits until the reply is finished. No mode: after the current step.
 H('session:send', (sid, prompt, patch, mode) => {
   const s = store.session(sid); if (!s) return;
   if (patch) for (const k of ['accountMode', 'modelMode', 'permission', 'effort']) if (patch[k]) s[k] = patch[k];
   if (patch && 'ultracode' in patch) s.ultracode = !!patch.ultracode;
   if (/^\/delegate\s+/i.test(prompt)) { const c = runner.delegate(sid, prompt.replace(/^\/delegate\s+/i, ''), {}); return { delegated: c.id }; }
   const qn = (s.queue || []).length, mirror = !!s.mirror, busy = runner.procs.has(sid);
-  runner.send(sid, prompt, mode === 'now' ? { now: true } : {}).catch(() => {}); // runs synchronously up to queuing, so the queue below is current
-  if ((s.queue || []).length > qn && busy && runner.isLive(sid) && !/^\s*\//.test(prompt)) return { queued: true, live: true };
+  runner.send(sid, prompt, mode === 'now' ? { now: true } : mode === 'queue' ? { after: true } : {}).catch(() => {}); // runs synchronously up to queuing, so the queue below is current
+  if ((s.queue || []).length > qn && busy && mode !== 'queue' && runner.isLive(sid) && !/^\s*\//.test(prompt)) return { queued: true, live: true };
   if ((s.queue || []).length > qn) return { queued: true, steered: mode === 'now' && busy && !mirror, elsewhere: mirror };
   return { ok: true };
 });
@@ -256,6 +256,7 @@ H('session:stop', (sid, o) => runner.stop(sid, Object.assign({ by: 'you' }, o ||
 H('session:resume', (sid) => runner.resume(sid));
 H('tasks:list', () => tasks.list(runner));
 H('tasks:act', (op, id) => tasks.act(op, id, runner));
+H('session:sub', (sid, toolUseId) => runner.subChat(sid, toolUseId));
 H('session:queue', (sid, op, qid) => runner.queueOp(sid, op, qid));
 H('session:rewind', (sid, opts) => runner.rewind(sid, opts || {}));
 H('session:fork', (sid, o) => runner.fork(sid, o || {}).then((c) => c.id));

@@ -40,6 +40,13 @@ process.stdin.on('data',(d)=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=
   fs.writeFileSync(GO, ''); fs.writeFileSync(GOT, ''); await runner.send(s.id, 'Claude Hub (the app running this session) restarted', { auto: true, silentUser: true });
   assert.ok(/restarted[\s\S]*waiting[\s\S]*from the user[\s\S]*ALSO THIS/.test(got()[0].x), 'a resume carries what waited'); assert.strictEqual(s.queue.length, 0);
 
+  // Ctrl+Enter: not read in the middle of the reply. It takes a turn of its own once that reply is finished.
+  fs.unlinkSync(GO); fs.writeFileSync(GOT, ''); runner.send(s.id, 'JOB 3'); await until(() => fs.readFileSync(GOT, 'utf8'), 'third job');
+  await runner.send(s.id, 'LATER', { after: true }); await runner.send(s.id, 'NOW', { now: true }); await wait(700);
+  assert.deepStrictEqual(s.queue.map((x) => [x.prompt, !!x.sent]), [['LATER', false], ['NOW', true]], 'Ctrl+Enter is held back');
+  const before = ev('result').length; fs.writeFileSync(GO, ''); await until(() => ev('result').length >= before + 2 && !runner.procs.size, 'its own turn');
+  const users = ev('user').slice(-3).map((e) => [e.text, !!e.mid]); assert.deepStrictEqual(users, [['JOB 3', false], ['NOW', true], ['LATER', false]]);
+
   // A turn that starts while the list of processes is being read is not taken for a stray copy (it was, until 2026-12-23).
   const R = Object.getPrototypeOf(runner); let killed = 0; const cp = require('child_process'), old = cp.spawnSync; cp.spawnSync = () => { killed++; return {}; };
   runner.listClaudeProcs = async () => { runner.procs.set(s.id, { pid: 777 }); return [{ ProcessId: 778, ParentProcessId: 777, CommandLine: 'claude --resume abc' }]; };

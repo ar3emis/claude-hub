@@ -518,7 +518,7 @@ class Runner extends EventEmitter {
   takeWaiting(s, prompt) {
     if (/^\s*\//.test(prompt) || !(s.queue || []).length) return [];
     this.dropStale(s);
-    const w = s.queue.filter((x) => live.counts(x) && !/^\s*\//.test(x.prompt)); s.queue = s.queue.filter((x) => !w.includes(x));
+    const w = s.queue.filter((x) => live.counts(x) && !(x.opts && x.opts.after) && !/^\s*\//.test(x.prompt)); s.queue = s.queue.filter((x) => !w.includes(x));
     for (const x of w) { const from = an.fromOf(x); this.emitEv(s.id, Object.assign(from ? { k: 'auto', by: from } : { k: 'user' }, { text: x.prompt, at: x.at || undefined, mid: true })); }
     return w;
   }
@@ -528,7 +528,7 @@ class Runner extends EventEmitter {
   // replaces the older, and when their turn comes they all go in together as one message.
   enqueue(s, prompt, opts, front) {
     s.queue = s.queue || [];
-    const item = { id: store.uid(), at: Date.now(), prompt, opts: Object.assign({}, opts, { silentUser: false, now: false }) };
+    const item = { id: store.uid(), at: Date.now(), prompt, opts: Object.assign({}, opts, { silentUser: false, now: false }) }; // opts.after (Ctrl+Enter) stays with it
     const from = opts.from || ((opts.silentUser || opts.auto || opts.parts) ? ((an.classify(prompt) || {}).by || (opts.silentUser ? String(opts.by || 'Claude Hub') : '')) : '');
     if (from) { item.from = from; item.opts.from = from; item.opts.at = item.at; s.queue.push(item); this.tidyQueue(s); }
     else if (front) s.queue.unshift(item);
@@ -941,6 +941,29 @@ class Runner extends EventEmitter {
 
   // ---------- subagents: each one Claude starts gets its own session in the sidebar ----------
   // Events carry the id of the Task/Agent call they belong to; send them to that subagent's session.
+  // The sub chat of one Task/Agent call of a chat. The live ones exist already; any other is filled in from disk.
+  subChat(sid, toolUseId) {
+    const p = store.session(sid); if (!p || !toolUseId) return null;
+    let child = store.state.sessions.find((x) => x.toolUseId === toolUseId);
+    if (child && !child.fromDisk) return { id: child.id };
+    const subs = require('./subchats');
+    const parentEvents = store.readEvents(p.id, 1e9);
+    const call = parentEvents.find((e) => e.k === 'tool' && e.id === toolUseId);
+    const roots = [...new Set([path.join(require('os').homedir(), '.claude'), ...store.state.accounts.map((a) => a.configDir)].filter(Boolean))];
+    const file = subs.find(roots, [p.cliSessionId, p.desktopId, p.localCli].filter(Boolean), toolUseId);
+    const evs = file ? subs.events(file) : subs.fromParent(parentEvents, toolUseId);
+    if (!evs.length) return null;
+    if (!child) {
+      const i = (call && call.input) || {};
+      child = this.createSession({ projectId: p.projectId, title: String(i.description || i.subagent_type || 'Subagent').slice(0, 70), parentId: p.id, kind: 'subagent', permission: p.permission, cwd: p.cwd });
+      Object.assign(child, { accountId: p.accountId, toolUseId, titleManual: true, agentType: i.subagent_type || '', started: true, fromDisk: true, createdAt: (call && call.t) || evs[0].t || Date.now() });
+    }
+    child.updatedAt = evs[evs.length - 1].t || child.createdAt;
+    store.deleteEvents(child.id);
+    for (const e of evs) store.appendEvent(child.id, e);
+    store.save(); this.emit('state');
+    return { id: child.id, fresh: true };
+  }
   routeEv(sid, ev, persist = true) {
     const child = ev.parent && this.subOf[ev.parent];
     if (child) { ev.parent = null; this.emitEv(child, ev, persist); } else this.emitEv(sid, ev, persist);

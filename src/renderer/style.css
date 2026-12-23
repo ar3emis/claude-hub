@@ -1207,3 +1207,6 @@ body.dense #btnEffort{font-size:12px}
 .trow.off{opacity:.6}
 .srow .nx,.trow .nx{flex:none;font-size:11.5px;color:var(--mut);font-variant-numeric:tabular-nums}
 .sch.hit{outline:2px solid var(--acc);outline-offset:1px}
+
+.sub-back{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub-back:hover{color:var(--fg);text-decoration:underline}

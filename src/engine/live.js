@@ -8,7 +8,8 @@ const line = (id, text) => JSON.stringify({ type: 'user', uuid: id, message: { r
 const cancel = (id) => JSON.stringify({ type: 'control_request', request_id: 'c-' + id, request: { subtype: 'cancel_async_message', message_uuid: id } }) + '\n';
 // The user's own messages and the Manager's. Other automatic ones (go on, Unreal is yours) only make sense between turns.
 const counts = (x) => { const f = an.fromOf(x); return !f || f === 'Manager'; };
-const midTurn = (x) => counts(x) && !(x.opts && (x.opts.grant || x.opts.parts)) && !/^\s*\//.test(x.prompt); // slash commands need a turn of their own
+// Ctrl+Enter (opts.after) asks for the opposite: wait until the reply is finished, then take a turn of its own.
+const midTurn = (x) => counts(x) && !(x.opts && (x.opts.after || x.opts.grant || x.opts.parts)) && !/^\s*\//.test(x.prompt); // slash commands need a turn of their own
 const wrap = (x) => `${x.prompt}\n\n[Claude Hub: ${an.fromOf(x) ? 'this was' : 'the user'} sent ${an.fromOf(x) ? '' : 'this '}at ${hm(x.at || Date.now())}, while you were working. It is an ADDITION to the running work, not a replacement: take it into account now and still finish what you were doing. Where it changes, answers or cancels something earlier, it wins. At the end say the outcome of each.]`;
 // Messages that still waited when a new turn starts (after Stop, a restart, a crash): they go in with it.
 const withWaiting = (prompt, items) => !items.length ? prompt : `${prompt}\n\n[Claude Hub: ${items.length > 1 ? 'these messages were' : 'this message was'} waiting and had not reached you yet. ${items.length > 1 ? 'They are' : 'It is'} part of the job, oldest first; a newer one wins over an older one. Check what is already done and say the outcome of each at the end.]\n` +
