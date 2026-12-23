@@ -73,7 +73,15 @@ function build() {
   let out = 'dist-hub';
   try { fs.rmSync(path.join(ROOT, out), { recursive: true, force: true }); } catch { out = 'dist-hub-' + Date.now(); } // in use: build beside it
   say('Building...');
-  run(process.execPath, [path.join(ROOT, 'node_modules', 'electron-builder', 'cli.js'), '--win', 'dir', '--x64', '--publish', 'never', `--config.directories.output=${out}`]);
+  // The builder may download parts. Node gives up on an address after 250 ms, too soon for a slow connection.
+  const slow = '--network-family-autoselection-attempt-timeout';
+  const env = Object.assign({}, process.env, process.allowedNodeEnvironmentFlags.has(slow) ? { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} ${slow}=10000`.trim() } : {});
+  for (let i = 1; ; i++) {
+    try { run(process.execPath, [path.join(ROOT, 'node_modules', 'electron-builder', 'cli.js'), '--win', 'dir', '--x64', '--publish', 'never', `--config.directories.output=${out}`], { env }); break; } catch (e) {
+      if (i >= 3 || !/RequestError|ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN/.test(e.message)) throw e;
+      say('A download failed. Trying the build again...');
+    }
+  }
   const dir = path.join(ROOT, out, 'win-unpacked');
   const asar = require(path.join(ROOT, 'node_modules', '@electron', 'asar')); const f = path.join(dir, 'resources', 'app.asar');
   (function same(d) { // the build holds exactly this source
