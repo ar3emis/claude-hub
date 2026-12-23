@@ -7,7 +7,7 @@ const phase = process.argv[2];
 if (phase) { // ---- the stand-in hub
   const D = process.env.CLAUDEHUB_DATA;
   require('../src/engine/claude').run = async () => ({ out: '{}' });
-  const store = require('../src/engine/store'), runner = require('../src/engine/runner'), hosted = require('../src/engine/hosted');
+  const store = require('../src/engine/store'), runner = require('../src/engine/runner'), hosted = require('../src/engine/hosted'); runner.liveInput = false; // the stand-in reads its input to the end; open input: test/live.js
   runner.scheduleUsage = () => {}; runner.syncHomeCopy = async () => {};
   // Looking for stray copies must come after the new turn is registered, or the turn itself is killed as one.
   runner.stopOutsideCopies = async (x) => { if (!runner.procs.has(x.id)) fs.writeFileSync(path.join(D, 'unregistered.txt'), x.id); return []; };

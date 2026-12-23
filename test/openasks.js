@@ -6,7 +6,7 @@ const claude = require('../src/engine/claude'); const got = path.join(D, 'got.tx
 const fake = `let t='';process.stdin.on('data',d=>t+=d).on('end',()=>{require('fs').appendFileSync(${JSON.stringify(got)},JSON.stringify(t)+'\\n');setTimeout(()=>{console.log(JSON.stringify({type:'result',is_error:false,result:'done'}));process.exit(0)},/FIRST JOB$/.test(t)?60000:300)})`;
 claude.spawn = (exe, args, o) => cp.spawn(process.execPath, ['-e', fake], { stdio: o.stdio, windowsHide: true });
 claude.run = async () => ({ out: '{}' });
-const store = require('../src/engine/store'), runner = require('../src/engine/runner');
+const store = require('../src/engine/store'), runner = require('../src/engine/runner'); runner.liveInput = false; // the stand-in reads its input to the end; open input: test/live.js
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   store.state.accounts.push({ id: 'a', label: 'a', color: '#fff', configDir: path.join(D, 'acct'), enabled: true, signedIn: true, cooldownUntil: 0, usage: { five: { pct: 0 }, week: { pct: 0 }, scoped: {} } });

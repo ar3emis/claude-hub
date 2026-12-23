@@ -15,7 +15,9 @@ const life = require('./lifecycle');
 const loc = require('./local');
 const an = require('./autonote');
 const share = require('./share');
-const isAsk = (e) => e.k === 'user' || e.k === 'auto'; // what starts a turn: the user's message, or an automatic one
+const live = require('./live');
+const isAsk = (e) => e.k === 'user' || e.k === 'auto'; // the user's message, or an automatic one
+const startsTurn = (e) => isAsk(e) && !e.mid; // mid: it went into a turn that was already running
 const ownMsg = (e) => e.k === 'user' && !an.classify(e.text); // a message the user wrote (old chats hold automatic ones as plain messages)
 
 const DELEGATE_PROMPT = `You are running inside Claude Hub, which has several Claude accounts, each with its own usage quota.
@@ -60,6 +62,7 @@ class Runner extends EventEmitter {
   constructor() {
     super();
     this.procs = new Map();      // sessionId -> child
+    this.liveInput = true;       // running turns take new messages between their steps (live.js)
     this.running = {};           // accountId -> count
     this.usageTimers = {};
     this.subOf = {};             // Task/Agent tool_use id -> subagent session id
@@ -201,6 +204,10 @@ class Runner extends EventEmitter {
     if (this.procs.has(sid)) {
       // Send now (Enter): steer. It goes first and the running turn is interrupted (keeps what it did so far); a turn
       // that already answered and only lingers (background work, MCP servers closing) just ends.
+      if (this.isLive(sid) && !/^\s*\//.test(prompt)) { // goes in after the current step; nothing is stopped for it
+        this.enqueue(s, prompt, opts); this.pushWaiting(s); store.save(true); this.emit('state');
+        return { queued: true, live: true };
+      }
       if (opts.now) { this.enqueue(s, prompt, opts, true); store.save(); this.emit('state'); this.steerNow(sid); return { steered: true }; }
       this.enqueue(s, prompt, opts); // Queue (Ctrl+Enter): goes in when the current reply finishes
       store.save(); this.emit('state');
@@ -217,6 +224,7 @@ class Runner extends EventEmitter {
     const r = this.routeFor(s, prompt);
     if (!r) { this.emitEv(sid, { k: 'error', text: 'No signed-in account available. Sign in to an account first.' }); return { error: 'no account' }; }
     if (r.error) { this.emitEv(sid, { k: 'error', text: r.error }); return { error: r.error }; }
+    { const w = this.takeWaiting(s, prompt); if (w.length) prompt = live.withWaiting(prompt, w); }
     prompt = require('./openasks').begin(s, prompt, !opts.auto && !opts.silentUser && !opts.from && !opts.parts); // unfinished earlier requests stay part of the job
     if (r.external) { // Gemini / GPT / Cursor: the chat keeps its Claude account and session for the next Claude turn
       s.turnBy = opts.by || (opts.auto ? 'Claude Hub (automatic)' : 'you');
@@ -239,8 +247,9 @@ class Runner extends EventEmitter {
     const sid = s.id;
     const proj = store.project(s.projectId);
     const cwd = s.cwd || (proj && proj.path) || store.SCRATCH;
-    const LOCALRUN = !!account.local; let stdinText = prompt;
+    const LOCALRUN = !!account.local; let stdinText = prompt; const liveIn = this.liveInput && !LOCALRUN;
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', r.model];
+    if (liveIn) args.push('--input-format', 'stream-json', '--replay-user-messages');
     const perm = s.permission || store.state.settings.defaultPermission || 'auto';
     args.push('--permission-mode', perm);
     if (perm === 'bypassPermissions') args.push('--allow-dangerously-skip-permissions');
@@ -331,13 +340,20 @@ class Runner extends EventEmitter {
     if (this.hosting && !LOCALRUN) { // apart from this app, so it can restart without cutting the chat off (hosted.js)
       try {
         const [exe, a2] = this.hostCmd ? this.hostCmd(args) : [claude.CLAUDE, args];
-        p = require('./hosted').start(exe, a2, { cwd, env, meta: { sid, accountId: account.id, prompt, opts, turnStartAt: s.turnStartAt } });
+        p = require('./hosted').start(exe, a2, { cwd, env, meta: { sid, accountId: account.id, prompt, opts, turnStartAt: s.turnStartAt, live: liveIn } });
       } catch (e) { p = null; }
     }
-    if (!p) p = claude.spawn(claude.CLAUDE, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    if (!p) {
+      p = claude.spawn(claude.CLAUDE, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      if (liveIn) { p.live = p.child = true; p.push = (t) => { if (!p.live || p.stdin.destroyed || p.stdin.writableEnded) return false; p.stdin.write(t); return true; }; }
+    }
+    s.midAsks = [];
     const done = this.follow(s, account, p, prompt, opts); // registers it first: what follows kills copies that are not ours
     if (!opts.auto && s.cliSessionId && !LOCALRUN) this.stopOutsideCopies(s, [s.cliSessionId, s.desktopId]).catch(() => {});
-    p.stdin.end(stdinText);
+    if (!liveIn) p.stdin.end(stdinText);
+    else if (p.child) { p.stdin.on('error', () => {}); p.stdin.write(live.line(store.uid(), stdinText)); }
+    else p.stdin.end(live.line(store.uid(), stdinText));
+    this.pushWaiting(s);
     return done;
   }
 
@@ -355,7 +371,9 @@ class Runner extends EventEmitter {
     const handle = (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
       const res = this.onMessage(s, account, m);
-      if (m.type === 'result') { gotResult = true; resultText = res || ''; }
+      if (m.type === 'result') { gotResult = true; resultText = res || ''; p.rest = true; if (p.child && p.live) { p.live = false; p.stdin.end(); } }
+      else if (m.type === 'assistant') p.rest = false;
+      else if (m.type === 'user' && m.isReplay && m.uuid) this.delivered(s, m.uuid, !p.rest);
     };
     p.stdout.on('data', (d) => {
       buf += d.toString('utf8');
@@ -368,6 +386,7 @@ class Runner extends EventEmitter {
       p.on('close', async (code) => {
         if (buf.trim()) handle(buf.trim());
         this.procs.delete(sid);
+        if (!this.quitting) { p.live = false; for (const x of s.queue || []) delete x.sent; prompt = [prompt, ...(s.midAsks || [])].join('\n\n[Added while you were working:]\n'); s.midAsks = []; } // what was read in this turn belongs to it if it has to be repeated
         if (this.quitting) { resolve({ ok: false, interrupted: true }); return; } // app closing: stays "interrupted" for the next start
         if (p.dispose) p.dispose();
         s.currentPrompt = null;
@@ -425,7 +444,8 @@ class Runner extends EventEmitter {
     const p = this.procs.get(sid);
     const pause = !!opts.pause;
     delete s.recovering;
-    s.queue = []; s.userStopped = true; s.bgPending = false; s.paused = pause;
+    s.queue = (s.queue || []).filter(live.counts); // what you or the Manager wrote stays, and goes in when the chat goes on
+    s.userStopped = true; s.bgPending = false; s.paused = pause;
     if (pause) s.pausedAt = Date.now(); else delete s.pausedAt;
     if (p) s.stopRequested = true;
     s.stopping = Date.now(); store.save(); this.emit('state');
@@ -470,6 +490,37 @@ class Runner extends EventEmitter {
     s.stopRequested = true; s.steer = true;
     try { require('child_process').spawn('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }); } catch { try { p.kill(); } catch {} }
     return true;
+  }
+  // ---- messages for a chat that is working (live.js) ----
+  isLive(sid) { const p = this.procs.get(sid); return !!(p && p.live); }
+  pushWaiting(s) {
+    const p = this.procs.get(s.id); if (!p || !p.live) return;
+    for (const x of s.queue || []) if (!x.sent && live.midTurn(x)) {
+      if (!/^[0-9a-f-]{36}$/i.test(x.id || '')) x.id = store.uid();
+      if (!p.push(live.line(x.id, live.wrap(x)))) { p.live = false; return; }
+      x.sent = Date.now();
+    }
+  }
+  // Claude has read it: it leaves the queue and shows in the chat where it went in.
+  delivered(s, id, mid) {
+    let x = (s.queue || []).find((q) => q.id === id), late = false;
+    if (!x) { x = this.taken && this.taken.get(id); late = !!x; if (!x) return; this.taken.delete(id); }
+    s.queue = (s.queue || []).filter((q) => q !== x);
+    const from = an.fromOf(x);
+    this.emitEv(s.id, Object.assign(from ? { k: 'auto', by: from } : { k: 'user' }, { text: x.prompt, at: x.at || undefined }, mid ? { mid: true } : {}));
+    if (late) this.emitEv(s.id, { k: 'notice', text: 'That message had already gone in when you took it back.' });
+    s.midAsks = (s.midAsks || []).concat(x.prompt);
+    if (s.currentPrompt) s.currentPrompt += '\n\n[Added while you were working:]\n' + x.prompt;
+    if (!from) s.openAsks = (s.openAsks || []).concat([{ text: String(x.prompt).slice(0, 2000), at: x.at || Date.now() }]).slice(-8);
+    store.save(true); this.emit('state');
+  }
+  // Everything of yours and the Manager's that still waits when a new turn starts goes in with it.
+  takeWaiting(s, prompt) {
+    if (/^\s*\//.test(prompt) || !(s.queue || []).length) return [];
+    this.dropStale(s);
+    const w = s.queue.filter((x) => live.counts(x) && !/^\s*\//.test(x.prompt)); s.queue = s.queue.filter((x) => !w.includes(x));
+    for (const x of w) { const from = an.fromOf(x); this.emitEv(s.id, Object.assign(from ? { k: 'auto', by: from } : { k: 'user' }, { text: x.prompt, at: x.at || undefined, mid: true })); }
+    return w;
   }
   // ---- messages waiting for the running reply to end ----
   // The user's own wait in the order they were sent, ahead of anything automatic. Automatic ones (the Manager, the
@@ -519,6 +570,7 @@ class Runner extends EventEmitter {
     if (op === 'clearauto') { s.queue = (s.queue || []).filter((x) => !an.fromOf(x)); store.save(); this.emit('state'); return true; }
     const q = s.queue || []; const i = q.findIndex((x, k) => (x.id || 'q' + k) === qid); if (i < 0) return null;
     const [item] = q.splice(i, 1);
+    if (item.sent && op !== 'now') { const p = this.procs.get(sid); if (p && p.live) p.push(live.cancel(item.id)); (this.taken = this.taken || new Map()).set(item.id, item); } // take it back from Claude too
     if (op === 'now') {
       q.unshift(item);
       if (!this.steerNow(sid)) { q.shift(); this.send(sid, item.prompt, Object.assign({}, item.opts, { now: true })); }
@@ -603,7 +655,7 @@ class Runner extends EventEmitter {
       return { ok: true };
     }
     if (this.procs.has(sid)) {
-      s.queue = []; this.stop(sid, { quiet: true });
+      this.stop(sid, { quiet: true });
       for (let i = 0; i < 100 && this.procs.has(sid); i++) await new Promise((r) => setTimeout(r, 100));
       if (this.procs.has(sid)) return { error: 'The chat did not stop; try again.' };
     }
@@ -611,6 +663,7 @@ class Runner extends EventEmitter {
     const evs = store.readEvents(sid, 1e9);
     let ui = -1; for (let i = evs.length - 1, k = 0; i >= 0; i--) if (ownMsg(evs[i]) && ++k === n) { ui = i; break; }
     if (ui < 0) return { error: 'Nothing to rewind.' };
+    if (evs[ui].mid) return { error: 'That message went in while Claude was already working, so it has no point of its own to go back to. Rewind the message above it.' };
     const text = String(evs[ui].text || '');
     const before = evs.filter((e, i) => i < ui && isAsk(e)).length;
     let raw = ''; try { raw = fs.readFileSync(evFile, 'utf8'); } catch {}
@@ -624,7 +677,7 @@ class Runner extends EventEmitter {
       const acct = store.account(s.accountId);
       const dsts = [path.join(path.dirname(t.file), newSid + '.jsonl')];
       if (acct && acct.configDir) dsts.push(path.join(acct.configDir, 'projects', t.sub, newSid + '.jsonl'));
-      const res = await this.cutTranscriptStream(t.file, dsts, newSid, text, n);
+      const res = await this.cutTranscriptStream(t.file, dsts, newSid, text, n - evs.slice(ui).filter((e) => e.mid && ownMsg(e)).length);
       if (!res.copied) { s.started = false; s.cliSessionId = null; if (before) warn = 'Claude starts this chat fresh (the earlier messages are only shown, not remembered).'; }
       else { s.cliSessionId = newSid; s.started = true; s.forkNext = false; }
     } else warn = 'Could not find Claude\'s own copy of this chat, so Claude may still remember the removed part.';
@@ -645,6 +698,7 @@ class Runner extends EventEmitter {
     const evs = store.readEvents(sid, 1e9);
     let ui = -1; for (let i = evs.length - 1, k = 0; i >= 0; i--) if (ownMsg(evs[i]) && ++k === n) { ui = i; break; }
     if (ui < 0) throw new Error('That message is no longer in this chat.');
+    if (evs[ui].mid) throw new Error('That message went in while Claude was already working. Fork at the message above it.');
     const text = String(evs[ui].text || '');
     const before = evs.filter((e, i) => i < ui && isAsk(e)).length;
     const mk = () => this.createSession({ projectId: s.projectId, title: `Fork: ${s.title}`.slice(0, 70), accountMode: s.accountId, modelMode: s.modelMode, permission: s.permission, effort: s.effort, ultracode: s.ultracode, parentId: s.id, cwd: s.cwd, appendPrompt: s.appendPrompt });
@@ -656,7 +710,7 @@ class Runner extends EventEmitter {
     const newSid = store.uid();
     const acct = store.account(s.accountId);
     const dir = acct && acct.configDir ? path.join(acct.configDir, 'projects', t.sub) : path.dirname(t.file);
-    const res = await this.cutTranscriptStream(t.file, [path.join(dir, newSid + '.jsonl')], newSid, text, n);
+    const res = await this.cutTranscriptStream(t.file, [path.join(dir, newSid + '.jsonl')], newSid, text, n - evs.slice(ui).filter((e) => e.mid && ownMsg(e)).length);
     if (!res.copied) warn = 'Claude starts the fork fresh (the earlier messages are only shown, not remembered).';
     else { c.cliSessionId = newSid; c.started = true; c.accountId = s.accountId; c.lastTier = s.lastTier; }
     c.turns = before;
@@ -693,7 +747,9 @@ class Runner extends EventEmitter {
       s.interrupted = false; delete s.recovering; s.currentPrompt = m.prompt; s.turnStartAt = m.turnStartAt;
       this.running[account.id] = (this.running[account.id] || 0) + 1;
       this.setStatus(s, 'running');
+      if ((s.midAsks || []).length) s.currentPrompt = [m.prompt, ...s.midAsks].join('\n\n[Added while you were working:]\n');
       this.follow(s, account, p, m.prompt, m.opts || {}).catch(() => {});
+      this.pushWaiting(s);
       out.push(s.id);
     }
     return out;
@@ -764,7 +820,7 @@ class Runner extends EventEmitter {
       s.recovering = true;
       delete s.recoveryNotice;
       let req = s.currentPrompt;
-      if (!req) { const ev = store.readEvents(s.id).filter(isAsk).pop(); req = ev ? ev.text : ''; }
+      if (!req) { const ev = store.readEvents(s.id).filter(startsTurn).pop(); req = ev ? ev.text : ''; }
       out.push(s.id);
       this.emitEv(s.id, { k: 'notice', text: 'Claude Hub restarted while this was running. Continuing automatically where it left off.' });
       const cont = 'Claude Hub (the app running this session) restarted while you were working, so your previous turn was cut off mid-way. ' +
@@ -1091,8 +1147,9 @@ class Runner extends EventEmitter {
   }
   async stopOutsideCopies(s, ids) {
     ids = [...new Set(ids.filter(Boolean))]; if (!ids.length) return [];
-    const ours = new Set([...this.procs.values()].map((p) => p.pid)); // a hosted turn's claude is our host's child
     const procs = await this.listClaudeProcs();
+    // Looked up after the list: a turn started meanwhile is ours too (until 2026-12-23 it was ended as a stray copy).
+    const ours = new Set([...this.procs.values()].map((p) => p.pid)); // a hosted turn's claude is our host's child
     const hits = procs.filter((x) => x.CommandLine && x.ProcessId !== process.pid && x.ParentProcessId !== process.pid && !ours.has(x.ProcessId) && !ours.has(x.ParentProcessId)
       && ids.some((id) => new RegExp(`--(resume|session-id)[= ]"?${id}\\b`).test(x.CommandLine)));
     for (const x of hits) {
@@ -1152,7 +1209,7 @@ class Runner extends EventEmitter {
     s.turnEndAt = Date.now();
     if (stopped) { s.userStopped = true; return; }
     const evs = store.readEvents(s.id, 4000);
-    let i = evs.length - 1; while (i >= 0 && !isAsk(evs[i])) i--;
+    let i = evs.length - 1; while (i >= 0 && !startsTurn(evs[i])) i--;
     const turn = evs.slice(i + 1).filter((e) => !e.parent && (!s.turnStartAt || e.t >= s.turnStartAt));
     const tools = turn.filter((e) => e.k === 'tool');
     const bg = tools.some((e) => e.name === 'Monitor' || (e.input && (e.input.run_in_background === true || e.input.run_in_background === 'true')));

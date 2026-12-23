@@ -42,8 +42,14 @@ class HostedProc extends EventEmitter {
     this.stdout = new EventEmitter(); this.stderr = new EventEmitter();
     this.stdout.destroy = this.stderr.destroy = () => {};
     this.stdin = { end: (text) => writeAtomic(path.join(dir, 'in.txt'), String(text == null ? '' : text)) };
+    this.live = !!meta.live;
     this.state = () => ({});
     this.timer = setInterval(() => this.tick(), 120);
+  }
+  // Adds to the open input of a running turn (turnhost.js passes it on). False = it takes nothing more.
+  push(text) {
+    if (!this.live || this.closed || fs.existsSync(path.join(this.dir, 'closed')) || fs.existsSync(path.join(this.dir, 'exit.json'))) return false;
+    try { fs.appendFileSync(path.join(this.dir, 'more.jsonl'), text); return true; } catch { return false; }
   }
   read(name, from, wholeLines) {
     let fd; try { fd = fs.openSync(path.join(this.dir, name), 'r'); } catch { return null; }
@@ -87,7 +93,7 @@ class HostedProc extends EventEmitter {
 // env goes to the host process itself (it can hold sign-in settings), never to a file.
 function start(exe, args, { cwd, env, meta }) {
   const dir = path.join(LIVE, store.uid()); fs.mkdirSync(dir, { recursive: true });
-  writeAtomic(path.join(dir, 'spec.json'), JSON.stringify({ exe, args, cwd }));
+  writeAtomic(path.join(dir, 'spec.json'), JSON.stringify({ exe, args, cwd, live: !!meta.live }));
   const c = cp.spawn(EXE, [SCRIPT, dir], { cwd, env, detached: true, stdio: 'ignore', windowsHide: true });
   c.on('error', () => {}); c.unref();
   if (!c.pid) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error('the chat process could not start'); }

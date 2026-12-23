@@ -30,6 +30,7 @@ fake('claude', { envFor: (_, env) => env, spawn: (_, args, opts) => {
   return cli;
 } });
 const runner = require('../src/engine/runner');
+require('../src/engine/runner').liveInput = false; // the stand-ins have no open input; that is test/live.js
 runner.scheduleUsage = () => {};
 runner.syncHomeCopy = async () => {};
 const slots = require('../src/engine/slots');
@@ -119,6 +120,7 @@ test('cleanup preserves young, busy, unowned, linked and unfinished data', () =>
 test.after(() => {
   // Only remove the empty fixture folders this test created.
   for (const dir of fs.readdirSync(path.join(root,'disposable'))) fs.rmdirSync(path.join(root,'disposable',dir));
+  fs.rmSync(path.join(root,'mcp'), { recursive: true, force: true }); // the turns' prompt files
   for (const dir of ['disposable','images','keep']) fs.rmdirSync(path.join(root,dir));
   fs.rmdirSync(root);
 });

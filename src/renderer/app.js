@@ -947,7 +947,7 @@ function syncControls() {
   $('osNotify').checked = !!(S.settings && S.settings.osNotify);
   $('openAtLogin').checked = !(S.settings && S.settings.openAtLogin === false);
   // Continue: only when something is left to do (stopped, interrupted, failed, paused or asking you). A finished chat has none.
-  const canCont = !!(s && s.started && (s.needsGo || s.status === 'error' || s.status === 'failed' || mir) && !running && s.status !== 'running' && !sub && !(mir && mir.live) && !(s.queue || []).length);
+  const canCont = !!(s && s.started && (s.needsGo || (s.queue || []).length || s.status === 'error' || s.status === 'failed' || mir) && !running && s.status !== 'running' && !sub && !(mir && mir.live) && true);
   $('contBar').hidden = !canCont;
   if (canCont) $('btnCont').innerHTML = ic('play', 12) + (s.status === 'failed' ? 'Continue (retry)' : 'Continue');
   renderQueue();
@@ -961,7 +961,7 @@ function syncSendBtn() {
   const stop = running && !has && !MIC.on;
   b.classList.toggle('stop', stop);
   b.innerHTML = ic(stop ? 'stop' : 'arrowUp', 17, 2.2);
-  b.title = stop ? 'Stop' : running ? 'Send now: interrupts the reply (Enter) · Ctrl+Enter queues it' : 'Send (Enter) · Ctrl+Enter queues';
+  b.title = stop ? 'Stop' : running ? (s.live ? 'Send (Enter): Claude reads it after the current step, nothing is stopped' : 'Send now: interrupts the reply (Enter) · Ctrl+Enter queues it') : 'Send (Enter) · Ctrl+Enter queues';
   const dictating = (MIC.on || MIC.finishing) && MIC.key === curKey();
   b.disabled = !stop && ((!has && !dictating) || $('input').disabled);
 }
@@ -1515,7 +1515,7 @@ async function submitKey(key, mode = 'now') {
     }
     const r = await hub.sessionSend(key, text, key === cur ? composerOpts() : null, mode);
     if (r && r.error) { toast(r.error); return; }
-    if (r && r.queued && !r.elsewhere && !r.steered) toast('Queued: it goes in when the current reply finishes.');
+    if (r && r.queued && !r.elsewhere && !r.steered && !r.live) toast('Queued: it goes in when the current reply finishes.');
     if (r && r.delegated) { await refreshState(); toast('Handed to a sub-session (listed under this chat).'); }
     if (r && r.elsewhere) { await refreshState(); toast('Queued: it goes in the moment that chat finishes its current step. Enter (without Ctrl) replies right away on a branch.'); }
   } finally { sending = false; syncSendBtn(); }
@@ -1620,14 +1620,15 @@ function renderQueue() {
   let host = t.querySelector(':scope > #pend');
   if (!q.length || !t.querySelector(':scope > .col')) { if (host) host.remove(); PEND.sig = ''; return; }
   const mine = q.filter((x) => !x.from), auto = q.filter((x) => x.from), open = !!PEND.open[cur];
-  const sig = [cur, s.mirror ? 'm' : '', open ? 1 : 0, ...q.map((x) => x.id + ':' + (x.from || '') + ':' + (x.text || '').length)].join('|');
+  const busy = s.status === 'running', sinceOf = (x) => { if (!x.at) return ''; const m = Math.floor((Date.now() - x.at) / 60e3); return `waiting since ${new Date(x.at).toDateString() === new Date().toDateString() ? '' : new Date(x.at).toLocaleDateString([], { weekday: 'short' }) + ' '}${clock(x.at)}${m >= 1 ? ` (${m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '')})` : ''}`; };
+  const sig = [cur, s.mirror ? 'm' : '', busy, Math.floor(Date.now() / 60e3), ...q.map((x) => x.sent), open ? 1 : 0, ...q.map((x) => x.id + ':' + (x.from || '') + ':' + (x.text || '').length)].join('|');
   if (host && sig === PEND.sig) return;
   const follow = FOLLOW.on;
   if (!host) { host = el('<div id="pend" class="col"></div>'); t.appendChild(host); }
   PEND.sig = sig;
-  const when = s.mirror ? 'goes in when that chat finishes its current step' : 'goes in when this reply finishes';
+  const when = (x) => s.mirror ? 'goes in when that chat finishes its current step' : !busy ? 'goes in with your next message or Continue' : x.sent ? 'Claude reads it after the current step' : 'goes in when this reply finishes';
   const who = Object.entries(auto.reduce((m, x) => { m[x.from] = (m[x.from] || 0) + 1; return m; }, {})).map(([k, n]) => (n > 1 ? `${k} ${n}` : k)).join(' · ');
-  host.innerHTML = mine.map((x, i) => `<div class="upend" data-q="${esc(x.id)}"><div class="bub"></div><div class="pacts"><span class="pw">${ic('clock', 12)}Queued${mine.length > 1 ? ` ${i + 1} of ${mine.length}` : ''} · ${when}</span><button data-op="now" title="Send now: interrupt the current reply and send this next">${ic('arrowUp', 13, 2.4)}Send now</button><button data-op="edit" title="Take it back into the box to edit">${ic('edit', 13)}Edit</button><button data-op="remove" class="x" title="Remove it: it is never sent">${ic('x', 13, 2.4)}</button></div></div>`).join('') +
+  host.innerHTML = mine.map((x, i) => `<div class="upend" data-q="${esc(x.id)}"><div class="bub"></div><div class="pacts"><span class="pw">${ic('clock', 12)}Not read yet${sinceOf(x) ? ', ' + sinceOf(x) : ''} · ${when(x)}</span><button data-op="now" title="Send now: interrupt the current reply and send this next">${ic('arrowUp', 13, 2.4)}Send now</button><button data-op="edit" title="Take it back into the box to edit">${ic('edit', 13)}Edit</button><button data-op="remove" class="x" title="Remove it: it is never sent">${ic('x', 13, 2.4)}</button></div></div>`).join('') +
     (auto.length ? `<div class="await${open ? ' open' : ''}"><button class="aw-h" title="Sent to this chat by the hub's helpers while it was busy. They go in together${mine.length ? ', after your own messages,' : ''} when the reply finishes. Nothing for you to do.">${ic('clock', 13)}<span>${auto.length} automatic message${auto.length > 1 ? 's' : ''} waiting</span><i>${esc(who)}</i>${ic('chevDown', 13)}</button>` +
       (open ? `<div class="aw-l">${auto.map((x) => `<div class="aw-i" data-q="${esc(x.id)}"><b>${esc(x.from)}</b><time>${x.at ? clock(x.at) : ''}</time><span class="aw-x"></span><button data-op="remove" class="x" title="Discard it: it is never sent">${ic('x', 12, 2.4)}</button></div>`).join('')}<div class="aw-f"><span>They go in as one message${mine.length ? ', after yours' : ''}.</span><button data-op="clearauto">Discard all</button></div></div>` : '') + '</div>' : '');
   host.querySelectorAll('.upend .bub').forEach((b, i) => { bubFill(b, mine[i].text, cur); });
@@ -1808,7 +1809,7 @@ function renderAll() {
   if (!updateRoute.busy) updateRoute();
   if (typeof ui2Render === 'function') ui2Render();
 }
-setInterval(() => { if (S.accounts.length) renderAccts(); }, 30000);
+setInterval(() => { if (S.accounts.length) renderAccts(); renderQueue(); }, 30000);
 (async () => {
   await refreshState();
   // Back to the chat and the spot you were at if the app was only away for a moment (an update); else a fresh chat.

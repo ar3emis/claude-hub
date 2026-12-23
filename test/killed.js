@@ -11,7 +11,7 @@ const code = (m) => `let t='';process.stdin.on('data',d=>t+=d).on('end',()=>{req
   (m === 'hang' ? 'setTimeout(()=>{},60000)' : m === 'fail' ? "process.stderr.write('Real failure text');process.exitCode=1" : "console.log(JSON.stringify({type:'result',is_error:false,result:'done'}))") + '});';
 let last; claude.spawn = (exe, args, o) => { argsSeen.push(args); return (last = cp.spawn(process.execPath, ['-e', code(mode)], { stdio: o.stdio, windowsHide: true })); };
 claude.run = async () => ({ out: '{}' });
-const store = require('../src/engine/store'), runner = require('../src/engine/runner');
+const store = require('../src/engine/store'), runner = require('../src/engine/runner'); runner.liveInput = false; // the stand-in reads its input to the end; open input: test/live.js
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout: ' + f); await wait(50); } };
 const lines = () => { try { return fs.readFileSync(got, 'utf8').trim().split('\n').map((x) => JSON.parse(x)); } catch { return []; } };

@@ -7,7 +7,7 @@ let mode = 'refuse', left = 9;
 const code = (m) => `process.stdin.resume().on('end',()=>{require('fs').appendFileSync(${JSON.stringify(got)},'1\\n');console.log(JSON.stringify(${m==='refuse'?"{type:'result',is_error:true,result:'API Error: stopped. See https://www.anthropic.com/legal/aup Details: [general_harms]'}":"{type:'result',is_error:false,result:'done'}"}))});`;
 let last; claude.spawn = (exe, args, o) => { argsSeen.push(args); return (last = cp.spawn(process.execPath, ['-e', code(left-- > 0 ? mode : 'ok')], { stdio: o.stdio, windowsHide: true })); };
 claude.run = async () => ({ out: '{}' });
-const store = require('../src/engine/store'), runner = require('../src/engine/runner');
+const store = require('../src/engine/store'), runner = require('../src/engine/runner'); runner.liveInput = false; // the stand-in reads its input to the end; open input: test/live.js
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout: ' + f); await wait(50); } };
 (async () => {

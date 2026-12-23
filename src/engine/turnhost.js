@@ -14,15 +14,37 @@ function done(code, why) {
   process.exit(0);
 }
 let spec; try { spec = JSON.parse(fs.readFileSync(f('spec.json'), 'utf8')); } catch (e) { done(-1, 'turn host: ' + e.message); }
+// Open input: the first message, then whatever Claude Hub adds to more.jsonl. It is closed when the answer is there and no
+// background work is left (at most 10 minutes later); "closed" tells the Hub that nothing more goes in.
+function feed(p) {
+  p.stdin.on('error', () => {}); p.stdin.write(fs.readFileSync(f('in.txt')));
+  let inAt = 0, outAt = 0, rest = '', bg = 0, restAt = 0;
+  const tail = (name, at) => { let fd; try { fd = fs.openSync(f(name), 'r'); } catch { return null; } try { const n = Math.min(fs.fstatSync(fd).size - at, 4 << 20); if (n <= 0) return null; const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, at); return b; } finally { fs.closeSync(fd); } };
+  const t = setInterval(() => {
+    try {
+      let b = tail('more.jsonl', inAt); if (b) { const i = b.lastIndexOf(10); if (i >= 0) { p.stdin.write(b.subarray(0, i + 1)); inAt += i + 1; } }
+      while ((b = tail('out.jsonl', outAt))) {
+        outAt += b.length; const ls = (rest + b.toString('latin1')).split('\n'); rest = ls.pop();
+        for (const l of ls) {
+          if (!/"type":"(result|assistant|system)"/.test(l.slice(0, 40)) && !l.includes('"type":"result"')) continue;
+          let m; try { m = JSON.parse(l); } catch { continue; }
+          if (m.type === 'result') restAt = Date.now(); else if (m.type === 'assistant') restAt = 0; else if (m.subtype === 'background_tasks_changed') bg = (m.tasks || []).length;
+        }
+      }
+      if (restAt && (!bg || Date.now() - restAt > 600e3)) { clearInterval(t); fs.writeFileSync(f('closed'), ''); p.stdin.end(); }
+    } catch {}
+  }, 200);
+}
 const t0 = Date.now();
 const wait = setInterval(() => {
   if (!fs.existsSync(f('in.txt'))) { if (Date.now() - t0 > 60000) done(-1, 'turn host: no message arrived'); return; }
   clearInterval(wait);
   try {
     const env = Object.assign({}, process.env); delete env.ELECTRON_RUN_AS_NODE;
-    const stdio = [fs.openSync(f('in.txt'), 'r'), fs.openSync(f('out.jsonl'), 'a'), fs.openSync(f('err.txt'), 'a')];
+    const stdio = [spec.live ? 'pipe' : fs.openSync(f('in.txt'), 'r'), fs.openSync(f('out.jsonl'), 'a'), fs.openSync(f('err.txt'), 'a')];
     const p = cp.spawn(spec.exe, spec.args, { cwd: spec.cwd, env, windowsHide: true, stdio });
     p.on('error', (e) => done(-1, String(e.message || e)));
+    if (spec.live) feed(p);
     p.on('exit', (code) => done(code == null ? -1 : code));
   } catch (e) { done(-1, 'turn host: ' + e.message); }
 }, 30);
