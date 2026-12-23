@@ -309,7 +309,7 @@ async function adopt(id, runner) {
   const k = KNOWN.get(id); if (!k) throw new Error('Scan the gallery again, then retry.');
   const acct = (k.accountId && store.account(k.accountId)) || store.state.accounts.find((a) => a.configDir.toLowerCase() === path.join(os.homedir(), '.claude').toLowerCase());
   if (!acct) throw new Error('No account holds this transcript.');
-  const s = runner.createSession({ title: (k.title || 'Session').slice(0, 70), accountMode: acct.id, cwd: k.cwd && fs.existsSync(k.cwd) ? k.cwd : null });
+  const s = runner.createSession({ title: (k.title || 'Session').slice(0, 70), accountMode: 'auto', cwd: k.cwd && fs.existsSync(k.cwd) ? k.cwd : null });
   Object.assign(s, { started: true, cliSessionId: id, accountId: acct.id, titleManual: true, adopted: true, desktopId: id });
   const evs = await transcriptEvents(k.file);
   for (const e of evs) store.appendEvent(s.id, e);

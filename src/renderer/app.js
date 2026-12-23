@@ -628,7 +628,8 @@ function renderTree0() {
     let foldHtml = '';
     for (const p of S.projects) {
       const all = rest.filter((s) => s.projectId === p.id);
-      if (VIEW.filter !== 'all' && !all.length) continue;
+      // A folder whose chats all sit in sections or the Archive is not listed; a newly added, unused one is.
+      if (!all.length && (VIEW.filter !== 'all' || S.sessions.some((s) => s.projectId === p.id) || SECS().some((x) => x.folderId === p.id || (x.projects || []).includes(p.id)))) continue;
       const isC = collapsed.has(p.id), lv = liveCount(all);
       const head = `<div class="sec proj${isC ? ' closed' : ''}" data-pid="${p.id}" draggable="true" title="${esc(p.path)}\nClick to ${isC ? 'show' : 'hide'} its chats · drag to move the folder"><span class="chev">${ic('chevDown', 12)}</span>${ico('folder', 11)}<span class="nm">${esc(p.name)}</span>${isC && lv ? `<span class="slive" title="${lv} active">${lv}</span>` : ''}<span class="cnt">${roots(all)}</span><button class="x" data-act="new" title="New chat in this folder">${ic('plus', 13)}</button><button class="x" data-act="open" title="Open folder">${ic('ext', 12)}</button><button class="x" data-act="rm" title="Remove from Claude Hub">${ic('x', 12)}</button></div>`;
       foldHtml += grp('g-proj', head, tree(all) || '<div class="empty-side">No chats yet</div>', isC);
@@ -926,7 +927,8 @@ function syncControls() {
   $('input').placeholder = watchOnly ? (mir.found ? (s.status === 'running' ? 'Reply to this chat: Enter replies right away on a branch · Ctrl+Enter waits until its current step ends…' : 'Reply to this chat: it continues here…') : 'Reply: it goes in as soon as this chat shows up…') : mir ? 'That chat has stopped. Reply to continue it here…' : sub ? `Subagent of “${(sess(s.parentId) || {}).title || 'its parent'}”. It reports back there; reply in that chat.` : !s ? 'How can I help you today?' : running ? 'Enter steers it now · Ctrl+Enter queues for after this reply…' : 'Reply…';
   const selA = $('selAcct'), av = selA.value;
   selA.innerHTML = '<option value="auto">Auto account</option>' + byQuota(S.accounts).map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('');
-  if (s) { selA.value = s.accountMode || 'auto'; $('selModel').value = s.modelMode || 'auto'; $('selPerm').value = s.permission || 'auto'; setEffort(s.effort); setUltra(!!s.ultracode); } else selA.value = acct(av) ? av : 'auto';
+  if (s) { selA.value = s.accountMode || 'auto'; $('selModel').value = s.modelMode || 'auto'; $('selPerm').value = s.permission || 'auto'; setEffort(s.effort); setUltra(!!s.ultracode); } else selA.value = selA.dataset.draft && acct(av) ? av : 'auto'; // a new chat starts on Auto, not on the last viewed chat's account
+  selA.dataset.draft = s ? '' : '1';
   const sf = $('selFolder'), fv = s ? (s.projectId || '') : (homeFolder || sf.value || '');
   sf.innerHTML = '<option value="">No folder</option>' + S.projects.map((p) => `<option value="${p.id}" title="${esc(p.path)}">${esc(p.name)}</option>`).join('') + '<option value="__add">Add folder…</option>';
   sf.value = S.projects.some((p) => p.id === fv) ? fv : '';
