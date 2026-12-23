@@ -316,10 +316,10 @@ function renderAccts() {
     const p = Math.round(liveUsed(w));
     return '<span class="rp-pct ' + barCls(p) + '"><em>' + p + '%</em><span class="bar"><i class="' + barCls(p) + '" style="width:' + Math.min(100, p) + '%"></i></span></span>';
   };
-  // "Resets by" is always the weekly reset. A full 5-hour window shows its own time under its own column.
+  // "Resets by" is always the weekly reset. The 5-hour reset time shows under its own column.
   const weekAt = (x) => x.week && x.week.resetsAt;
   const soon = (a) => { const x = a.signedIn && a.usage && weekAt(a.usage); return x && x > Date.now() ? x : Infinity; };
-  const full5 = (x) => (x.five && liveUsed(x.five) >= 100 && x.five.resetsAt > Date.now() ? '<small class="rp-till" title="The 5-hour limit is full until ' + esc(day(x.five.resetsAt)) + '">' + esc(new Date(x.five.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) + '</small>' : '');
+  const till5 = (x) => (x.five && x.five.resetsAt > Date.now() ? '<small class="rp-till' + (liveUsed(x.five) >= 100 ? ' full' : '') + '" title="' + (liveUsed(x.five) >= 100 ? 'The 5-hour limit is full until ' : 'The 5-hour limit resets ') + esc(day(x.five.resetsAt)) + ' (in ' + resetIn(x.five.resetsAt) + ')">↻ ' + esc(new Date(x.five.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) + '</small>' : '');
   // worth spending: the week is used up and its own reset is over a day away (or after the free reset expires)
   const resetNow = (x, g) => !!x.week && liveUsed(x.week) >= 98 && (x.week.resetsAt > g.endsAt || x.week.resetsAt - Date.now() > 864e5);
   const rows = S.accounts.slice().sort((x, y) => (y.signedIn && y.enabled) - (x.signedIn && x.enabled) || soon(x) - soon(y)).map((a) => {
@@ -333,7 +333,7 @@ function renderAccts() {
     const btns = `${a.signedIn ? '' : a.loggingIn ? '<button class="btn" disabled>Waiting for browser…</button><button class="btn" data-act="cancel">Cancel</button>' : '<button class="btn primary" data-act="login">Sign in</button>'}<button class="btn" data-act="toggle">${a.enabled ? 'Disable' : 'Enable'}</button><button class="btn" data-act="rename">Rename</button>${a.signedIn ? '<button class="btn" data-act="logout">Sign out</button>' : ''}${S.accounts.length > 1 ? '<button class="btn danger" data-act="remove">Remove</button>' : ''}`;
     const err = a.usage && a.usage.error && a.signedIn ? `<div class="em" style="color:var(--warn)">${esc(a.usage.error)}</div>` : '';
     const offers = x.offers && x.offers.length ? `<div class="offer"><b>Offer available</b> ${esc(x.offers.map((o) => (o.text || o.key.replace(/_/g, ' '))).join(' · ').slice(0, 160))}<button class="btn sm" data-act="offer">Open to claim</button></div>` : '';
-    return `<div class="acct${open ? ' open' : ''}" data-id="${a.id}"><div class="h"><span class="rp-name"><span class="dotc" style="background:${a.color}"></span><b title="${esc(a.email || a.label)}">${esc(a.label)}</b>${tag}</span><span class="rp-five">${used(x.five)}${full5(x)}</span>${used(x.week)}${used((x.scoped || {}).fable)}<span class="rp-when">${when(weekAt(x))}</span>${free}</div>
+    return `<div class="acct${open ? ' open' : ''}" data-id="${a.id}"><div class="h"><span class="rp-name"><span class="dotc" style="background:${a.color}"></span><b title="${esc(a.email || a.label)}">${esc(a.label)}</b>${tag}</span><span class="rp-five">${used(x.five)}${till5(x)}</span>${used(x.week)}${used((x.scoped || {}).fable)}<span class="rp-when">${when(weekAt(x))}</span>${free}</div>
       ${open ? `<div class="more"><div class="em">${esc(a.email || (a.signedIn ? '' : 'Not signed in'))}${a.plan ? ' · ' + esc(a.plan) : ''}</div>${err}${offers}<div class="btns">${btns}</div></div>` : err}</div>`;
   }).join('');
   $('accts').innerHTML = '<div class="h acct-cols"><span>Account</span><span>5-hour</span><span>Week</span><span>Fable</span><span title="When the weekly limit resets by itself">Resets by</span><span>Free reset</span></div>' + rows;

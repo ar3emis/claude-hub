@@ -1119,7 +1119,8 @@ body{background:radial-gradient(1200px 600px at 70% -10%,rgb(var(--acc-rgb)/.05)
 #extAccts .xa .r1 b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .srow .rpin{flex:none;display:inline-flex;color:var(--mut);margin-right:-2px}
 .rp-five{display:flex;flex-direction:column;gap:2px;position:relative}
-.rp-till{position:absolute;top:100%;left:0;margin-top:1px;font-size:10px;line-height:12px;color:var(--err,#e06c5a);white-space:nowrap}
+.rp-till{position:absolute;top:100%;left:0;margin-top:1px;font-size:10px;line-height:12px;color:var(--mut2);white-space:nowrap}
+.rp-till.full{color:var(--err,#e06c5a)}
 /* one line per account: name, numbers, date and button share a centre line; bars and notes hang below it */
 #acctPanel #accts .h:not(.acct-cols){height:50px;min-height:50px}
 #acctPanel .rp-pct:not(.na){display:block;position:relative;line-height:16px}
