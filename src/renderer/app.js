@@ -486,14 +486,27 @@ const KIDS = { open: new Set(JSON.parse(localStorage.getItem('kidsOpen') || '[]'
 const OLD_OPEN = { v: localStorage.getItem('idleOldOpen') === '1' };
 const needsYou = (s) => !!s.asking && s.status !== 'running';
 const statusRank = (s) => (needsYou(s) ? 0 : s.status === 'running' ? 1 : s.status === 'error' ? 2 : 3);
-function sortChats(list) {
+// Chats at work float to the top of their section, folder or group by themselves, whatever the order is: first the
+// ones waiting for your answer, then the working ones. A chat counts when one under it (subagent, task) is at work.
+function activeRanks() {
+  const out = new Map();
+  for (const s of S.sessions) {
+    if (s.status !== 'running' && !needsYou(s)) continue;
+    const r = statusRank(s);
+    for (let x = s, n = 0; x && n < 20; x = sess(par(x)), n++) out.set(x.id, Math.min(r, out.has(x.id) ? out.get(x.id) : 2));
+  }
+  return out;
+}
+function sortChats(list, plain) {
   const by = VIEW.sort;
   const cmp = by === 'name' ? (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { numeric: true, sensitivity: 'base' })
     : by === 'manual' ? (a, b) => (a.ord == null ? -1 : a.ord) - (b.ord == null ? -1 : b.ord) || (b.updatedAt || 0) - (a.updatedAt || 0) // your own order (drag); new chats on top
     : by === 'created' ? (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
     : by === 'recent' ? (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
     : (a, b) => Math.min(statusRank(a), 2) - Math.min(statusRank(b), 2) || (b.updatedAt || 0) - (a.updatedAt || 0);
-  return list.slice().sort(cmp);
+  if (plain) return list.slice().sort(cmp); // without the floating: what a drag writes down
+  const act = activeRanks(), top = (s) => (act.has(s.id) ? act.get(s.id) : 2);
+  return list.slice().sort((a, b) => top(a) - top(b) || cmp(a, b));
 }
 function renderTreeBar() {
   $('btnSort').innerHTML = `${ic('sort', 14)}<span>${esc(SORTS[VIEW.sort])}${VIEW.group !== 'folder' ? ' · ' + esc(GROUPS[VIEW.group]) : ''}</span>${ic('chevDown', 12)}`;
@@ -523,7 +536,8 @@ function renderTree0() {
     let h = ''; const busy = (k) => k.status === 'running' || needsYou(k) || k.id === cur || (kids[k.id] || []).some(busy);
     // Keep nested duplicate ("earlier") chats collapsed unless explicitly opened; show active/current children always.
     const walk = (s, d) => {
-      const ks = (kids[s.id] || []).sort((a, b) => a.createdAt - b.createdAt);
+      const act = activeRanks(), top = (k) => (act.has(k.id) ? act.get(k.id) : 2);
+      const ks = (kids[s.id] || []).sort((a, b) => top(a) - top(b) || a.createdAt - b.createdAt);
       const dups = ks.filter((k) => TWIN[k.id]).length;
       const open = KIDS.open.has(s.id) || (!KIDS.shut.has(s.id) && ks.length <= 2 && !dups);
       h += sessRow(s, d, ks.length ? { n: ks.length, open, dups } : null);
@@ -807,7 +821,7 @@ async function placeChat(sid, sp, from, fromSec) {
   if (tp !== wasPinned && !(sp.usec && wasPinned)) { s.pinned = tp; await hub.sessionSet(sid, { pinned: tp }); moved = tp ? 'Pinned' : 'Unpinned'; }
   if (!tp && (sp.usec || '') !== (fromSec || '')) { s.sectionId = sp.usec || null; await hub.sectionMove([sid], sp.usec || null); const x = SECS().find((y) => y.id === sp.usec); moved = x ? `Moved to ${x.name}` : 'Taken out of the section'; }
   if (!tp && !sp.usec && VIEW.group === 'folder' && sp.pid !== (from || '')) { await hub.sessionFolder(sid, sp.pid || null); const p = S.projects.find((x) => x.id === sp.pid); moved = `Moved to ${p ? p.name : 'No folder'}`; }
-  const ids = sortChats(S.sessions.filter((x) => !DEL.has(x.id) && x.kind !== 'subagent')).map((x) => x.id).filter((id) => id !== sid);
+  const ids = sortChats(S.sessions.filter((x) => !DEL.has(x.id) && x.kind !== 'subagent'), true).map((x) => x.id).filter((id) => id !== sid);
   ids.splice(ids.indexOf(sp.sid) + (sp.after ? 1 : 0), 0, sid);
   const map = {}; ids.forEach((id, n) => { map[id] = n; const x = sess(id); if (x) x.ord = n; });
   const first = VIEW.sort !== 'manual';
