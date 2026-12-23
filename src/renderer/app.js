@@ -476,7 +476,7 @@ function sessRow(s, depth, kd, dup) {
   const model = s.model ? tierName(s.model) : '';
   const age = s.status === 'running' ? '' : shortAge(s.updatedAt || s.createdAt);
   const drag = !depth && !dup && s.kind !== 'subagent' ? ' draggable="true"' : '';
-  return `<div class="srow${s.id === cur ? ' sel' : ''}${depth ? ' child' : ''}${dup ? ' dup' : ''}${MSEL.has(s.id) ? ' msel' : ''}${window.UNREAD && window.UNREAD.has(s.id) ? ' unread' : ''}" data-sid="${s.id}"${zoneAttr(s)} data-pid="${S.projects.some((p) => p.id === s.projectId) ? s.projectId : ''}"${drag} style="padding-left:${9 + depth * 14}px;--d:${depth}"><span class="st ${s.asking && s.status !== 'running' ? 'asking' : s.status}"${s.asking ? ` title="Waiting for your answer: ${esc(s.asking.text)}"` : ''}><i></i></span>${s.pinned ? `<span class="rpin" title="Pinned">${ic('pin', 10)}</span>` : ''}<span class="ttl" title="${esc(s.asking ? 'Waiting for your answer: ' + s.asking.text : s.title)}">${kind}${esc(s.title)}</span>${s.priority ? `<span class="priob" title="Priority: gets Unreal before other chats">${ic('bolt', 12)}</span>` : ''}${s.asking && s.status !== 'running' ? '<span class="asktag">needs you</span>' : ''}${s.paused && s.status !== 'running' ? '<span class="tag warn" title="Paused by you: nothing continues it until you press Resume (Running) or write to it">paused</span>' : ''}${s.queued ? `<span class="m">+${s.queued}</span>` : ''}<span class="m mdl">${esc(model)}</span>${taskOf(s) && !depth ? `<span class="nx" title="${esc(taskTip(taskOf(s)))}">${esc(nextTxt(taskOf(s)))}</span>` : age ? `<span class="m age" title="Last active ${esc(new Date(s.updatedAt || s.createdAt).toLocaleString())}">${esc(age)}</span>` : ''}${kd ? `<button class="kidt${kd.open ? ' open' : ''}" data-kids="1" title="${kd.open ? 'Hide' : 'Show'} ${kd.n} nested chat${kd.n > 1 ? 's' : ''}${kd.dups ? ` (${kd.dups} earlier duplicate${kd.dups > 1 ? 's' : ''})` : ''}">${kd.dups && !kd.open ? '+' + kd.n : kd.n}${ic('chevDown', 11)}</button>` : ''}${a ? `<span class="ac" style="background:${a.color}" title="${esc(a.label)}"></span>` : ''}${depth ? '' : `<button class="pinb${s.pinned ? ' on' : ''}" data-pin="1" title="${s.pinned ? 'Unpin' : 'Pin to top'}">${ic('pin', 13)}</button>`}</div>`;
+  return `<div class="srow${s.id === cur ? ' sel' : ''}${depth ? ' child' : ''}${dup ? ' dup' : ''}${MSEL.has(s.id) ? ' msel' : ''}${window.UNREAD && window.UNREAD.has(s.id) ? ' unread' : ''}" data-sid="${s.id}"${zoneAttr(s)} data-pid="${S.projects.some((p) => p.id === s.projectId) ? s.projectId : ''}"${drag} style="padding-left:${9 + depth * 14}px;--d:${depth}"><span class="st ${s.asking && s.status !== 'running' ? 'asking' : s.status}"${s.asking ? ` title="Waiting for your answer: ${esc(s.asking.text)}"` : ''}><i></i></span><span class="ttl" title="${esc(s.asking ? 'Waiting for your answer: ' + s.asking.text : s.title)}">${kind}${esc(s.title)}</span>${s.priority ? `<span class="priob" title="Priority: gets Unreal before other chats">${ic('bolt', 12)}</span>` : ''}${s.asking && s.status !== 'running' ? '<span class="asktag">needs you</span>' : ''}${s.paused && s.status !== 'running' ? '<span class="tag warn" title="Paused by you: nothing continues it until you press Resume (Running) or write to it">paused</span>' : ''}${s.queued ? `<span class="m">+${s.queued}</span>` : ''}<span class="m mdl">${esc(model)}</span>${taskOf(s) && !depth ? `<span class="nx" title="${esc(taskTip(taskOf(s)))}">${esc(nextTxt(taskOf(s)))}</span>` : age ? `<span class="m age" title="Last active ${esc(new Date(s.updatedAt || s.createdAt).toLocaleString())}">${esc(age)}</span>` : ''}${a ? `<span class="ac" style="background:${a.color}" title="${esc(a.label)}"></span>` : ''}${kd ? `<button class="kidt${kd.open ? ' open' : ''}${kd.busy && !kd.open ? ' busy' : ''}" data-kids="1" title="${kd.open ? 'Hide' : 'Show'} ${kd.n} nested chat${kd.n > 1 ? 's' : ''}${kd.dups ? ` (${kd.dups} earlier duplicate${kd.dups > 1 ? 's' : ''})` : ''}">${kd.dups && !kd.open ? '+' + kd.n : kd.n}${ic('chevDown', 11)}</button>` : ''}${depth ? '<span class="pinsp"></span>' : `<button class="pinb${s.pinned ? ' on' : ''}" data-pin="1" title="${s.pinned ? 'Unpin' : 'Pin to top'}">${ic('pin', 13)}</button>`}</div>`;
 }
 // Sorting / grouping / pinning. Pins live on the chat (state.json), the view choice in this window.
 const VIEW = Object.assign({ sort: 'active', group: 'folder', filter: 'all' }, (() => { try { return JSON.parse(localStorage.getItem('treeView') || '{}'); } catch { return {}; } })());
@@ -513,7 +513,12 @@ function renderTreeBar() {
 }
 // While a name is being typed in the list, the list is left alone. In the background (nobody can be typing) it is still
 // redrawn, and the box is put back exactly as it was.
+const PRESS = { on: false, dirty: false };
+function pressEnd() { if (!PRESS.on) return; PRESS.on = false; setTimeout(() => { if (PRESS.dirty) { PRESS.dirty = false; renderTree(); } }, 0); } // after the click has been handled
+$('tree').addEventListener('pointerdown', (e) => { if (e.button === 0) PRESS.on = true; });
+for (const t of ['pointerup', 'pointercancel', 'dragend', 'blur']) window.addEventListener(t, pressEnd, true);
 function renderTree() {
+  if (PRESS.on) { PRESS.dirty = true; return; }
   if (!REN.sid) return renderTree0();
   if (document.hasFocus()) { REN.dirty = true; return; }
   const i = renameInput(), snap = i ? { sid: REN.sid, value: i.value, sel: [i.selectionStart, i.selectionEnd] } : null;
@@ -540,8 +545,9 @@ function renderTree0() {
       const ks = (kids[s.id] || []).sort((a, b) => top(a) - top(b) || a.createdAt - b.createdAt);
       const dups = ks.filter((k) => TWIN[k.id]).length;
       const open = KIDS.open.has(s.id) || (!KIDS.shut.has(s.id) && ks.length <= 2 && !dups);
-      h += sessRow(s, d, ks.length ? { n: ks.length, open, dups } : null);
-      (open ? ks : ks.filter(busy)).forEach((k) => walk(k, d + 1));
+      h += sessRow(s, d, ks.length ? { n: ks.length, open, dups, busy: ks.some(busy) } : null);
+      // Folded by you: all of them go. Folded only because there are many: the working and the open one stay in view.
+      (open ? ks : KIDS.shut.has(s.id) ? [] : ks.filter(busy)).forEach((k) => walk(k, d + 1));
     };
     sortChats(list.filter((s) => !par(s))).forEach((s) => walk(s, 0));
     return h;

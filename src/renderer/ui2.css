@@ -32,13 +32,13 @@ body.side-off #topbar{padding-left:10px}
 .srow{gap:7px;min-height:28px;padding-top:4px;padding-bottom:4px}
 .srow .mdl{display:none}
 .srow .asktag{display:none}
-.srow .pinb.on{display:none}.srow:hover .pinb.on{display:grid}
 .srow .ac{opacity:.45}
 .srow.unread .ttl{color:var(--fg);font-weight:600}
 .srow.unread .st.idle i,.srow.unread .st:not(.running):not(.asking):not(.error) i{background:var(--ok)}
 .kindtag{font-size:9.5px;font-weight:600;color:var(--mut);background:none;border:1px solid var(--line2);padding:0 4px;margin-right:6px}
-.kidt{flex:none;display:inline-flex;align-items:center;gap:2px;height:18px;padding:0 3px 0 6px;border-radius:9px;font-size:10.5px;font-weight:600;color:var(--mut);background:var(--sel)}
-.kidt:hover{color:var(--fg)}
+.kidt{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:3px;width:36px;height:22px;margin:-2px 0;border-radius:7px;font-size:11px;font-weight:600;color:var(--mut);background:var(--sel);cursor:pointer}
+.kidt:hover{color:var(--fg);box-shadow:inset 0 0 0 1px rgb(var(--acc-rgb)/.55)}
+.kidt.busy{color:var(--acc)}
 .kidt svg{transition:transform .12s;transform:rotate(-90deg)}.kidt.open svg{transform:none}
 #sideResizer{position:absolute;top:0;right:-3px;bottom:0;width:6px;cursor:col-resize;z-index:6}
 #sideResizer:hover,#sideResizer.drag{background:rgb(var(--acc-rgb)/.35)}
@@ -277,7 +277,6 @@ body[data-view="settings"] #btnMore,body[data-view="settings"] #btnFiles{display
 .sec .sec-act{margin-left:auto;height:18px;padding:0 7px;border-radius:6px;font-size:10.5px;font-weight:600;text-transform:none;letter-spacing:0;color:var(--mut);background:rgb(var(--ov)/.05);opacity:.85;transition:background .12s,color .12s}
 .sec .sec-act:hover{opacity:1;background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
 .srow .age{font-size:10.5px;color:var(--mut2);font-variant-numeric:tabular-nums;flex:none;opacity:.85}
-.srow:hover .age{display:none}
 .st.running::after{box-shadow:0 0 8px rgb(var(--acc-rgb)/.55)}
 
 /* ---- home status summary cards ---- */

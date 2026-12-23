@@ -684,7 +684,7 @@ body{background:radial-gradient(1200px 600px at 70% -10%,rgb(var(--acc-rgb)/.05)
 .srow:hover{background:var(--hover)}
 .srow.sel{background:var(--sel);color:var(--fg);box-shadow:inset 2px 0 0 var(--acc)}
 .srow .ac{width:6px;height:6px;border-radius:50%}
-.srow .m{opacity:0;transition:opacity .12s}.srow:hover .m,.srow.sel .m{opacity:1}
+.srow .m{opacity:1}
 
 /* top bar */
 #topbar{height:58px;padding:0 18px 0 28px;gap:8px;backdrop-filter:blur(14px);background:linear-gradient(var(--bg),rgba(24,23,21,.82))}
@@ -816,10 +816,11 @@ body{background:radial-gradient(1200px 600px at 70% -10%,rgb(var(--acc-rgb)/.05)
 .sec.pinsec{gap:6px;color:var(--acc)}
 .sec .cnt{margin-left:4px;color:var(--mut2);font-weight:500;letter-spacing:0}
 .srow{position:relative}
-.srow .pinb{flex:none;width:22px;height:22px;border-radius:6px;display:none;place-items:center;color:var(--mut);margin-left:2px}
-.srow:hover .pinb{display:grid}
+.srow .pinb{flex:none;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--mut);margin:-2px 0;opacity:.45}
+.srow:hover .pinb{opacity:1}
+.srow .pinsp{flex:none;width:22px}
 .srow .pinb:hover{background:var(--sel);color:var(--fg)}
-.srow .pinb.on{display:grid;color:var(--acc);opacity:.85}
+.srow .pinb.on{color:var(--acc);opacity:.9}
 .srow:hover .pinb.on{opacity:1}
 .rv-gh .gmiss{display:inline-flex;align-items:center;gap:5px;color:var(--warn,#e0a050);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 /* Unreal priority */
