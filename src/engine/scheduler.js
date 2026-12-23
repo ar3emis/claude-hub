@@ -121,7 +121,8 @@ async function fire(t, why) {
     s.titleManual = true; sid = s.id; store.save();
   }
   runner.emitEv(sid, { k: 'notice', text: note });
-  await runner.send(sid, t.prompt, { auto: true, by: 'Schedule' }).catch((e) => runner.emitEv(sid, { k: 'error', text: 'Scheduled run could not start: ' + e.message }));
+  // Not awaited: send() lasts as long as the chat's turn, and a long run would hold back every other due task.
+  runner.send(sid, t.prompt, { auto: true, by: 'Schedule' }).catch((e) => runner.emitEv(sid, { k: 'error', text: 'Scheduled run could not start: ' + e.message }));
   t.lastRun = Date.now(); t.runs = (t.runs || 0) + 1; t.lastSid = sid;
   D.log.push({ at: new Date().toISOString(), what: `ran "${t.title}"${why ? ' (' + why + ')' : ''}`, sid });
 }
