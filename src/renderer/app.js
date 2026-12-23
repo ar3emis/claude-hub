@@ -565,7 +565,6 @@ function renderTree0() {
   const pinned = live.filter(pinRoot), rest0 = live.filter((s) => !pinRoot(s));
   const inSec = (id) => live.filter((s) => secOf(s) === id), sched = rest0.filter((s) => !secOf(s) && homeOf(s).schedId);
   const rest = rest0.filter((s) => !secOf(s) && !homeOf(s).schedId);
-  const need = VIEW.group === 'status' || VIEW.filter === 'active' ? [] : live.filter(needsYou); // always on top: the chats waiting for your answer
   // Every section folds: click its header. The count stays visible open or closed.
   const ico = (name, sz = 11) => `<span class="sico">${ic(name, sz)}</span>`;
   const liveCount = (l) => l.filter((s) => !par(s) && (homeOf(s).status === 'running' || needsYou(homeOf(s)))).length;
@@ -595,7 +594,6 @@ function renderTree0() {
     return out;
   };
   if (MSEL.size) html += `<div class="selbar"><b>${MSEL.size} selected</b><span class="sp"></span><button data-selact="move" title="Move the selected chats to a section">${ic('bookmark', 13)}Move to section</button><button data-selact="menu" title="More">${ic('dots', 14)}</button><button data-selact="clear" title="Clear the selection (Esc)">${ic('x', 13)}</button></div>`;
-  if (need.length) html += grp('g-need', sec('s:need', 'need', 'Needs you', need.length, '', 'alert'), sortChats(need).map((s) => sessRow(s, 0, null, true)).join(''), collapsed.has('s:need'));
   // Scheduled sits above Pinned (asked 2026-12-18): one row per repeating task
   // and one for every schedule that has no chat there (asked 2026-12-22: all of them must show), soonest first.
   const inGroup = new Set(sched.map((s) => s.schedId)), bare = VIEW.filter && VIEW.filter !== 'all' ? [] : (S.sched || []).filter((t) => !inGroup.has(t.id));
