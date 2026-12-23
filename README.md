@@ -35,7 +35,7 @@ Claude Hub starts and is in the Start menu. Add your accounts with **Accounts > 
 
 `gh auth login` is only needed to publish changes. Without it, use `git clone https://github.com/ar3emis/claude-hub.git`.
 
-Dictation (optional, needs Python 3.10 to 3.13 and about 2 GB): `node scripts/hub.js voice`
+Dictation (optional, needs Python 3.10 to 3.13 and about 3 GB): `node scripts/hub.js voice`
 
 ## Updates
 
@@ -57,7 +57,7 @@ You can also ask the pinned **GitHub** chat for a change, or ask it what changed
 
 ## Your data
 
-Accounts, chats and settings are in `%APPDATA%\ClaudeHub`, and sign-ins are in Claude Code's own folders in your home folder. None of it is in this repository. A check before every commit looks for logins, email addresses, home folders and the words in `%APPDATA%\ClaudeHub\private-words.txt`. Names for dictation go in `voice-words.txt` in the same folder.
+Accounts, chats and settings are in `%APPDATA%\ClaudeHub`, and sign-ins are in Claude Code's own folders in your home folder. None of it is in this repository. A check before every commit looks for logins, email addresses, home folders and the words in `%APPDATA%\ClaudeHub\private-words.txt`. Names for dictation go in `voice-words.txt` in the same folder, one per line; `Name = sounds like, or this` also corrects what was heard.
 
 ## License
 

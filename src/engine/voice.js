@@ -1,5 +1,8 @@
 'use strict';
-// Voice dictation: the window records the mic (16 kHz PCM), this module turns it into text with two Whisper workers:
+// Voice dictation: the window records the mic (16 kHz PCM), this module turns it into text.
+// Parakeet v3 on the processor does all of it when it is installed: live text about three times a second and a final text at
+// once, whatever the graphics card is doing (2026-12-23: with Unreal running, Whisper took 10 to 78 s a phrase on the GPU
+// and the weak small.en text was what stayed). Without it, or when it fails, two Whisper workers do it:
 //  - "quick": small.en on the CPU. Live text while you speak and a first text for every phrase. It does not touch the
 //    GPU, so it stays fast while Unreal, Blender or a render keeps the graphics card busy.
 //  - "careful": large-v3-turbo on the GPU. Re-reads each phrase and replaces the quick text when it is done.
@@ -16,15 +19,18 @@ const CAREFUL_GRACE_MS = 1500; // after stop: wait this long for the careful pas
 const STOP_DEADLINE_MS = 5000; // after stop: final no later than this, whatever is still running...
 const SLOW_WAIT_MS = 120e3; // ...unless a phrase has no text at all yet: then wait for it this long (the PC is busy), never drop it
 const WARM_AFTER_MS = 3 * 60e3; // a worker idle this long gets a tiny warm-up job when you reach for the mic
-const WORKER = path.join(__dirname, '..', 'voice', 'whisper_worker.py').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+const script = (n) => path.join(__dirname, '..', 'voice', n).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+const WORKER = script('whisper_worker.py'), PARAKEET = script('parakeet_worker.py');
 
 // The speech models are part of the Hub's install (beside the app, not in a download cache that cleaners empty).
 const BUILT_IN = process.resourcesPath ? path.join(process.resourcesPath, '..', '..', 'speech-models') : '';
 const modelsDir = () => [process.env.HUB_MODELS_DIR, BUILT_IN, path.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude-hub', 'speech-models')].find((d) => d && fs.existsSync(path.join(d, 'large-v3-turbo', 'model.bin')));
 
-// A Python that has faster-whisper. Never rely on PATH alone: the app inherits Explorer's environment,
+const parakeetDir = () => (process.env.HUB_VOICE_ENGINE === 'whisper' ? '' : [process.env.HUB_MODELS_DIR, BUILT_IN, path.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude-hub', 'speech-models')].filter(Boolean).map((d) => path.join(d, 'parakeet-v3')).find((d) => ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt', 'bpe.vocab'].every((n) => fs.existsSync(path.join(d, n)))) || '');
+
+// A Python that has the package (faster-whisper, or sherpa-onnx for Parakeet). Never rely on PATH alone: the app inherits Explorer's environment,
 // where "python" can be the Microsoft Store stub or another interpreter without the packages.
-function findPython() {
+function findPython(pkg = 'faster_whisper') {
   if (process.env.HUB_PYTHON) return process.env.HUB_PYTHON;
   const la = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   for (const v of ['311', '312', '310', '313']) {
@@ -32,10 +38,10 @@ function findPython() {
       const exe = path.join(dir, 'python.exe');
       if (!fs.existsSync(exe)) continue;
       const sitePkgs = [path.join(dir, 'Lib', 'site-packages'), path.join(process.env.APPDATA || '', 'Python', `Python${v}`, 'site-packages')];
-      if (sitePkgs.some((d) => fs.existsSync(path.join(d, 'faster_whisper')))) return exe;
+      if (sitePkgs.some((d) => fs.existsSync(path.join(d, pkg)))) return exe;
     }
   }
-  return 'python';
+  return pkg === 'faster_whisper' ? 'python' : null;
 }
 const LOG = path.join(process.env.CLAUDEHUB_DATA || path.join(process.env.APPDATA || os.homedir(), 'ClaudeHub'), 'voice.log');
 function log(line) { try { fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.appendFileSync(LOG, `[${new Date().toISOString()}] ${line}\n`); } catch {} }
@@ -54,13 +60,14 @@ class Worker extends EventEmitter {
   start() {
     if (this.p || this.dead) return;
     this.ready = false; this.unloading = false;
-    const py = findPython();
+    const py = this.fast ? findPython('sherpa_onnx') || 'python' : findPython(), file = this.fast ? PARAKEET : WORKER;
     const env = Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8', HF_HUB_OFFLINE: '1' }, this.env);
+    if (this.fast) env.HUB_PARAKEET_DIR = this.fast;
     if (this.cpu) env.HUB_WHISPER_DEVICE = 'cpu';
     const md = modelsDir(); if (md) env.HUB_MODELS_DIR = md;
-    log(`start ${this.name}: ${py} ${WORKER}${env.HUB_WHISPER_DEVICE === 'cpu' ? ' (cpu)' : ''}`);
+    log(`start ${this.name}: ${py} ${file}${env.HUB_WHISPER_DEVICE === 'cpu' ? ' (cpu)' : ''}`);
     let p;
-    try { p = spawn(py, ['-u', WORKER], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env }); }
+    try { p = spawn(py, ['-u', file], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env }); }
     catch (e) { log(`${this.name} spawn failed: ${e.message}`); this.dead = true; this.emit('fatal', `Could not start Python for voice: ${e.message}`); return; }
     this.p = p; let err = '';
     // Above Unreal and renders (Normal / BelowNormal): on 2026-12-18 a 2 s phrase took 58 s while Unreal was busy.
@@ -125,13 +132,18 @@ class Voice extends EventEmitter {
     this.chunks = []; this.bytes = 0; this.recording = false; this.seq = 0; this.timer = null; this.idle = null; this.files = new Map();
     this.careful = new Worker('careful', {});
     this.quick = new Worker('quick', { HUB_WHISPER_DEVICE: 'cpu', HUB_WHISPER_MODEL: process.env.HUB_WHISPER_QUICK || 'small.en', HUB_WHISPER_THREADS: '6' });
+    this.useFast(findPython('sherpa_onnx') ? parakeetDir() : '');
     for (const w of [this.careful, this.quick]) {
       w.on('result', (job, m) => this.onResult(w, job, m));
-      w.on('ready', (m) => { w.readyAt = Date.now(); if (w === this.careful) this.emit('status', { state: 'ready', model: m.model, device: m.device }); this.armUnload(); });
+      w.on('ready', (m) => { w.readyAt = Date.now(); if (w === this.careful || w.fast) this.emit('status', { state: 'ready', model: m.model, device: m.device }); this.armUnload(); });
     }
     this.careful.on('fatal', (msg) => { this.careful.queue = []; if (this.quick.dead) this.emit('error', msg); else this.maybeFinal(); });
-    this.quick.on('fatal', () => { this.quick.queue = []; this.maybeFinal(); }); // without it, the careful worker does everything as before
+    this.quick.on('fatal', () => {
+      if (this.fast) { log('Parakeet failed: Whisper takes over'); this.useFast(''); this.quick.dead = this.careful.dead = false; this.quick.crashes = 0; this.quick.start(); this.careful.start(); return; } // what waits in the queue is read by Whisper
+      this.quick.queue = []; this.maybeFinal(); }); // without it, the careful worker does everything as before
   }
+  // One worker for everything (Parakeet), or the two Whisper ones.
+  useFast(dir) { this.fast = this.quick.fast = dir; if (dir) this.careful.dead = true; }
   get active() { return this.recording; }
   // The accurate model on the graphics card reads live when it is loaded and keeping up (0.7 s for 14 s of speech, measured);
   // the small CPU model takes over while the card is busy (a render, Unreal) or the big one is still loading.
@@ -212,7 +224,7 @@ class Voice extends EventEmitter {
       clearTimeout(this.finalTimer); this.finalTimer = setTimeout(() => this.maybeFinal('deadline'), 2000); return;
     }
     this.stopping = false; clearTimeout(this.finalTimer);
-    const why = all('careful') ? 'careful' : all('quick') ? 'quick text (careful pass still busy)' : 'deadline: text on screen';
+    const why = all('careful') ? 'careful' : all('quick') ? (this.fast ? 'parakeet' : 'quick text (careful pass still busy)') : 'deadline: text on screen';
     log(`final after ${since} ms: ${why}`);
     // Jobs of this dictation that have not started yet are no longer needed.
     const g = this.gen; for (const w of [this.quick, this.careful]) { const gone = w.queue.filter((j) => j.gen === g); w.drop((j) => j.gen === g); gone.forEach((j) => this.release(j.file)); }
@@ -239,18 +251,19 @@ class Voice extends EventEmitter {
   tick0() {
     if (!this.recording) return;
     const tailSec = (this.bytes - this.commitAt) / (RATE * 2);
-    if (this.tailVoiced && ((this.silentMs >= 550 && tailSec >= 1) || (tailSec >= 20 && this.silentMs >= 200) || tailSec >= 28)) return this.commit(false);
-    if (this.tailVoiced && tailSec >= 0.5 && !this.live.has('partial') && this.silentMs < 1500) {
+    // Longer phrases give Parakeet the context it needs, and a pause to think is not the end of a sentence.
+    if (this.fast ? this.tailVoiced && ((this.silentMs >= 900 && tailSec >= 8) || (tailSec >= 16 && this.silentMs >= 300) || tailSec >= 26) : this.tailVoiced && ((this.silentMs >= 550 && tailSec >= 1) || (tailSec >= 20 && this.silentMs >= 200) || tailSec >= 28)) return this.commit(false);
+    if (this.tailVoiced && tailSec >= 0.5 && !this.live.has('partial') && this.silentMs < 1500 && this.bytes > (this.partialAt || 0)) {
       const all = Buffer.concat(this.chunks); this.chunks = [all];
-      this.enqueue(Buffer.from(all.subarray(this.commitAt)), 'partial');
+      this.partialAt = this.bytes; this.enqueue(Buffer.from(all.subarray(this.commitAt)), 'partial');
     }
   }
   start() {
     this.gen = (this.gen || 0) + 1;
     for (const w of [this.quick, this.careful]) { const old = w.queue; w.queue = []; old.forEach((j) => this.release(j.file)); }
     this.chunks = []; this.bytes = 0; this.commitAt = 0; this.parts = []; this.tailText = ''; this.tailEnd = 0; this.tailVoiced = false;
-    this.voicedMs = 0; this.silentMs = 0; this.floor = 300; this.recording = true; this.stopping = false;
-    this.quick.dead = false; this.careful.dead = false; // a new dictation tries a failed worker again
+    this.partialAt = 0; this.voicedMs = 0; this.silentMs = 0; this.floor = 300; this.recording = true; this.stopping = false;
+    this.quick.dead = false; this.careful.dead = !!this.fast; // a new dictation tries a failed worker again
     this.ensureWorker();
     clearInterval(this.timer);
     this.timer = setInterval(() => this.tick(), 150);

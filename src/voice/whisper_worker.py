@@ -68,7 +68,7 @@ PROMPT = ("Claude, Claude Code, Claude Hub, Haiku, Sonnet, Opus, Fable, subagent
 # Your own names and words, one or more per line, in <data folder>/voice-words.txt.
 try:
     with open(os.path.join(os.environ.get("CLAUDEHUB_DATA") or os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "ClaudeHub"), "voice-words.txt"), encoding="utf-8") as f:
-        PROMPT += " " + ", ".join(w.strip() for w in f.read().splitlines() if w.strip()) + "."
+        PROMPT += " " + ", ".join(w.split("=")[0].strip() for w in f.read().splitlines() if w.strip()) + "."
 except OSError:
     pass
 

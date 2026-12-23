@@ -13,7 +13,7 @@ const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['live', 'subchats', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['live', 'voicefast', 'subchats', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -163,9 +163,14 @@ async function install() {
 }
 function voice() {
   const o = { stdio: 'inherit' };
-  run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
+  run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', 'sherpa-onnx', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
   const dir = path.join(PROGRAMS, 'speech-models');
   for (const m of ['large-v3-turbo', 'small.en']) if (!fs.existsSync(path.join(dir, m, 'model.bin'))) run('python', ['-c', 'import sys;from faster_whisper.utils import download_model;download_model(sys.argv[1],output_dir=sys.argv[2])', m, path.join(dir, m)], o);
+  const fast = path.join(dir, 'parakeet-v3'); // reads everything; the two above only step in when it cannot
+  if (!fs.existsSync(path.join(fast, 'encoder.int8.onnx'))) run('python', ['-c', [
+    'import sys,tarfile,urllib.request,os,shutil', 'n="sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"; d=sys.argv[1]; t=d+".part"', 'shutil.rmtree(t,ignore_errors=True); os.makedirs(t)',
+    'r=urllib.request.urlopen("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"+n+".tar.bz2")', 'a=tarfile.open(fileobj=r,mode="r|bz2")',
+    'for m in a:', '    if m.isfile() and "/test_wavs/" not in m.name: open(os.path.join(t,os.path.basename(m.name)),"wb").write(a.extractfile(m).read())', 'shutil.rmtree(d,ignore_errors=True); os.rename(t,d)'].join('\n'), fast], o);
   say('Speech is ready. Restart Claude Hub.');
 }
 
