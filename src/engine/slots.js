@@ -465,6 +465,8 @@ async function stateNow(runner, quick) {
     const relaunch = !!(q.relaunch && q.relaunch.exe);
     let st = paused.has(q.owner) ? 'paused' : (i.alive === false && pollAge > 3 && !relaunch) ? 'interrupted' : (pollAge > 3 && !relaunch) ? 'stalled' : 'waiting';
     const it = { ...i, state: st, project: q.project, mode: q.mode, since: q.since, lastPoll: q.lastPoll };
+    const hubChat = i.hubSid && store.session(i.hubSid);
+    if (hubChat && hubChat.status === 'running' && (st === 'interrupted' || st === 'stalled')) st = 'waiting'; // it is working right now
     if (st === 'interrupted') it.reason = 'its chat is not running any more';
     if (st === 'stalled') {
       const act = await chatActivity(i);
@@ -476,6 +478,7 @@ async function stateNow(runner, quick) {
   for (const d of arr(s.dropped)) {
     if (items.some((x) => x.owner === d.owner)) continue;
     const i = await owner(d.owner, raw, runner, d);
+    if (i.hubSid && (store.session(i.hubSid) || {}).status === 'running') continue; // back at work: the old note is out of date
     items.push({ ...i, state: 'interrupted', project: d.project, mode: d.mode, since: d.since, at: d.at, reason: d.reason });
   }
   for (const it of items) if (it.hubSid) own(it.owner, it.hubSid);

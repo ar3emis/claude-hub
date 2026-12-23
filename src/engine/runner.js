@@ -45,7 +45,9 @@ const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your pro
 // Claude's safety filter ending a reply: the CLI prints a long block with request ids, several times. The chat shows one plain line.
 const REFUSED_RE = /^\s*API Error:[\s\S]*(legal\/aup|Start a new session to continue)/i;
 const plain = (t) => { if (!REFUSED_RE.test(t || '')) return t; const why = (/Details:\s*`?\[?([\w, ]+)/.exec(t) || [])[1]; return `Claude's safety filter stopped this reply${why ? ` (${why.trim()})` : ''}. Your chat and files are kept.`; };
-const LIMIT_RE = /(usage limit|rate.?limit|limit reached|limit will reset|exceeded .*limit|quota|overloaded|credit balance|too many requests|\b429\b|\b529\b)/i;
+// The reply itself saying the account has no quota left ("You've hit your 5-hour limit · resets …").
+const SPENT_RE = /(you['’]ve hit your [\w -]{0,30}limit|usage limit reached|limit will reset)/i;
+const LIMIT_RE = /(hit your [\w -]{0,30}limit|usage limit|rate.?limit|limit reached|limit will reset|exceeded .*limit|quota|overloaded|credit balance|too many requests|\b429\b|\b529\b)/i;
 
 // Text of a message the person typed in a Claude transcript line, or null (tool results, meta, reminders, sidechains).
 function realUserText(j) {
@@ -65,7 +67,7 @@ class Runner extends EventEmitter {
     this.liveInput = true;       // running turns take new messages between their steps (live.js)
     this.running = {};           // accountId -> count
     this.usageTimers = {};
-    this.subOf = {};             // Task/Agent tool_use id -> subagent session id
+    this.spentWait = 1500; this.subOf = {};             // Task/Agent tool_use id -> subagent session id
     this.bridge = null;          // {port, token} once delegation is enabled
   }
   async enableDelegation() { if (!this.bridge) this.bridge = await require('./bridge').start(this); return this.bridge; }
@@ -201,6 +203,7 @@ class Runner extends EventEmitter {
       if (now && s.status === 'running') s.forkNext = true; // it is still busy elsewhere: reply on a branch so the two never write over each other
       s.desktopId = s.desktopId || s.cliSessionId; delete s.mirror; s.status = 'idle';
     }
+    if (this.procs.has(sid) && this.procs.get(sid).spent) { this.enqueue(s, prompt, opts); store.save(true); this.emit('state'); return { queued: true }; } // goes on the next account in a moment
     if (this.procs.has(sid)) {
       // Send now (Enter): steer. It goes first and the running turn is interrupted (keeps what it did so far); a turn
       // that already answered and only lingers (background work, MCP servers closing) just ends.
@@ -370,7 +373,11 @@ class Runner extends EventEmitter {
     p.state = () => ({ gotResult, resultText, lastResultError: s.lastResultError });
     const handle = (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
+      if (p.spent && m.type === 'result') return; // background tasks reporting back to a turn that is over
       const res = this.onMessage(s, account, m);
+      // Out of quota: end this process now. With subagents or background work it can stay open for hours, and the move
+      // to another account only happens once it has ended (2026-12-23: chats sat "running" on a used-up account).
+      if (m.type === 'result' && m.is_error && !LOCALRUN && (s.limitHit || SPENT_RE.test(m.result || ''))) this.endSpent(s, p, res);
       if (m.type === 'result') { gotResult = true; resultText = res || ''; p.rest = true; if (p.child && p.live) { p.live = false; p.stdin.end(); } }
       else if (m.type === 'assistant') p.rest = false;
       else if (m.type === 'user' && m.isReplay && m.uuid) this.delivered(s, m.uuid, !p.rest);
@@ -386,13 +393,14 @@ class Runner extends EventEmitter {
       p.on('close', async (code) => {
         if (buf.trim()) handle(buf.trim());
         this.procs.delete(sid);
+        if (p.spent) { s.lastResultError = true; resultText = p.spent; gotResult = true; } // whatever came after, this turn ran out of quota
         if (!this.quitting) { p.live = false; for (const x of s.queue || []) delete x.sent; prompt = [prompt, ...(s.midAsks || [])].join('\n\n[Added while you were working:]\n'); s.midAsks = []; } // what was read in this turn belongs to it if it has to be repeated
         if (this.quitting) { resolve({ ok: false, interrupted: true }); return; } // app closing: stays "interrupted" for the next start
         if (p.dispose) p.dispose();
         s.currentPrompt = null;
         this.running[account.id] = Math.max(0, (this.running[account.id] || 1) - 1);
-        const stopped = s.stopRequested; s.stopRequested = false;
-        const steer = s.steer; s.steer = false;
+        const stopped = s.stopRequested && !p.spent; s.stopRequested = false;
+        const steer = s.steer && !p.spent; s.steer = false; // a message sent meanwhile stays queued and goes on the next account
         const { ok, errored } = life.outcome(code, gotResult, s.lastResultError, stopped);
         require('./openasks').end(s, { answered: gotResult && !s.lastResultError, errored, stopped, steered: steer });
         const limitish = s.limitHit || LIMIT_RE.test(errBuf) || (gotResult && s.lastResultError && LIMIT_RE.test(resultText));
@@ -433,6 +441,16 @@ class Runner extends EventEmitter {
       });
     });
     return done;
+  }
+
+  // The account of this running turn has no quota left: end the process, so the chat moves on.
+  endSpent(s, p, text) {
+    if (p.spent) return;
+    p.spent = String(text || 'You’ve hit your limit'); p.live = false; s.limitHit = true;
+    setTimeout(() => {
+      if (this.procs.get(s.id) !== p) return;
+      try { require('child_process').spawn('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }); } catch { try { p.kill(); } catch {} }
+    }, this.spentWait);
   }
 
   // Stop (or pause) a chat now: its whole process tree (claude, every MCP server, whatever it left running in the
@@ -749,6 +767,9 @@ class Runner extends EventEmitter {
       this.setStatus(s, 'running');
       if ((s.midAsks || []).length) s.currentPrompt = [m.prompt, ...s.midAsks].join('\n\n[Added while you were working:]\n');
       this.follow(s, account, p, m.prompt, m.opts || {}).catch(() => {});
+      // Already out of quota when the Hub took it over: move it now.
+      const last = s.limitHit && account.cooldownUntil > Date.now() && store.readEvents(s.id, 1)[0];
+      if (last && last.k === 'result' && SPENT_RE.test(store.readEvents(s.id, 15).map((e) => e.text || '').join('\n'))) this.endSpent(s, p, last.text || 'You’ve hit your limit');
       this.pushWaiting(s);
       out.push(s.id);
     }

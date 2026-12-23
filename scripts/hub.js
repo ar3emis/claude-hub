@@ -13,7 +13,7 @@ const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['live', 'voicefast', 'subchats', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['live', 'spent', 'voicefast', 'subchats', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -99,27 +99,45 @@ function swapLater() {
   const r = ps(`(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=${q(line)}}).ReturnValue`);
   if (r !== '0') throw new Error('could not start the installer (' + r + ')');
 }
+// The visible part of an update: a small window with a progress bar (update-window.ps1), fed through a status file.
+function progressWindow() {
+  const file = path.join(DATA, 'update-progress.json');
+  const step = (pct, text, more) => quiet(() => fs.writeFileSync(file, JSON.stringify(Object.assign({ pct, text }, more))));
+  step(5, 'Getting ready');
+  if (WIN) quiet(() => cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(__dirname, 'update-window.ps1'), '-Status', file, '-Installer', String(process.pid)], { detached: true, stdio: 'ignore' }).unref());
+  return step;
+}
 async function swap(first) {
+  const show = first ? () => {} : progressWindow();
+  try { await replace(first, show); } catch (e) { show(100, 'The update did not go through: ' + e.message, { done: true, failed: true }); throw e; }
+}
+async function replace(first, show) {
   const j = info(), to = target(), res = path.join(to, 'resources'), from = j.build;
   if (!from || !fs.existsSync(path.join(from, 'resources', 'app.asar'))) throw new Error('there is no build to install');
-  if (!first) await sleep(8000); // lets the chat or window that asked finish its line
+  if (!first) for (let i = 8; i > 0; i--) { show(5 + (8 - i), `Restarting in ${i} s. Chats keep running, and the Hub opens again by itself.`); await sleep(1000); } // lets the chat or window that asked finish its line
   const was = running();
-  for (let i = 0; i < 30 && running(); i++) { quiet(() => run('taskkill', ['/F', '/IM', APP])); await sleep(1000); }
+  show(20, 'Closing Claude Hub');
+  for (let i = 0; i < 60 && running(); i++) { quiet(() => run('taskkill', ['/F', '/IM', APP])); await sleep(1000); }
   if (running()) throw new Error('Claude Hub did not close');
   const engine = (d) => quiet(() => crypto.createHash('sha1').update(fs.readFileSync(path.join(d, 'v8_context_snapshot.bin'))).digest('hex'), '');
   const asar = path.join(res, 'app.asar'), prev = path.join(DATA, 'previous-build');
   const full = engine(from) !== engine(to);
   const put = async (src, dst) => { for (let i = 0; ; i++) { try { fs.cpSync(src, dst, { recursive: true, force: true }); return; } catch (e) { if (i > 15) throw e; await sleep(1000); } } };
+  show(35, 'Keeping a copy of the current version');
   if (!full) { fs.rmSync(prev, { recursive: true, force: true }); fs.mkdirSync(prev, { recursive: true }); for (const n of ['app.asar', 'app.asar.unpacked']) if (fs.existsSync(path.join(res, n))) await put(path.join(res, n), path.join(prev, n)); }
+  show(55, 'Installing the new version');
   if (full) await put(from, to); else for (const n of ['app.asar', 'app.asar.unpacked']) await put(path.join(from, 'resources', n), path.join(res, n));
   const exe = path.join(to, APP);
   setInfo({ exe, installedCommit: j.buildCommit, installedAt: Date.now() });
-  const start = () => cp.spawn(exe, was || !first ? ['--at-login'] : [], { detached: true, stdio: 'ignore', cwd: to, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE')) }).unref();
-  start(); await sleep(15000);
+  show(75, 'Opening Claude Hub');
+  const start = () => cp.spawn(exe, !first ? ['--at-login', '--updated'] : was ? ['--at-login'] : [], { detached: true, stdio: 'ignore', cwd: to, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE')) }).unref();
+  start();
+  for (let i = 1; i <= 15; i++) { await sleep(1000); show(75 + Math.round(i * 1.5), 'Opening Claude Hub'); }
   if (!running() && !full && fs.existsSync(path.join(prev, 'app.asar'))) { // it does not start: back to the version that did
     for (const n of ['app.asar', 'app.asar.unpacked']) if (fs.existsSync(path.join(prev, n))) await put(path.join(prev, n), path.join(res, n));
     setInfo({ failedCommit: j.buildCommit, installedCommit: '' }); start(); throw new Error('the new version did not start; the previous one is back');
   }
+  show(100, 'Updated. Claude Hub is open.', { done: true });
   say(`Installed ${String(j.buildCommit).slice(0, 7)} in ${to}`);
 }
 

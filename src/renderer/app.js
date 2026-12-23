@@ -899,7 +899,8 @@ function mirrorStatus(s) {
   const bar = $('mirrorBar'); if (!bar) return;
   const all = SL.data ? (SL.data.items || []).concat(SL.data.finished || []) : [];
   const it = s && all.find((x) => (s.mirror && x.owner === s.mirror.owner) || (x.hubSid && x.hubSid === s.id) || (x.cliId && s.cliSessionId && x.cliId === s.cliSessionId));
-  if (!it) { bar.hidden = true; return; }
+  // A chat that is working right now is not "interrupted": the slot's note about it is out of date.
+  if (!it || (s.status === 'running' && (it.state === 'interrupted' || it.state === 'stalled'))) { bar.hidden = true; return; }
   let t = '';
   if (it.state === 'active') {
     const mates = ((SL.data && SL.data.items) || []).filter((x) => x.member && x.owner !== it.owner && !x.nobody);

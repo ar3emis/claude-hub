@@ -617,7 +617,7 @@ function createWindow() {
   // Started at sign-in: show the window behind whatever is open, never taking focus. A hidden window may never
   // fire ready-to-show, so show it once the page has loaded, with a timer as a backstop.
   if (AT_LOGIN) {
-    const reveal = () => { if (win && !win.isDestroyed() && !win.isVisible()) { win.showInactive(); bootLog('window shown (inactive)'); } };
+    const reveal = () => { if (win && !win.isDestroyed() && !win.isVisible()) { win.showInactive(); if (process.argv.includes('--updated')) win.moveTop(); bootLog('window shown (inactive)'); } }; // after an update: on top, still without the focus
     win.webContents.once('did-finish-load', () => setTimeout(reveal, 300));
     setTimeout(reveal, 8000);
   }
