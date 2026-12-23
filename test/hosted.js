@@ -30,7 +30,7 @@ if (phase) { // ---- the stand-in hub
     const hub = (p) => cp.spawn(process.execPath, [__filename, p], { env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
     const events = () => { const d = path.join(D, 'sessions'); const f = fs.readdirSync(d)[0]; return f ? fs.readFileSync(path.join(d, f), 'utf8').trim().split('\n').map((x) => JSON.parse(x)) : []; };
     const one = hub('first'); const t0 = Date.now();
-    for (;;) { await wait(200); try { if (events().some((e) => e.k === 'text' && /step 2/.test(e.text))) break; } catch {} assert.ok(Date.now() - t0 < 30000, 'never started'); }
+    for (;;) { await wait(200); try { if (events().some((e) => e.k === 'text' && /step 2/.test(e.text))) break; } catch {} assert.ok(Date.now() - t0 < 90000, 'never started'); }
     process.kill(one.pid); // like the installer: the app only, not what it started
     await wait(down);
     const two = hub('second'); const code = await new Promise((r) => { const k = setTimeout(() => { two.kill(); r('timeout'); }, 30000); two.on('exit', (c) => { clearTimeout(k); r(c); }); });

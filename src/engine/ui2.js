@@ -228,7 +228,7 @@ function register(H, c) {
   H('files:list', (o) => filesList(o));
   H('prompts:list', (o) => promptsList(o));
   H('ui:attention', (a) => attention(a));
-  H('app:info', () => ({ version: app.getVersion(), dataDir: store.DIR, hotkey }));
+  H('app:info', () => ({ version: app.getVersion(), dataDir: store.DIR, temp: require('./tempstore').info(), hotkey }));
   app.on('before-quit', () => { quitting = true; });
   app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch {} });
 }

@@ -229,7 +229,7 @@ async function op(name, a) {
     case 'slot': {
       if (!a.owner && !['kick', 'order', 'only'].includes(a.op)) return { error: 'owner is required: the slot owner name from hub_overview' };
       if (!['pause', 'resume', 'remove', 'order', 'kick', 'only'].includes(a.op)) return { error: 'op must be pause, resume, remove, order, only or kick' };
-      const r = await slots.act(a.op, a.owner, runnerRef, a.order);
+      const r = await slots.act(a.op, a.owner, runnerRef, a.force === true ? 'force' : a.order);
       M.log.push({ at: new Date().toISOString(), what: `slot ${a.op} ${a.owner || ''}` }); save();
       return { ok: true, result: r };
     }

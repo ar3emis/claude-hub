@@ -2238,11 +2238,14 @@ function slNow(g, d) {
   const facts = [g.mode === 'headless' && !(g.procs || []).some((p) => p.gui) ? 'Headless' : 'Editor', g.state === 'starting' ? 'opening…' : slMin(mins)];
   const gb = (g.procs || []).reduce((a, p) => a + (p.mb || 0), 0) / 1024; if (gb >= 0.1) facts.push(gb.toFixed(1) + ' GB');
   if ((g.procs || []).length > 1) facts.push((g.procs || []).length + ' processes');
+  if (g.wd && g.wd.rendering) facts.push('rendering');
   const bz = slBusy(g.chats); if (bz) facts.push(bz);
   let note = '';
-  if (g.external) note = 'Opened outside the queue. Other projects wait until it closes.';
+  if (g.pauseAfter) note = 'Pauses as soon as the render has ended.';
+  else if (g.external) note = 'Opened outside the queue. Other projects wait until it closes.';
   else if (g.noUeMin != null && !g.ueOpen) note = g.noUeMin >= 10 ? 'Nothing is open for it any more; the next project gets Unreal now.' : `Nothing is open for it yet; the next project gets Unreal in ${slMin(Math.max(1, 10 - g.noUeMin))} if that stays so.`;
   else if (!busy && waitingOthers && g.state === 'active') note = 'Nothing is happening in it. It is saved and closed automatically if it stays idle while others wait.';
+  else if (g.wd && g.wd.rendering && waitingOthers) note = 'It is rendering and stays open until that has ended.';
   else if (waitingOthers && mins >= 60) note = `Its turn is over (${slMin(mins)}): new chats for it wait until the other projects have had theirs.`;
   const log = g.ueLog && g.ueLog.line ? `<div class="sln-log" title="${esc(g.ueLog.line)}">${slAgo(g.ueLog.at)} ago · ${esc(g.ueLog.line)}</div>` : '';
   return `<div class="sln${busy ? ' busy' : ''}"><div class="sln-h"><i></i><b title="${esc(g.project)}">${esc(g.name)}</b><span class="sln-f">${facts.filter(Boolean).join(' · ')}</span><button class="ib" data-g="pausegroup" data-o="${esc((g.chats[0] || {}).owner || '')}" title="Save and close it: frees GPU and memory. Its chats go back to the front of the queue, paused">${ic('pause', 12)}</button></div>${log}<div class="sln-c">${g.chats.map((x) => slChat(x, 'now')).join('')}</div>${note ? `<div class="sln-n">${note}</div>` : ''}</div>`;
@@ -2315,6 +2318,11 @@ async function slotAct(op, owner, extra) {
   slotRender();
   const r = await hub.slotsAct(op, owner, extra).catch((e) => ({ error: e.message }));
   if (r && r.error) toast('Could not ' + op + ': ' + r.error, 4000);
+  else if (/^pause/.test(op) && typeof r === 'string' && /^rendering/.test(r)) {
+    for (const o of who) delete SL.busy[o];
+    if (confirm('Unreal is rendering right now.\n\nIt pauses by itself as soon as the render has ended. Stop the render now instead? What is not rendered yet is then missing.')) return slotAct(op, owner, 'force');
+    toast('Pauses when the render has ended', 3500);
+  }
   else if ((op === 'pause' || op === 'pausegroup') && typeof r === 'string' && r !== 'ok') toast('Paused\n' + r.slice(0, 200), 4000);
   else if (op === 'prio' && r && 'prio' in r) toast(r.prio ? 'Priority on\nIts project gets Unreal before the others.' : 'Priority off', 2500);
   else if (op === 'resume' && r && r.resumed === 'chat') toast('Resumed\nThe chat continues here and takes its place in the queue again.', 3500);

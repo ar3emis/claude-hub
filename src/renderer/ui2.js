@@ -719,6 +719,7 @@ function settingsRender() {
       ${row('Accounts and quota', 'Sign in, add or remove accounts and see what each has left.', '<button class="btn" id="setAccounts">Open</button>')}
       ${REMOTE ? '' : `<div id="setSource" hidden>${row('Updates from GitHub', '<span id="setSrcTxt"></span>', '<button class="btn" id="setSrcChat" hidden>Open the GitHub chat</button><button class="btn" id="setSrcNow">Check now</button><input type="checkbox" id="setSrcOn" title="Get and install new versions by itself">')}</div>`}
       ${REMOTE ? '' : row('Data folder', '<span id="setData"></span>', '<button class="btn" id="setOpenData">Open folder</button>')}
+      ${REMOTE ? '' : row('Temporary files', '<span id="setTemp"></span>', '<button class="btn" id="setOpenTemp">Open folder</button>')}
     </div>
     <div class="set-note" id="setVer"></div>
   </div>`;
@@ -736,7 +737,7 @@ function settingsRender() {
     e.classList.toggle('bad', !!bad || !!(i.last && !i.last.ok));
   }).catch(() => {});
   sourceRow();
-  hub.appInfo().then((i) => { if (!i) return; const d = document.getElementById('setData'); if (d) d.textContent = i.dataDir; U.dataDir = i.dataDir; const ve = document.getElementById('setVer'); if (ve) ve.textContent = 'Claude Hub ' + i.version + (i.hotkey ? ' · shortcut ' + i.hotkey.replace(/\+/g, ' ').replace('Control', 'Ctrl') + ' is active' : ''); }).catch(() => {});
+  hub.appInfo().then((i) => { if (!i) return; const d = document.getElementById('setData'); if (d) d.textContent = i.dataDir; U.dataDir = i.dataDir; const tm = document.getElementById('setTemp'); if (tm && i.temp) { U.tempDir = i.temp.dir; tm.textContent = i.temp.dir + (i.temp.own ? ` · ${i.temp.gb == null ? '' : i.temp.gb + ' GB of '}${i.temp.limit} GB${i.temp.gb == null ? ' at most' : ''}, the oldest go first` : ''); } const ve = document.getElementById('setVer'); if (ve) ve.textContent = 'Claude Hub ' + i.version + (i.hotkey ? ' · shortcut ' + i.hotkey.replace(/\+/g, ' ').replace('Control', 'Ctrl') + ' is active' : ''); }).catch(() => {});
 }
 function sourceRow() { // only for an installation made from the source on GitHub
   const box = document.getElementById('setSource'); if (!box || !hub.sourceStatus) return;
@@ -809,6 +810,7 @@ $('view-settings').addEventListener('click', async (e) => {
   if (t.id === 'setComputers') return $('btnComputers').click();
   if (t.id === 'setAccounts') return setTimeout(() => $('acctToggle').click(), 0);
   if (t.id === 'setLocTest') { const e = document.getElementById('setLoc'); if (e) { e.classList.remove('bad'); e.textContent = 'Asking the model… (the first call loads it, which can take a minute)'; } const r = await hub.localTest(); if (e) { e.classList.toggle('bad', !r.ok); e.textContent = r.ok ? `It answered in ${(r.ms / 1000).toFixed(1)} s with ${r.model}: ${r.decided} (${r.why}).` : 'It did not work: ' + r.error; } return; }
+  if (t.id === 'setOpenTemp' && U.tempDir) return hub.openPath(U.tempDir);
   if (t.id === 'setOpenData' && U.dataDir) return hub.openPath(U.dataDir);
   if (t.id === 'setImgFolder') return hub.imageFolder();
   const xt = t.closest('[data-exttest]'); if (xt) { const id = xt.dataset.exttest, e = document.querySelector(`[data-extst="${id}"]`); if (e) { e.classList.remove('bad'); e.textContent = 'Asking it to reply…'; } xt.disabled = true; const r = await hub.extTest(id); xt.disabled = false; if (e) { e.classList.toggle('bad', !r.ok); e.textContent = r.ok ? `It answered in ${(r.ms / 1000).toFixed(1)} s: ${r.text}` : 'It did not work: ' + r.error; } return; }

@@ -1759,6 +1759,7 @@ app.whenReady().then(async () => {
   setInterval(() => runner.refreshAll().catch(() => {}), 4 * 60 * 1000);
   await Promise.race([refreshP, new Promise((r) => setTimeout(r, 6000))]);
   for (const qs of store.state.sessions) if ((qs.queue || []).length) { runner.dropStale(qs); runner.tidyQueue(qs); } // automatic messages an older version queued twice
+  setInterval(() => { try { runner.resumeQuota(); } catch {} }, 60e3); // chats that wait for quota
   const resumed = runner.resumeInterrupted();
   if (resumed.length) setTimeout(() => send('hub:notify', { title: 'Continuing ' + resumed.length + ' interrupted session' + (resumed.length > 1 ? 's' : ''), body: resumed.map((id) => (store.session(id) || {}).title).join(' · '), kind: 'info', sid: resumed[0] }), 2500);
   // Older copies of chats that moved between accounts share one file from now on (share.js); once after the start, then daily.
@@ -1772,5 +1773,5 @@ app.whenReady().then(async () => {
 });
 // You clicked the Start menu / desktop icon while it already runs (e.g. started at sign-in): bring that window up.
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
-app.on('before-quit', () => { runner.shutdown(); try { require('./engine/proctrack').stopHelper(); } catch {} voice.cancel(); voice.unload(); store.save(true); });
+app.on('before-quit', () => { runner.shutdown(); if (!process.env.CLAUDEHUB_SELFTEST) slots.restarted(); try { require('./engine/proctrack').stopHelper(); } catch {} voice.cancel(); voice.unload(); store.save(true); });
 app.on('window-all-closed', () => app.quit());

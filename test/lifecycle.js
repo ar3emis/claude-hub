@@ -48,6 +48,7 @@ test('idle editor with waiters can yield despite repetitive chat activity', () =
     { items: [{ state: 'waiting', project: 'D:/Other.uproject' }] }, now, false).do;
   assert.equal(plan({}), 'release');
   assert.equal(plan({ wd: { script: true, logQuietMin: 15, progress: true } }), 'wait');
+  assert.equal(plan({ wd: { ...h.wd, rendering: true } }), 'wait'); // a movie render writes no log
   assert.equal(plan({}, { paused: true }), 'wait');
   assert.equal(plan({ wd: { why: 'you are working in it' } }), 'wait');
 });
@@ -56,7 +57,7 @@ test('release requires fresh, matching, sole, idle ownership and no active worke
   for (const live of [null, [{ pid: 43 }]]) assert.ok(!life.canRelease(h, slot, live, now));
   for (const changes of [{ pid: 99 }, { since: 'new' }, { external: true }, { members: [{owner:h.owner, job:23}] }, {members:[{},{}]}])
     assert.ok(!life.canRelease(h, { holder: { ...slot.holder, ...changes } }, [], now));
-  for (const wd of [{script:true}, {progress:true}, {at: 'invalid'}, {pid: 52}, {why:'you are using it'}])
+  for (const wd of [{rendering:true}, {script:true}, {progress:true}, {at: 'invalid'}, {pid: 52}, {why:'you are using it'}])
     assert.ok(!life.canRelease({ ...h, wd: { ...h.wd, ...wd } }, slot, [], now));
   assert.equal(life.workers(pt, 'x', pt.snapAt + 11000), null);
 });

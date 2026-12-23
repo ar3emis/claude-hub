@@ -140,7 +140,7 @@ const KNOWN = new Map(); // transcript id -> where it lives, so its chat can be 
 const FRAME = /^(?:.*[_\-. ])?\d{3,}\.(?:png|jpe?g|webp)$/i;
 const PREVIEW = /(^|[_\-. ])(preview|proxy|draft|lowres|low)([_\-. ]|$)/i;
 // Plainly not a deliverable, even when named in a report (Review media > Working & references).
-const DRAFT_DIR = /\\(disposable|drafts?|wip|work|working|tmp|temp|frames?|stills?|previews?|checks?|tests?|contact[_ -]?sheets?|refs?|references?|scratch|intermediates?)\\|\\ClaudeHub\\pastes\\|\\AppData\\Local\\Temp\\/i;
+const DRAFT_DIR = /\\(disposable|claude-?temp|drafts?|wip|work|working|tmp|temp|frames?|stills?|previews?|checks?|tests?|contact[_ -]?sheets?|refs?|references?|scratch|intermediates?)\\|\\ClaudeHub\\pastes\\|\\AppData\\Local\\Temp\\/i;
 const DRAFT_NAME = /(^|[_\-. ])(draft|preview|proxy|test|check|frame|still|contact|contactsheet|sheet|thumb|ref|reference|lowres|wip|probe|debug|compare|comparison|scratch)s?([_\-. \d]|$)/i;
 // Same deliverable in another version or quality: Foo_v14_4K.mp4, Foo_v15_4K.mp4 and Foo_v15_1080p_preview.mp4 share a key.
 const vkey = (n) => n.toLowerCase().replace(/\.[^.]+$/, '').replace(PREVIEW, '$1').replace(/[_\-. ]?(\d{3,4}p|[248]k|v?\d+)(?=[_\-. ]|$)/g, '').replace(/[_\-. ]+$/, '');

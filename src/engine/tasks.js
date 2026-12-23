@@ -60,6 +60,7 @@ function protectFor(e, mode) {
   if (others.length && h.pid) keep.add(+h.pid);
   for (const m of others) if (m.job) keep.add(+m.job);
   if (mode === 'pause' && e.members.length && h.pid) keep.add(+h.pid);
+  if (mode === 'pause') for (const m of e.members) if (m.job) keep.add(+m.job); // a headless render finishes first (slot-admin)
   return keep;
 }
 // Windowed apps a task may have opened (Blender GUI, Wisp, Tessera, Explorer) stay open: the user may be using them.
@@ -84,7 +85,7 @@ async function slotRelease(e, mode) {
 function slotNote(e, mode) {
   const others = e.h ? arr(e.h.members).filter((m) => !e.members.some((x) => x.owner === m.owner)).length : 0;
   if (e.members.length && others) return `it leaves its shared Unreal (${projName(e.h.project)}); ${others} other chat${others > 1 ? 's' : ''} keep working in it`;
-  if (e.members.length) return mode === 'pause' ? `its Unreal (${projName(e.h.project)}) is saved and closed; it keeps its place in the queue` : `its Unreal (${projName(e.h.project)}) is released to the next in the queue`;
+  if (e.members.length) return mode === 'pause' ? `its Unreal (${projName(e.h.project)}) is saved and closed (a running render finishes first); it keeps its place in the queue` : `its Unreal (${projName(e.h.project)}) is released to the next in the queue`;
   if (e.queue.length) return mode === 'pause' ? `its place in the Unreal queue (${projName(e.queue[0].project)}) is kept` : `taken out of the Unreal queue (${projName(e.queue[0].project)})`;
   if (e.dropped.length || e.paused.length) return mode === 'pause' ? '' : 'taken off the Unreal list';
   return '';

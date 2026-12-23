@@ -140,10 +140,11 @@ function pick(r, cls) {
 const forced = (mode) => { const id = mode.slice(4); const i = info(id); if (!i.installed) return { error: `${i.name} is not installed on this PC.` }; if (!i.signedIn) return { error: `${i.name} has no signed-in account. ${i.help}` }; if (i.cooldown) return { error: `Every ${i.name} account is at its limit (${i.cooldown.why}).` }; return route(id, [`${i.name} chosen in the model box`]); };
 
 const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
-function seed(s, prompt, name) {
+function seed(s, prompt, name, temp) {
   const d = require('./local').digest(s, 30);
   let rules = ''; try { rules = require('./manager').lessonsPrompt() || ''; } catch {}
   return `You are ${name}, working inside Claude Hub on a chat that Claude started. Work in the current folder with your tools, step by step. Never open console or terminal windows, never steal window focus, never send global keyboard or mouse input. End with a 2-4 line report of what you did, the full paths of any files you made, and what is left.` +
+    (temp ? '\n' + require('./tempstore').rule(temp, require('./tempstore').earlier(s.id, temp)) : '') +
     (rules ? `\n\nThe user's standing rules:\n${rules.slice(0, 5000)}` : '') +
     (d.first || d.rows.length ? `\n\nWhat happened in this chat so far:\nOriginal request: ${d.first || '(none)'}\nLast steps:\n${d.rows.join('\n')}` : '') +
     `\n\nNow the user (or Claude Hub) says:\n${prompt}`;
@@ -412,9 +413,10 @@ function run(runner, s, r, prompt, opts = {}) {
   const proj = store.project(s.projectId);
   const cwd = s.cwd || (proj && proj.path) || store.SCRATCH;
   const model = modelOf(id), effort = effortFor(id, s.effort);
-  const text = seed(s, prompt, p.name);
+  let temp = null; try { temp = require('./tempstore').forChat(sid); if (temp) s.disposable = true; } catch {}
+  const text = seed(s, prompt, p.name, temp);
   const acct = r.extAcct ? ext.get(r.extAcct) : ext.pickFor(id);
-  const env = Object.assign({}, process.env, p.env(), ext.env(acct), f.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {});
+  const env = Object.assign({}, process.env, p.env(), ext.env(acct), temp ? require('./tempstore').env(temp) : {}, f.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {});
   for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_|ANTHROPIC_)/.test(k)) delete env[k];
   const useAcp = id === 'gemini' && !opts.noAcp;
   let args = useAcp ? ['acp'] : p.args({ cwd, model, effort });
@@ -425,7 +427,7 @@ function run(runner, s, r, prompt, opts = {}) {
   runner.procs.set(sid, child);
   try { require('./proctrack').track('hub:' + sid, child.pid, { kind: s.kind || 'chat', sid, title: s.title }); } catch {}
   s.started = true; s.turns = (s.turns || 0) + 1; s.currentPrompt = prompt; s.interrupted = false; s.model = r.model; s.turnStartAt = Date.now();
-  s.autoDone = false; s.limitHit = false; s.lastResultError = false; delete s.recovering;
+  s.autoDone = false; s.limitHit = false; s.lastResultError = false; delete s.recovering; delete s.quotaWait;
   runner.setStatus(s, 'running'); store.save(); runner.emit('state');
   const st = { started: new Set(), finished: new Set(), last: '', buf: '', thinkBuf: '', itemText: {}, itemThink: {}, err: '', done: false, tokens: 0 };
   let buf = '', errBuf = '', failed = null;

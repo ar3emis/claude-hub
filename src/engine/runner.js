@@ -12,6 +12,7 @@ const badTitle = (t) => !t || t.length < 3 || t.split(/\s+/).length > 9 || /^(i|
 const tools = require('./tools');
 const pt = require('./proctrack');
 const life = require('./lifecycle');
+const tempstore = require('./tempstore');
 const loc = require('./local');
 const an = require('./autonote');
 const share = require('./share');
@@ -43,6 +44,7 @@ const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your pro
 - Review Media shows the user only finished results: the videos and images whose full paths you name in your final report at the end of a turn. Name every finished deliverable there with its exact full path. Keep drafts, test renders, frames, stills, contact sheets and reference pictures out of that report (mention them mid-turn if useful, and save them in a drafts/work folder or CLAUDEHUB_TEMP\\media); they appear under Review Media > Working & references.`;
 
 // Claude's safety filter ending a reply: the CLI prints a long block with request ids, several times. The chat shows one plain line.
+const BG_NOTE = '\n\n(Commands you had left running in the background may still be running or may have ended: check them first and do not start them twice.)';
 const REFUSED_RE = /^\s*API Error:[\s\S]*(legal\/aup|Start a new session to continue)/i;
 const plain = (t) => { if (!REFUSED_RE.test(t || '')) return t; const why = (/Details:\s*`?\[?([\w, ]+)/.exec(t) || [])[1]; return `Claude's safety filter stopped this reply${why ? ` (${why.trim()})` : ''}. Your chat and files are kept.`; };
 // The reply itself saying the account has no quota left ("You've hit your 5-hour limit · resets …").
@@ -308,12 +310,12 @@ class Runner extends EventEmitter {
     // The local model gets a short own prompt, six tools and no slash commands: Claude Code's full prompt is ~19k tokens,
     // which takes minutes to read on a local model; this one is ~8k.
     if (LOCALRUN) args.push('--tools', 'Bash,Read,Edit,Write,Glob,Grep', '--strict-mcp-config', '--disable-slash-commands');
-    let temp;
-    try { temp = life.prepare(store.DIR, sid); } catch {}
+    let temp, tempWas;
+    try { temp = tempstore.forChat(sid); tempWas = tempstore.earlier(sid, temp); } catch {}
     if (temp) {
       s.disposable = true;
-      args.push('--add-dir', temp);
-      sys += '\nUse CLAUDEHUB_TEMP for disposable scripts and intermediates only. Hub removes temporary scripts after completion. For working images and videos create a media subfolder there and write drafts directly inside it for manual review. Keep deliverables, source, checkpoints and recovery files outside it.';
+      args.push('--add-dir', temp); if (tempWas) args.push('--add-dir', tempWas);
+      sys += tempstore.rule(temp, tempWas);
     }
     sys += '\nBefore large renders check free space on the output drive. Bound waits for files and child processes. Verify output before completion. On write failure report the path and release your own Unreal reservation once safe. Never interrupt another job.';
     // In a file, not on the command line: there every word of it is visible to "kill everything matching X" commands
@@ -324,7 +326,7 @@ class Runner extends EventEmitter {
       catch { args.push(LOCALRUN ? '--system-prompt' : '--append-system-prompt', sys); }
     }
 
-    delete s.recovering;
+    delete s.recovering; delete s.quotaWait;
     delete s.recoveryAlert;
     s.autoDone = false;
     s.started = true;
@@ -337,7 +339,7 @@ class Runner extends EventEmitter {
 
     // Delegated tasks can run for a long time; don't let the MCP call time out under them.
     const env = claude.envFor(account, Object.assign({ MCP_TOOL_TIMEOUT: '86400000', WORKBOARD_OWNER: 'hub-' + sid.slice(0, 8) }, LOCALRUN ? loc.env() : {}));
-    if (temp) env.CLAUDEHUB_TEMP = temp;
+    if (temp) Object.assign(env, tempstore.env(temp, env));
     s.turnStartAt = Date.now();
     let p = null;
     if (this.hosting && !LOCALRUN) { // apart from this app, so it can restart without cutting the chat off (hosted.js)
@@ -371,6 +373,7 @@ class Runner extends EventEmitter {
     let buf = '', errBuf = '', gotResult = false, resultText = '';
     if (p.saved) { gotResult = !!p.saved.gotResult; resultText = p.saved.resultText || ''; s.lastResultError = !!p.saved.lastResultError; }
     p.state = () => ({ gotResult, resultText, lastResultError: s.lastResultError });
+    if (gotResult) p.rest = true;
     const handle = (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
       if (p.spent && m.type === 'result') return; // background tasks reporting back to a turn that is over
@@ -415,7 +418,7 @@ class Runner extends EventEmitter {
           const text = plain((s.lastResultError && resultText || errBuf || 'CLI exited with code ' + code + (gotResult ? '' : ' without a result')).trim()).slice(0, 1500);
           if (limitish && !LOCALRUN) {
             try {
-              const replacement = await this.onLimit(s, account, text, prompt, opts);
+              const replacement = await this.onLimit(s, account, text, prompt + (p.spent ? BG_NOTE : ''), opts);
               if (replacement) { resolve(replacement); return; }
             } catch (e) { this.emitEv(sid, { k: 'error', text: 'Failover failed: ' + e.message }); }
           }
@@ -449,8 +452,19 @@ class Runner extends EventEmitter {
     p.spent = String(text || 'You’ve hit your limit'); p.live = false; s.limitHit = true;
     setTimeout(() => {
       if (this.procs.get(s.id) !== p) return;
-      try { require('child_process').spawn('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }); } catch { try { p.kill(); } catch {} }
+      this.endCli(p);
     }, this.spentWait);
+  }
+
+  // Ends only Claude Code itself; commands it left running in the background (a render) are not touched.
+  async endCli(p) {
+    try {
+      if (p.child) { p.kill(); return; }
+      const all = await this.listClaudeProcs(true);
+      const mine = (all || []).filter((x) => x.ParentProcessId === p.pid);
+      if (mine.length) { for (const x of mine) process.kill(x.ProcessId); return; }
+    } catch {}
+    p.kill();
   }
 
   // Stop (or pause) a chat now: its whole process tree (claude, every MCP server, whatever it left running in the
@@ -1141,8 +1155,25 @@ class Runner extends EventEmitter {
     const back = store.state.accounts.filter((a) => a.enabled !== false && a.signedIn && a.cooldownUntil > Date.now()).sort((x, y) => x.cooldownUntil - y.cooldownUntil)[0];
     const text2 = free.length
       ? `This chat changed account ${opts.failovers || 0} times in a row and hit a limit each time, so it stopped. ${free.join(', ')} still ${free.length > 1 ? 'show' : 'shows'} quota: send again to try there.`
-      : `No account has quota left for this right now.${back ? ` The first one back is ${back.label}, ${when(back.cooldownUntil)}.` : ''}`;
+      : `No account has quota left for this right now.${back ? ` The first one back is ${back.label}, ${when(back.cooldownUntil)}.` : ''} This chat goes on by itself as soon as one has.`;
+    if (!free.length) { s.quotaWait = { at: Date.now(), tier, prompt: String(prompt).slice(0, 20000) }; store.save(); }
     this.emitEv(sid, { k: 'error', text: text2 });
+  }
+  // Every account was out: the chat goes on as soon as one has quota again. Not one the user stopped, paused or archived.
+  resumeQuota() {
+    if (this.quitting || require('./nighthold').active()) return 0;
+    let n = 0;
+    for (const s of store.state.sessions.filter((x) => x.quotaWait)) {
+      const w = s.quotaWait;
+      if (s.userStopped || s.paused || s.archived || Date.now() - w.at > 8 * 86400e3) { delete s.quotaWait; store.save(); continue; }
+      if (this.procs.has(s.id) || s.status === 'running') continue;
+      if (!store.state.accounts.some((a) => { const h = router.headroom(a, w.tier); return !h.blocked && h.avail >= 6; })) continue;
+      delete s.quotaWait; store.save(); n++;
+      const cont = `An account has quota again. Continue the task from where you left off. The last request was:\n\n${w.prompt}`;
+      this.send(s.id, cont, { silentUser: true, auto: true, by: 'Claude Hub (quota is back)' }).catch((e) => this.emitEv(s.id, { k: 'error', text: 'Could not continue: ' + e.message }));
+      if (n >= 3) break; // the rest a minute later, so they do not all start at once
+    }
+    return n;
   }
 
   // ---------- transcripts: fork & move across accounts ----------

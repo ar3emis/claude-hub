@@ -10,6 +10,7 @@ const store = require('./store');
 const share = require('./share');
 const review = require('./review');
 const life = require('./lifecycle');
+const tempstore = require('./tempstore');
 const pt = require('./proctrack');
 
 const WB = path.join(os.homedir(), '.claude', 'tools', 'workboard');
@@ -439,6 +440,7 @@ async function stateNow(runner, quick) {
     if (h.noUeSince) unreal.noUeMin = Math.max(0, (now - new Date(h.noUeSince).getTime()) / 60e3);
     const w = wdRow(u && u.pid, h.project);
     if (w) unreal.wd = { ...w, at: wd.at };
+    if (h.pauseAfter) unreal.pauseAfter = true; // Pause was pressed while it renders: carried out when that has ended
     try { // Unreal's own log: proof the job is (or is not) still doing something, whatever its chats say
       const lf = path.join(path.dirname(h.project), 'Saved', 'Logs', path.basename(h.project, path.extname(h.project)) + '.log');
       const st = await fsp.stat(lf);
@@ -526,8 +528,11 @@ async function readWatchdog() {
 // Unreal (idle, its chat quiet, the user away, others waiting) is saved and closed. The Agent Shutdown Monitor runs it
 // at night too; a mutex keeps it to one run at a time.
 let wdT = null;
+// The slot scripts give chats 15 minutes after a restart before a missed call costs them their place.
+function restarted() { try { fs.writeFileSync(path.join(SLOTDIR, 'state', 'hub-restart.json'), JSON.stringify({ at: new Date().toISOString() })); } catch {} }
 function startWatchdog() {
   if (wdT) return;
+  restarted();
   let running = false;
   const run = () => {
     if (running) return; running = true;
@@ -586,7 +591,7 @@ function holderPlan(h, s, st, now, room) {
   const user = /you are (using|working)/.test(wd.why || '');
   // Unreal itself is working: a render, a compile. Or a script the chat left running drives it (a recording, a chain of
   // renders): such a job has pauses, so it counts until Unreal has been silent for 45 min.
-  const lq = wd.logQuietMin; const busy = lq != null && (lq < 3 || (!!wd.script && lq < 45));
+  const lq = wd.logQuietMin; const busy = !!wd.rendering || lq != null && (lq < 3 || (!!wd.script && lq < 45));
   if (user) return { do: 'wait', why: 'you are using it' };
   if (s.userStopped || s.paused || s.archived) return { do: 'wait' };
   if (!mates && h.state === 'starting' && !h.uePid && !h.ueOpen && quiet >= 10 && !room)
@@ -639,7 +644,7 @@ async function holder(h, st, runner, note) {
   };
   if (h.writeFailure) warn('disk', 'Unreal reported a full disk writing ' + h.writeFailure.file + '. Check the output before retrying.');
   const quiet = h.wd?.logQuietMin;
-  if (quiet >= 30 && st.items.some(x => x.state === 'waiting')) {
+  if (quiet >= 30 && !h.wd?.rendering && st.items.some(x => x.state === 'waiting')) {
     warn('quiet', 'Unreal has logged no new work for ' + quiet + ' minutes. Other projects are waiting. Check the job and its output.');
   }
   if (runner.procs.has(s.id) || s.status === 'running' || s.archived || (s.queue || []).length) return true;
@@ -653,6 +658,7 @@ async function holder(h, st, runner, note) {
     let result;
     try { result = await ps(['release', h.owner], 6 * 60e3); }
     catch (e) { warn('failed', 'Unreal release failed: ' + e.message); return true; }
+    if (/still working/.test(result)) return true; // a render or its files: it is asked again later
     const after = slotFile();
     if (!after || after.holder?.owner === h.owner || /fail|denied|could not|does not have/i.test(result)) {
       warn('failed', 'Could not verify Unreal release: ' + String(result).slice(0, 160));
@@ -813,13 +819,16 @@ function startAutopilot(runner) {
     for (const s of store.state.sessions) {
       if (!s.disposable || !s.autoDone || s.recovering || runner.procs.has(s.id)) continue;
       try {
-        if (life.cleanup(store.DIR, s, life.workers(pt, s.id), slotOf(s, snapshot))) {
+        if (life.cleanup(tempstore.bases(), s, life.workers(pt, s.id), slotOf(s, snapshot))) {
           delete s.disposable;
           store.save();
         }
       } catch (e) { if (e.code !== 'ENOENT') console.warn('Deferred cleanup', s.id, e.message); }
     }
   };
+  const inUse = (sid) => { const s = store.session(sid); return !!s && (runner.procs.has(sid) || s.status === 'running' || !!s.recovering || !!s.interrupted || !!s.bgPending || !!s.quotaWait || (s.queue || []).length > 0 || pt.has('hub:' + sid)); };
+  const trim = () => { if (!TEST && !runner.quitting) tempstore.trim(inUse).catch(() => {}); };
+  setTimeout(trim, 10 * 60e3); setInterval(trim, 3 * 3600e3);
   setTimeout(sweep, 120000);
   setInterval(sweep, 3600000);
 }
@@ -984,8 +993,7 @@ async function actNow(op, o, runner, extra) {
   if (op === 'only') return { only: setOnly(extra) };
   if (op === 'order') return ps(['order', arr(extra).join(',')]);
   if (op === 'remove') return ps(['remove', o]);
-  if (op === 'pause') return ps(['pause', o], 6 * 60e3);
-  if (op === 'pausegroup') return ps(['pausegroup', o], 6 * 60e3);
+  if (op === 'pause' || op === 'pausegroup') return ps([op, o, ...(extra === 'force' ? ['-Force'] : [])], 6 * 60e3);
   if (op === 'removeall') return ps(['remove', arr(extra).join(',')]);
   if (op === 'resumeall') { const r = await ps(['resume', arr(extra).join(',')]); runner.emit('state'); return r; }
   if (op === 'open') return { sid: await watchChat(o, runner) };
@@ -1010,4 +1018,4 @@ async function actNow(op, o, runner, extra) {
   throw new Error('unknown op ' + op);
 }
 
-module.exports = { slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
+module.exports = { slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
