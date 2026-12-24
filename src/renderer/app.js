@@ -2254,7 +2254,7 @@ function slChat(it, where) {
     dot = st;
     right = { waiting: '', paused: 'paused', stalled: 'not asking now', interrupted: 'stopped' }[st] || '';
   }
-  const acts = where === 'now' ? '' : `<span class="slr-a"><button class="ib${it.prio ? ' on' : ''}" data-a="prio" title="${it.prio ? 'Remove priority' : 'Priority: its project goes first'}">${ic('bolt', 13)}</button>${st === 'paused' ? `<button class="ib" data-a="resume" title="Resume">${ic('play', 12)}</button>` : `<button class="ib" data-a="pause" title="Skip it until you resume it">${ic('pause', 12)}</button>`}<button class="ib" data-a="remove" title="Take it off the list">${ic('x', 13)}</button></span>`;
+  const acts = where === 'now' ? `<span class="slr-a"><button class="ib" data-a="remove" title="Take it off Unreal">${ic('x', 13)}</button></span>` : `<span class="slr-a"><button class="ib${it.prio ? ' on' : ''}" data-a="prio" title="${it.prio ? 'Remove priority' : 'Priority: its project goes first'}">${ic('bolt', 13)}</button>${st === 'paused' ? `<button class="ib" data-a="resume" title="Resume">${ic('play', 12)}</button>` : `<button class="ib" data-a="pause" title="Skip it until you resume it">${ic('pause', 12)}</button>`}<button class="ib" data-a="remove" title="Take it off the list">${ic('x', 13)}</button></span>`;
   return `<div class="slr d-${dot}" data-o="${esc(it.owner)}" title="${esc(it.title)}${it.account ? ' · ' + esc(it.account) : ''}${it.reason ? '\n' + esc(it.reason) : ''}"><i></i><span class="slr-t">${it.prio ? `<b class="slr-p">${ic('bolt', 11)}</b>` : ''}${esc(it.title)}</span>${right ? `<span class="slr-s">${esc(right)}</span>` : ''}${acts}</div>`;
 }
 function slNow(g, d) {
@@ -2339,6 +2339,8 @@ function slotRender() {
 }
 $('slotBanner').addEventListener('click', (e) => { if (e.target.closest('.sl-only')) slotAct('only', null, []); });
 async function slotAct(op, owner, extra) {
+  const holds = op === 'remove' && ((SL.data && SL.data.groups) || []).some((g) => g.now && g.chats.some((x) => x.owner === owner));
+  if (holds && !confirm('Take this chat off Unreal?\n\nIts editor is saved and closed, unless other chats work in it. A running chat can ask for Unreal again.')) return;
   const who = owner ? [owner] : (Array.isArray(extra) ? extra : []);
   for (const o of who) SL.busy[o] = op;
   slotRender();

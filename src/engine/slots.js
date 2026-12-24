@@ -846,6 +846,7 @@ function startAutopilot(runner) {
   runner.slotOf = slotOf;
   if (apT) return;
   apT = setInterval(() => { try { writePrio(); } catch {} autopilot(runner).catch(() => {}); }, 60e3);
+  setInterval(() => { if (!runner.quitting && !TEST && goneList().length) purge(runner); }, 60e3); // also with the autopilot off
   setTimeout(() => autopilot(runner).catch(() => {}), 45e3);
   const sweep = () => {
     if (TEST || runner.quitting) return;
@@ -1024,10 +1025,56 @@ async function act(op, o, runner, extra) {
   if (['pause', 'pausegroup', 'resume', 'remove'].includes(op) && !o) return { error: 'no owner given' };
   try { return await actNow(op, o, runner, extra); } finally { STATE_DIRTY = true; QUICK = true; }
 }
+// ---- deleted chats -----------------------------------------------------------------------------------------------
+// A deleted chat leaves Unreal and the queue by itself (2026-12-24: its entries stayed, and the one holding Unreal could
+// not be removed at all). Remembered for two days: a script it left running may ask again.
+const goneList = () => arr(store.state.slotGone).filter((g) => Date.now() - g.at < 48 * 3600e3);
+const entries = (f) => ({ on: f.holder ? [f.holder, ...arr(f.holder.members)].filter(Boolean) : [], off: [...arr(f.queue), ...arr(f.pausedOwners), ...arr(f.dropped)].filter(Boolean) });
+// Which entries belong to chats that no longer exist. An entry with a chat id goes by that id alone.
+function gonePlan(f, gone = goneList(), sessions = store.state.sessions) {
+  const none = { release: [], remove: [] }; if (!f) return none;
+  const idsOf = (s) => [s.cliSessionId, s.desktopId, s.localCli].filter(Boolean);
+  const live = new Set(sessions.flatMap(idsOf)), here = new Set(sessions.map((s) => s.id));
+  const dead = new Set(gone.flatMap((g) => g.ids).filter((i) => i && !live.has(i)));
+  const names = new Set(gone.flatMap((g) => g.owners).filter((o) => !(SURE.has(o) && here.has(OWN.get(o)))));
+  const orphan = (e) => {
+    if (e.sid) return dead.has(e.sid) || /^hub-[0-9a-f]{8}$/.test(e.owner) && !live.has(e.sid) && !sessions.some((s) => e.owner === 'hub-' + s.id.slice(0, 8));
+    return names.has(e.owner) || /^hub-[0-9a-f]{8}$/.test(e.owner) && !sessions.some((s) => e.owner === 'hub-' + s.id.slice(0, 8));
+  };
+  const { on, off } = entries(f), release = [...new Set(on.filter(orphan).map((e) => e.owner))];
+  // a name another chat also waits under is left alone
+  const kept = new Set([...on, ...off].filter((e) => e.sid && !orphan(e)).map((e) => e.owner));
+  return { release: release.filter((o) => !kept.has(o)), remove: [...new Set(off.filter(orphan).map((e) => e.owner))].filter((o) => !kept.has(o)) };
+}
+let purging = false;
+async function purge(runner, run = ps, read = slotFile) {
+  if (purging) return; purging = true;
+  try {
+    const p = gonePlan(read());
+    if (p.remove.length) await run(['remove', p.remove.join(',')]);
+    for (const o of p.release) await run(['release', o], 6 * 60e3); // saves and closes its editor, unless others use it or it still renders: asked again later
+    if (p.remove.length || p.release.length) { STATE_DIRTY = true; QUICK = true; runner.emit('state'); }
+  } catch (e) { log('could not take a deleted chat off Unreal: ' + e.message); } finally { purging = false; }
+}
+// Called while the chat is being deleted; stopped is its stop().
+function forget(s, runner, stopped) {
+  const owners = ['hub-' + s.id.slice(0, 8), ...[...OWN].filter(([o, id]) => id === s.id && SURE.has(o)).map(([o]) => o)];
+  store.state.slotGone = [...goneList(), { at: Date.now(), ids: [s.cliSessionId, s.desktopId, s.localCli].filter(Boolean), owners }];
+  store.save();
+  return Promise.resolve(stopped).catch(() => {}).then(() => purge(runner));
+}
+
 async function actNow(op, o, runner, extra) {
   if (op === 'only') return { only: setOnly(extra) };
   if (op === 'order') return ps(['order', arr(extra).join(',')]);
-  if (op === 'remove') return ps(['remove', o]);
+  if (op === 'remove') {
+    const f = slotFile();
+    if (f && entries(f).on.some((e) => e.owner === o)) { // the one that has Unreal: it gives it back first
+      const r = await ps(['release', o], 6 * 60e3);
+      if (/still working/.test(r)) throw new Error('its Unreal is still rendering or writing files; try again when that has ended, or pause it');
+    }
+    return ps(['remove', o]);
+  }
   if (op === 'pause' || op === 'pausegroup') return ps([op, o, ...(extra === 'force' ? ['-Force'] : [])], 6 * 60e3);
   if (op === 'removeall') return ps(['remove', arr(extra).join(',')]);
   if (op === 'resumeall') { const r = await ps(['resume', arr(extra).join(',')]); runner.emit('state'); return r; }
@@ -1053,4 +1100,4 @@ async function actNow(op, o, runner, extra) {
   throw new Error('unknown op ' + op);
 }
 
-module.exports = { owner, own, named: NAMED, stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
+module.exports = { gonePlan, purge, forget, owner, own, named: NAMED, stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };

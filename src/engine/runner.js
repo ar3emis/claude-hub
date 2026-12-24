@@ -1469,7 +1469,8 @@ class Runner extends EventEmitter {
   }
 
   deleteSession(sid) {
-    this.stop(sid, { quiet: true }).catch(() => {});
+    const gone = store.session(sid), stopped = this.stop(sid, { quiet: true }).catch(() => {});
+    if (gone) require('./slots').forget(gone, this, stopped); // off Unreal and out of its queue too
     const i = store.state.sessions.findIndex((x) => x.id === sid);
     if (i >= 0) store.state.sessions.splice(i, 1);
     store.deleteEvents(sid); store.save(); this.emit('state');
