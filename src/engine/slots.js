@@ -301,8 +301,17 @@ let LAST = null; // last raw admin state
 // Owner name in the queue -> Claude Hub chat id. Kept on disk: a detached script asks for Unreal under its owner name only
 // (no chat id), also after the Hub restarted, and must still count as its chat (2026-12-18: "city-film").
 const OWN_FILE = path.join(store.DIR, 'slot-owners.json');
-const OWN = new Map((() => { try { return Object.entries(JSON.parse(fs.readFileSync(OWN_FILE, 'utf8'))); } catch { return []; } })());
-function own(owner, id) { if (!owner || OWN.get(owner) === id) return; OWN.delete(owner); OWN.set(owner, id); while (OWN.size > 300) OWN.delete(OWN.keys().next().value); try { fs.writeFileSync(OWN_FILE, JSON.stringify(Object.fromEntries(OWN), null, 1)); } catch {} }
+// SURE: the chat itself asked under that name (its id was in the entry). Only such a link may wake a chat, and nothing
+// weaker replaces it (2026-12-24: a script's entry without an id was matched by name to an older chat, which was woken
+// while the real one was filming). Links saved before that date count as not sure until the chat asks again.
+const SURE = new Set();
+const OWN = new Map((() => { try { return Object.entries(JSON.parse(fs.readFileSync(OWN_FILE, 'utf8'))).map(([o, v]) => { if (v && v.sure) SURE.add(o); return [o, v && v.id || v]; }); } catch { return []; } })());
+function own(owner, id) {
+  if (!owner || (OWN.get(owner) === id && SURE.has(owner))) return;
+  OWN.delete(owner); OWN.set(owner, id); SURE.add(owner);
+  while (OWN.size > 300) { const o = OWN.keys().next().value; OWN.delete(o); SURE.delete(o); }
+  try { fs.writeFileSync(OWN_FILE, JSON.stringify(Object.fromEntries([...OWN].map(([o, v]) => [o, SURE.has(o) ? { id: v, sure: true } : v])), null, 1)); } catch {}
+}
 function chatWants(s) { return !!(s && !s.recovering && !s.archived && !s.userStopped && !s.paused && !s.autoDone && !s.autoAsks && !s.asking && !s.mirror); }
 function parked(runner) {
   if (!autopilotOn()) return [];
@@ -348,8 +357,12 @@ async function owner(o, raw, runner, ent) {
     info.kind = 'chat';
   } else {
     info.kind = 'chat';
-    const n = NAMED.get(o); if (n && n.file) { info.file = n.file; info.cliId = path.basename(n.file, '.jsonl'); }
+    const n = NAMED.get(o); if (n && n.file) { info.file = n.file; info.cliId = path.basename(n.file, '.jsonl'); info.byName = true; }
   }
+  // An entry without a chat id (a script the chat left running): the chat that last asked under this name itself.
+  const mine = info.kind === 'chat' && !(ent && ent.sid) && !/^claude-\d+$/.test(o) && SURE.has(o) && store.session(OWN.get(o));
+  if (mine) Object.assign(info, { hubSid: mine.id, title: mine.title, cliId: mine.cliSessionId || null, file: null, byName: false, alive: runner.procs.has(mine.id) || mine.status === 'running' });
+  if (ent && ent.sid) info.byName = false;
   if (ent && ent.sid && ent.sid !== info.cliId && info.kind !== 'hub') { // the guard recorded exactly which chat called it
     info.cliId = ent.sid; info.file = null; info.alive = alivePid(ent.cpid) || aliveSid(ent.sid);
     if (info.kind === 'unknown') info.kind = 'chat';
@@ -483,7 +496,7 @@ async function stateNow(runner, quick) {
     if (i.hubSid && (store.session(i.hubSid) || {}).status === 'running') continue; // back at work: the old note is out of date
     items.push({ ...i, state: 'interrupted', project: d.project, mode: d.mode, since: d.since, at: d.at, reason: d.reason });
   }
-  for (const it of items) if (it.hubSid) own(it.owner, it.hubSid);
+  for (const it of items) if (it.hubSid && !it.byName) own(it.owner, it.hubSid);
   for (const it of items) it.prio = PR.owners.has(it.owner) || (it.cliId && PR.sids.has(it.cliId)) || (it.hubSid && !!(store.session(it.hubSid) || {}).priority);
   const chatKey = (x) => (!x.guess && (x.file || x.cliId)) || (/^shell-/.test(x.owner) ? 'shell:' + x.project : x.owner);
   { const seen = new Set(); for (let n = 0; n < items.length; n++) { const key = chatKey(items[n]); if (seen.has(key)) items.splice(n--, 1); else seen.add(key); } }
@@ -626,7 +639,8 @@ function holderPlan(h, s, st, now, room) {
 // told when it is over. Nobody told it: the video stayed half done until the user asked. was: who had Unreal at the last
 // look (and when); cur: who has it now. Returns 'wake' | 'later' | null (nothing to do).
 function endedPlan(was, cur, s, st, now, room, running) {
-  if (!was || (cur && cur.sid === was.sid)) return null;
+  if (!was || (cur && (cur.sid === was.sid || cur.owner === was.owner))) return null; // still at it, also through another chat or a script
+  if (SURE.has(was.owner) && OWN.get(was.owner) !== was.sid) return null; // that name belongs to a newer chat now
   // A finished chat too, when the script it left running did the work: its result still has to be looked at.
   const wants = chatWants(s) || !!(was.late && s && s.autoDone && !s.userStopped && !s.paused && !s.archived && !s.mirror);
   if (!s || now - was.seen > 14 * 3600e3 || !wants || s.wakeStop) return null;
@@ -637,7 +651,7 @@ function endedPlan(was, cur, s, st, now, room, running) {
 const ENDED = (o, proj, at) => `Claude Hub autopilot: the Unreal work you left running (owner "${o}"${proj ? `, project ${proj}` : ''}) has ended; Unreal was given back at about ${at}. Look at its log and output now, check the result yourself, and go on with the task until the finished result exists.
 If it needs Unreal again, ask for it with ue-guard.ps1 (your place is kept when it says BLOCKED). When the whole task is finished, say where the result is and end your reply with the line: ALL DONE.`;
 async function ended(h, st, runner, note) {
-  const cur = h && h.hubSid && !h.external && h.kind !== 'user' ? { owner: h.owner, sid: h.hubSid, project: h.project, seen: Date.now(), late: late(h, store.session(h.hubSid) || {}) } : null;
+  const cur = h && !h.external && h.kind !== 'user' && (h.hubSid && !h.byName || AP.held && AP.held.owner === h.owner) ? h.byName || !h.hubSid ? { ...AP.held, seen: Date.now() } : { owner: h.owner, sid: h.hubSid, project: h.project, seen: Date.now(), late: late(h, store.session(h.hubSid) || {}) } : null;
   const list = [AP.ended, AP.held].filter(Boolean); AP.held = cur; AP.ended = null;
   for (const was of list) {
     const s = store.session(was.sid); const p = endedPlan(was, cur, s, st, Date.now(), !!s && runner.hasRoom(s), !!s && (runner.procs.has(s.id) || s.status === 'running'));
@@ -717,6 +731,7 @@ async function holder(h, st, runner, note) {
 const log = (m) => { AP.log.push({ at: new Date().toISOString(), owner: '', title: 'Unreal queue', what: m, sid: null }); apSave(); };
 async function wake(it, prompt, runner, grant) {
   if (TEST) throw new Error('self-test: no chat is woken');
+  if (it.byName) throw new Error('only its name suggests which chat it is');
   if (userHeld(it)) throw new Error('the user stopped it in Claude Hub; only the user continues it');
   if (it.kind === 'workboard' && it.task) {
     const wt = wbTasks()[it.task]; if (!wt || !['queued', 'running'].includes(wt.state)) throw new Error(`its workboard task is ${wt ? wt.state : 'gone'}`);
@@ -757,17 +772,18 @@ async function autopilot(runner) {
     const h = st.items.find((x) => x.state === 'active' || x.state === 'starting');
     await ended(h, st, runner, note);
     // A chat of Claude Hub that said ALL DONE is finished: nothing puts it back in the Unreal queue.
-    for (const x of st.items.filter((y) => y.hubSid && !y.member)) {
+    for (const x of st.items.filter((y) => y.hubSid && !y.byName && !y.member)) {
       const xs = store.session(x.hubSid);
       if (xs && xs.autoDone && xs.status !== 'running' && !runner.procs.has(xs.id) && !stillAsks(arr(s.queue).find((q) => q.owner === x.owner), xs, now)) { await ps(['remove', x.owner]).catch(() => {}); note(x, 'Taken off the Unreal list: its task is finished', xs.id); return; }
     }
-    if (h && h.hubSid && !h.external && h.kind !== 'user' && await holder(h, st, runner, note)) { /* handled */ }
+    if (h && h.byName) { /* only a guess by its name whose it is: nobody is woken, nothing is released */ }
+    else if (h && h.hubSid && !h.external && h.kind !== 'user' && await holder(h, st, runner, note)) { /* handled */ }
     else if (h && h.kind !== 'user' && !h.external && (h.cliId || h.task || h.hubSid) && !userHeld(h)) {
       const key = 'grant|' + h.owner + '|' + h.since; const since = new Date(h.since).getTime();
       if (!AP.done[key] && now - since > 4 * 60e3 && apTries(h) < 2) {
         const act = await chatActivity(h);
         const quiet = !h.lastActive || h.lastActive < since + 30e3;
-        const working = h.wd && h.wd.progress && !(h.wd.ageMin < 20 && quiet); // Unreal itself is doing the work
+        const working = h.wd && ((h.wd.progress && !(h.wd.ageMin < 20 && quiet)) || h.wd.rendering || (h.wd.logQuietMin != null && h.wd.logQuietMin < 10)); // Unreal itself is doing the work
         let why = null;
         if (act.limit) why = 'its account ran out of quota';
         else if (h.alive === false && !working) why = 'its chat had closed';
@@ -782,7 +798,7 @@ async function autopilot(runner) {
     }
     // Chats that stopped waiting but had already got Unreal and finished with it: take them off the list for good.
     let cleared = 0;
-    for (const x of st.items.filter((y) => (y.state === 'stalled' || y.state === 'interrupted') && y.kind !== 'user')) {
+    for (const x of st.items.filter((y) => (y.state === 'stalled' || y.state === 'interrupted') && y.kind !== 'user' && !y.byName)) {
       if (cleared >= 6) break;
       if ((await guardState(x)) !== 'done') continue;
       const act = await chatActivity(x); if (act.status === 'working') continue;
@@ -792,7 +808,7 @@ async function autopilot(runner) {
     if (cleared) return;
     // A chat of Claude Hub that fell out of the queue while it still waits for Unreal gets its place back. That costs no
     // turn: it is woken when Unreal is its turn.
-    for (const x of st.items.filter((y) => y.state === 'interrupted' && y.hubSid && now - new Date(y.at || y.since).getTime() < 24 * 3600e3)) {
+    for (const x of st.items.filter((y) => y.state === 'interrupted' && y.hubSid && !y.byName && now - new Date(y.at || y.since).getTime() < 24 * 3600e3)) {
       const xs = store.session(x.hubSid); const key = 'requeue|' + x.owner + '|' + (x.at || x.since);
       if (!chatWants(xs) || AP.done[key] || xs.status === 'running' || (await guardState(x)) !== 'waiting') continue;
       AP.done[key] = now; apSave(); await ps(['resume', x.owner]).catch(() => {}); note(x, 'Back in the Unreal queue at its old place', xs.id); return;
@@ -803,7 +819,7 @@ async function autopilot(runner) {
     // A priority chat that stopped waiting is restarted even while others wait: it goes first anyway.
     const prioStalled = st.items.some((x) => x.prio && (x.state === 'stalled' || x.state === 'interrupted'));
     if ((!prioStalled && (liveWaiting || holderBusy)) || now - apLast < 3 * 60e3) return;
-    const cand = st.items.filter((x) => (x.state === 'stalled' || (x.state === 'interrupted' && /stopped waiting|not running/.test(x.reason || ''))) && x.kind !== 'user' && x.kind !== 'workboard' && x.cliId && !x.hubSid)
+    const cand = st.items.filter((x) => (x.state === 'stalled' || (x.state === 'interrupted' && /stopped waiting|not running/.test(x.reason || ''))) && x.kind !== 'user' && x.kind !== 'workboard' && x.cliId && !x.hubSid && !x.byName)
       .filter((x) => now - new Date(x.at || x.since).getTime() < 24 * 3600e3)
       .filter((x) => x.prio || !prioStalled)
       .filter((x) => !userHeld(x))
@@ -1037,4 +1053,4 @@ async function actNow(op, o, runner, extra) {
   throw new Error('unknown op ' + op);
 }
 
-module.exports = { stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
+module.exports = { owner, own, named: NAMED, stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
