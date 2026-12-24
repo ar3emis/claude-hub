@@ -13,7 +13,7 @@ const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['syntax', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['syntax', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'uistate', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -115,6 +115,17 @@ function progressWindow() {
   if (WIN) quiet(() => cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(__dirname, 'update-window.ps1'), '-Status', file, '-Installer', String(process.pid)], { detached: true, stdio: 'ignore' }).unref());
   return step;
 }
+// A restart waits while you type or dictate (uistate.js), however long you keep at it, up to an hour. A Hub from before
+// that file existed cannot say: then it waits until the keyboard and mouse have been quiet for 2 minutes.
+async function whenNotTyping() {
+  const ui = require('../src/engine/uistate'); let said = false;
+  for (const t0 = Date.now(); running() && Date.now() - t0 < 60 * 60e3; await sleep(2000)) {
+    const now = ui.load(DATA);
+    if (now ? !ui.busy(now) : idleSeconds() >= 120) return;
+    if (!said) { said = true; say('Waiting to restart: someone is typing.'); }
+  }
+}
+const idleSeconds = () => quiet(() => +ps("Add-Type 'using System;using System.Runtime.InteropServices;public class I{[StructLayout(LayoutKind.Sequential)]public struct L{public uint s;public uint t;}[DllImport(\"user32.dll\")]public static extern bool GetLastInputInfo(ref L l);public static uint S(){L l=new L();l.s=8;GetLastInputInfo(ref l);return ((uint)Environment.TickCount-l.t)/1000;}}'; [I]::S()"), 1e9);
 async function swap(first) {
   // Installed already: no restart (2026-12-23: the state stayed "ready" after an update, so the Hub put the same build in place
   // again and again while nobody was at the keyboard). "install" does it anyway.
@@ -127,6 +138,7 @@ async function replace(first, show) {
   if (!from || !fs.existsSync(path.join(from, 'resources', 'app.asar'))) throw new Error('there is no build to install');
   if (!first) for (let i = 8; i > 0; i--) { show(5 + (8 - i), `Restarting in ${i} s. Chats keep running, and the Hub opens again by itself.`); await sleep(1000); } // lets the chat or window that asked finish its line
   const was = running();
+  if (!first) await whenNotTyping(); // you may have started again during the countdown
   show(20, 'Closing Claude Hub');
   for (let i = 0; i < 60 && running(); i++) { quiet(() => run('taskkill', ['/F', '/IM', APP])); await sleep(1000); }
   if (running()) throw new Error('Claude Hub did not close');
@@ -207,7 +219,7 @@ function voice() {
   const [cmd, ...a] = process.argv.slice(2); const mi = a.findIndex((x) => x === '-m' || x === '--message');
   if (cmd === 'ship') await locked(() => ship(mi >= 0 ? a[mi + 1] : ''));
   else if (cmd === 'sync') { try { say('sync: ' + await locked(sync)); } catch (e) { setInfo({ checkedAt: Date.now(), state: 'error', text: e.message.slice(0, 600) }); throw e; } }
-  else if (cmd === 'swap') await locked(() => swap(false));
+  else if (cmd === 'swap') { await whenNotTyping(); await locked(() => swap(false)); } // waits before taking the lock, so publishing is not held up
   else if (cmd === 'install') await locked(install);
   else if (cmd === 'test') await test();
   else if (cmd === 'check') console.log(run(process.execPath, [path.join(__dirname, 'check-private.js')]));

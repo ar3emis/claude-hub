@@ -870,13 +870,24 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && MSEL.siz
 $('tree').addEventListener('dblclick', (e) => { const r = e.target.closest('.srow'); if (!r || e.target.closest('input,button,[data-pin],[data-kids]')) return; e.preventDefault(); renameHere(r.dataset.sid); });
 
 // ---------- drafts (per chat, survive restarts) ----------
+// Also written to a file as you type or dictate (uistate.js): the window's own storage is saved late, and a restart lost
+// what had just been said. It also tells an update whether you are busy writing, so that it waits.
+let uiT = null, uiReady = false, editedAt = 0;
+function pushUi() {
+  if (!uiReady || uiT) return;
+  uiT = setTimeout(() => {
+    uiT = null; const box = $('input');
+    hub.uiSave({ drafts: draft, att: ATT, place: { id: cur, homeFolder, homeSec, folder: $('selFolder').value }, caret: [box.selectionStart, box.selectionEnd],
+      typing: !!(box.value.trim() || (ATT[curKey()] || []).length), mic: !!(MIC.on || MIC.finishing), editedAt, beat: Date.now() });
+  }, 80);
+}
 let draftT = null;
-function persistDrafts() { clearTimeout(draftT); draftT = setTimeout(() => { try { localStorage.setItem('drafts', JSON.stringify(draft)); } catch {} }, 300); }
+function persistDrafts() { pushUi(); clearTimeout(draftT); draftT = setTimeout(() => { try { localStorage.setItem('drafts', JSON.stringify(draft)); } catch {} }, 300); }
 function setDraft(key, text) { if (text) draft[key] = text; else delete draft[key]; persistDrafts(); }
 function saveDraft() { if (!MIC.on) setDraft(curKey(), $('input').value); }
 function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; }
 // Write text into a chat's composer: the visible box if that chat is open, else its saved draft.
-function setComposer(key, text) { if (key === curKey()) { $('input').value = text; autosize(); syncSendBtn(); } setDraft(key, text); }
+function setComposer(key, text) { editedAt = Date.now(); if (key === curKey()) { $('input').value = text; autosize(); syncSendBtn(); } setDraft(key, text); }
 
 // ---------- navigation ----------
 let homeFolder = null, homeSec = null; // the folder and the section a new chat goes to
@@ -1577,7 +1588,7 @@ $('btnCont').onclick = async () => {
 $('btnSend').onclick = () => { if ($('btnSend').classList.contains('stop')) { if (cur) hub.sessionStop(cur); return; } submitKey(curKey()); };
 // Enter: send now (steers a running reply). Ctrl+Enter: queue it for when the reply finishes. Shift+Enter: new line.
 $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitKey(curKey(), e.ctrlKey || e.metaKey ? 'queue' : 'now'); } });
-$('input').addEventListener('input', () => { autosize(); syncSendBtn(); if (!MIC.on) setDraft(curKey(), $('input').value); clearTimeout(updateRoute.t); updateRoute.t = setTimeout(updateRoute, 300); });
+$('input').addEventListener('input', () => { editedAt = Date.now(); autosize(); syncSendBtn(); if (!MIC.on) setDraft(curKey(), $('input').value); clearTimeout(updateRoute.t); updateRoute.t = setTimeout(updateRoute, 300); });
 $('input').addEventListener('focus', () => hub.voiceWarm());
 $('input').addEventListener('input', () => { if (MIC.finishing && !MIC.on && MIC.key === curKey()) hub.voiceFinish(); }); // you started editing: take the text as it is
 // ---------- pasted / dropped screenshots ----------
@@ -1602,7 +1613,7 @@ function putBack(key, text, after) {
 }
 function renderAtt() {
   const list = ATT[curKey()] || [], b = $('attBar');
-  b.hidden = !list.length;
+  b.hidden = !list.length; pushUi();
   b.innerHTML = list.map((a, i) => `<figure class="att" data-n="${i}" title="${esc(a.path)}"><img src="${a.url}" alt=""><button class="ax" title="Remove">×</button></figure>`).join('');
   syncSendBtn();
 }
@@ -1863,14 +1874,22 @@ function renderAll() {
 }
 setInterval(() => { if (S.accounts.length) renderAccts(); renderQueue(); }, 30000);
 (async () => {
+  const ui = await hub.uiLoad().catch(() => null);
+  if (ui && ui.drafts) { draft = ui.drafts; Object.assign(ATT, ui.att || {}); }
   await refreshState();
-  // Back to the chat and the spot you were at if the app was only away for a moment (an update); else a fresh chat.
+  // Back to the chat and the spot you were at if the app was only away for a moment (an update) or you left text unsent;
+  // else a fresh chat.
   let at = null; try { at = JSON.parse(localStorage.getItem('place') || 'null'); } catch {}
+  const was = ui && ui.place && (ui.typing || Date.now() - ui.beat < 10 * 60e3) ? ui.place : null;
+  if (was) at = Object.assign({ back: 0 }, at && at.id === was.id ? at : null, { id: was.id, at: Date.now() });
   if (at && at.id && sess(at.id) && Date.now() - at.at < 10 * 60e3) {
     await openSession(at.id);
     const t = $('transcript');
     if (at.back > 6) setTimeout(() => { if (cur === at.id) { FOLLOW.on = false; t.scrollTop = t.scrollHeight - t.clientHeight - at.back; } }, 250);
-  } else goHome();
+  } else if (was && !was.id) { goHome(was.homeFolder, was.homeSec); if (was.folder) $('selFolder').value = was.folder; }
+  else goHome();
+  if (was && ui.caret && $('input').value) { $('input').focus(); $('input').setSelectionRange(ui.caret[0], ui.caret[1]); }
+  uiReady = true; editedAt = ui && ui.editedAt || 0; pushUi(); setInterval(pushUi, 5000);
   const note = () => { const t = $('transcript'); try { localStorage.setItem('place', JSON.stringify({ id: cur, back: Math.max(0, t.scrollHeight - t.scrollTop - t.clientHeight), at: Date.now() })); } catch {} };
   let noteT = 0; $('transcript').addEventListener('scroll', () => { clearTimeout(noteT); noteT = setTimeout(note, 300); }, { passive: true });
   setInterval(note, 5000);

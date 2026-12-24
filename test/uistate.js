@@ -1,0 +1,13 @@
+'use strict';
+const os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert');
+const ui = require('../src/engine/uistate');
+const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-ui-')), now = 1e9;
+assert.strictEqual(ui.load(D), null);
+assert.ok(ui.save(D, { drafts: { new: 'half a sentence' }, typing: true, editedAt: now }));
+assert.strictEqual(ui.load(D).drafts.new, 'half a sentence');
+assert.ok(ui.busy(ui.load(D), now + 60e3), 'unsent text just worked on');
+assert.ok(!ui.busy(ui.load(D), now + 4 * 60e3), 'left alone: the update may go, the text stays');
+assert.ok(ui.busy({ mic: true, beat: now + 600e3, editedAt: 0 }, now + 600e3), 'dictating');
+assert.ok(!ui.busy({ mic: true, beat: now, editedAt: 0 }, now + 60e3), 'a window that stopped reporting does not block');
+assert.ok(ui.busy({ typing: false, editedAt: now }, now + 5e3) && !ui.busy({ typing: false, editedAt: now }, now + 30e3));
+console.log('UI STATE OK');

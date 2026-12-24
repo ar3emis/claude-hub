@@ -258,6 +258,8 @@ H('tasks:list', () => tasks.list(runner));
 H('tasks:act', (op, id) => tasks.act(op, id, runner));
 H('session:sub', (sid, toolUseId) => runner.subChat(sid, toolUseId));
 H('session:queue', (sid, op, qid) => runner.queueOp(sid, op, qid));
+ipcMain.on('ui:save', (_e, data) => require('./engine/uistate').save(store.DIR, data));
+H('ui:load', () => require('./engine/uistate').load(store.DIR));
 H('session:rewind', (sid, opts) => runner.rewind(sid, opts || {}));
 H('session:fork', (sid, o) => runner.fork(sid, o || {}).then((c) => c.id));
 H('session:forkAt', (sid, o) => runner.forkAt(sid, o || {}));
