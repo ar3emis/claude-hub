@@ -283,7 +283,7 @@ class Runner extends EventEmitter {
     if (LOCALRUN) { /* built-in tools only */ }
     else if (this.bridge && (s.kind || 'chat') === 'chat') {
       const script = path.join(__dirname, '..', 'mcp', 'hub-mcp.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-      servers.hub = { type: 'stdio', command: this.hosting ? require('./hosted').EXE : process.execPath, args: [this.hosting ? require('./hosted').MCP : script], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(this.bridge.port), HUB_TOKEN: this.bridge.token, HUB_PARENT: sid } };
+      servers.hub = { type: 'stdio', command: this.hosting ? require('./hosted').EXE : process.execPath, args: [this.hosting ? require('./hosted').MCP : script], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(this.bridge.port), HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_TOKEN: this.bridge.token, HUB_PARENT: sid } };
       allow.push('mcp__hub__delegate_task');
       sys = DELEGATE_PROMPT + (s.role !== 'manager' ? '\n\n' + STATUS_PROMPT + '\n\n' + TURN_PROMPT : '') + (sys ? '\n\n' + sys : '');
       allow.push('mcp__hub__agent_status', 'mcp__hub__agent_send');
@@ -294,7 +294,7 @@ class Runner extends EventEmitter {
     }
     else if (this.bridge && s.kind !== 'subagent') { // task chats: only the picture tool
       const script = path.join(__dirname, '..', 'mcp', 'hub-mcp.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-      servers.hub = { type: 'stdio', command: this.hosting ? require('./hosted').EXE : process.execPath, args: [this.hosting ? require('./hosted').MCP : script], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(this.bridge.port), HUB_TOKEN: this.bridge.token, HUB_PARENT: sid, HUB_ROLE: 'task' } };
+      servers.hub = { type: 'stdio', command: this.hosting ? require('./hosted').EXE : process.execPath, args: [this.hosting ? require('./hosted').MCP : script], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(this.bridge.port), HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_TOKEN: this.bridge.token, HUB_PARENT: sid, HUB_ROLE: 'task' } };
       allow.push('mcp__hub__generate_image');
     }
     if (!LOCALRUN) { const L = require('./manager').lessonsPrompt(); if (L && s.role !== 'manager') sys = (sys ? sys + '\n\n' : '') + L; } // the user's standing corrections, for every chat

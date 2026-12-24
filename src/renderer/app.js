@@ -1279,7 +1279,7 @@ function renderEvent(ev, sid) {
         const i = ev.input || {};
         const title = isDel ? (i.title || String(i.task || '').slice(0, 70)) : (i.description || i.subagent_type || 'Subagent');
         DELN[sid] = (DELN[sid] || 0) + (isDel ? 1 : 0);
-        const d = el(`<div class="subcard pending" data-tool="${isDel ? '' : esc(ev.id)}" data-title="${esc(title)}" data-n="${isDel ? DELN[sid] - 1 : ''}"><span class="sci">${ic(isDel ? 'route' : 'bot', 16)}</span><div class="scb"><div class="sc-t">${esc(title)}</div><div class="sc-k">${isDel ? 'Delegated to another account' : 'Subagent' + (i.subagent_type ? ' · ' + esc(i.subagent_type) : '')}</div></div><span class="sc-s">running</span><span class="chev">${ic('chevRight', 15)}</span></div>`);
+        const d = el(`<div class="subcard pending" data-tool="${isDel ? '' : esc(ev.id)}" data-title="${esc(title)}" data-n="${isDel ? DELN[sid] - 1 : ''}" data-t="${ev.t || ''}"><span class="sci">${ic(isDel ? 'route' : 'bot', 16)}</span><div class="scb"><div class="sc-t">${esc(title)}</div><div class="sc-k">${isDel ? 'Delegated to another account' : 'Subagent' + (i.subagent_type ? ' · ' + esc(i.subagent_type) : '')}</div></div><span class="sc-s">running</span><span class="chev">${ic('chevRight', 15)}</span></div>`);
         host.appendChild(d);
         (TOOLS[sid] = TOOLS[sid] || {})[ev.id] = { d, card: true };
         break;
@@ -1306,7 +1306,8 @@ function renderEvent(ev, sid) {
     case 'toolres': {
       const t = TOOLS[sid] && TOOLS[sid][ev.id];
       if (t && t.ask) { const ans = [...String(ev.text || '').matchAll(/"=\"([^"]*)\"/g)].map((m) => m[1]); const plan = t.d.dataset.kind === 'plan'; askDone(t.d, ev.isError ? (plan ? 'not approved' : 'dismissed') : plan ? 'approved' : 'answered', ans); break; }
-      if (t && t.card) { t.d.classList.remove('pending'); t.d.classList.toggle('bad', !!ev.isError); const m = /ran on ([^,\]]+)/.exec(ev.text || ''); t.d.querySelector('.sc-s').textContent = ev.isError ? 'failed' : `done${m ? ' · ' + m[1] : ''}`; }
+      if (t && t.card) { t.d.classList.remove('pending'); t.d.classList.toggle('bad', !!ev.isError);
+        if (ev.isError) { const why = String(ev.text || '').replace(/^Delegation failed: /, '').replace(/\s+/g, ' ').trim(); t.d.dataset.err = why.slice(0, 400); t.d.querySelector('.sc-k').textContent = why.slice(0, 110); t.d.title = why.slice(0, 400); } // why, on the card itself const m = /ran on ([^,\]]+)/.exec(ev.text || ''); t.d.querySelector('.sc-s').textContent = ev.isError ? 'failed' : `done${m ? ' · ' + m[1] : ''}`; }
       else if (t && t.plan) {}
       else if (t) {
         t.d.classList.remove('pending'); t.d.classList.add(ev.isError ? 'bad' : 'ok');
@@ -1396,7 +1397,13 @@ $('transcript').addEventListener('click', async (e) => {
   if (cp) { const code = cp.closest('.codeblk').querySelector('code').innerText; navigator.clipboard.writeText(code).then(() => { cp.lastChild.textContent = 'Copied'; setTimeout(() => (cp.lastChild.textContent = 'Copy'), 1400); }); return; }
   const c = e.target.closest('.subcard'); if (!c) return;
   const kids = S.sessions.filter((x) => x.parentId === cur && x.kind === 'delegate');
-  if (!c.dataset.tool) { const s = kids.find((x) => x.title === c.dataset.title) || kids.sort((a, b) => a.createdAt - b.createdAt)[+c.dataset.n || 0]; if (s) openSession(s.id); else toast('That session is still starting.'); return; }
+  if (!c.dataset.tool) { // a delegated task: the chat with its name that was started for this card
+    const name = (x) => String(x || '').replace(/\s+/g, ' ').slice(0, 70), t = +c.dataset.t || 0, err = c.dataset.err;
+    const same = kids.filter((x) => name(x.title) === name(c.dataset.title)).sort((a, b) => a.createdAt - b.createdAt);
+    const s = same.find((x) => x.createdAt >= t - 5000 && x.createdAt <= t + 600000) || (err ? null : same.pop() || kids.sort((a, b) => a.createdAt - b.createdAt)[+c.dataset.n || 0]);
+    if (s) openSession(s.id); else toast(err ? 'No chat was started for this one: ' + err : c.classList.contains('pending') ? 'That session is still starting.' : 'Its chat is no longer in the list.');
+    return;
+  }
   const from = cur, r = await hub.sessionSub(from, c.dataset.tool);
   if (!r || !r.id) return toast('No record of that subagent’s work was found.');
   if (cur !== from) return;

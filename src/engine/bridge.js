@@ -75,13 +75,18 @@ function start(runner) {
       if (!task) return reply(400, { error: 'task is required' });
       const EXT = { gemini: 'ext:gemini', gpt: 'ext:codex', cursor: 'ext:cursor' };
         const model = MODELS.has(j.model) ? j.model : EXT[j.model] || 'auto';
-      const child = runner.createSession({
+      // The same call again (the Hub restarted while it ran): wait for the task it already started.
+      const known = j.call && store.state.sessions.find((x) => x.callId === j.call && x.parentId === parent.id);
+      const child = known || runner.createSession({
         projectId: parent.projectId, title: String(j.title || task).replace(/\s+/g, ' ').slice(0, 70), parentId: parent.id, kind: 'delegate',
         accountMode: 'auto', modelMode: model, permission: parent.permission, effort: parent.effort, cwd: parent.cwd,
       });
-      child.titleManual = !!j.title;
       try {
-        await runner.send(child.id, task, { by: `Claude in “${parent.title}” (delegate_task)` });
+        if (!known) {
+          child.titleManual = !!j.title; if (j.call) child.callId = j.call;
+          await runner.send(child.id, task, { by: `Claude in “${parent.title}” (delegate_task)` });
+        }
+        while (!res.destroyed && store.session(child.id) && (runner.procs.has(child.id) || child.status === 'running' || child.recovering)) await new Promise((r) => setTimeout(r, 1000));
         if (child.userStopped || child.paused) return reply(200, { session: child.title, ok: false, stoppedByUser: true, result: `The user ${child.paused ? 'paused' : 'stopped'} this delegated task in Claude Hub before it finished. Do not redo it or delegate it again unless the user asks; tell the user it was stopped.` });
         const evs = store.readEvents(child.id, 400);
         const last = evs.slice().reverse().find((e) => e.k === 'result');
@@ -94,8 +99,28 @@ function start(runner) {
   server.requestTimeout = 0; server.headersTimeout = 0; server.timeout = 0;
   return new Promise((resolve, reject) => {
     const up = () => { const port = server.address().port; try { require('fs').writeFileSync(keep, JSON.stringify({ port, token })); } catch {} resolve({ port, token, server }); };
+    server.once('listening', () => oldPorts(server));
     server.once('error', (e) => { if (e.code !== 'EADDRINUSE') return reject(e); server.removeAllListeners('listening'); server.once('error', reject); server.listen(0, '127.0.0.1', up); });
     server.listen((was && was.port) || 0, '127.0.0.1', up);
+  });
+}
+
+// Chats that were already running keep calling the port they started with. If the Hub now has another one, it answers on
+// theirs too (2026-12-24: after an update every delegation of a running chat failed).
+function oldPorts(server) {
+  const fs = require('fs'), path = require('path'), dir = path.join(store.DIR, 'mcp'), ports = new Set();
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.json')) continue;
+      const file = path.join(dir, f); if (Date.now() - fs.statSync(file).mtimeMs > 72 * 3600e3) continue;
+      try { const p = +JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers.hub.env.HUB_PORT; if (p && p !== server.address().port) ports.add(p); } catch {}
+    }
+  } catch {}
+  server.also = [...ports].slice(0, 12).map((p) => {
+    const s = require('http').createServer(server.listeners('request')[0]);
+    s.requestTimeout = 0; s.headersTimeout = 0; s.timeout = 0;
+    s.on('error', () => {}); s.listen(p, '127.0.0.1'); s.unref();
+    return s;
   });
 }
 

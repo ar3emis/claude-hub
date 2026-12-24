@@ -1,9 +1,12 @@
 'use strict';
 // Minimal MCP stdio server exposing one tool, delegate_task, that asks Claude Hub to run a task on another account.
 const http = require('http');
+const fs = require('fs'), crypto = require('crypto');
 const PORT = process.env.HUB_PORT, TOKEN = process.env.HUB_TOKEN, PARENT = process.env.HUB_PARENT, ROLE = process.env.HUB_ROLE || '';
+// The Hub can come back on another port after a restart: it writes the one in use to this file.
+const port = () => { try { return JSON.parse(fs.readFileSync(process.env.HUB_BRIDGE, 'utf8')).port || PORT; } catch { return PORT; } };
 // Claude Hub may be restarting (an update): wait for it before sending, instead of failing the tool call.
-const listening = () => new Promise((res) => { const c = require('net').connect({ host: '127.0.0.1', port: +PORT }); const end = (v) => { c.destroy(); res(v); }; c.once('connect', () => end(true)); c.once('error', () => end(false)); });
+const listening = () => new Promise((res) => { const c = require('net').connect({ host: '127.0.0.1', port: +port() }); const end = (v) => { c.destroy(); res(v); }; c.once('connect', () => end(true)); c.once('error', () => end(false)); });
 async function hubUp() { for (let i = 0; i < 90 && !(await listening()); i++) await new Promise((r) => setTimeout(r, 2000)); }
 
 const TOOL = {
@@ -59,7 +62,7 @@ const MTOOLS = [
 function mcall(op, args) {
   return new Promise((resolve) => {
     const body = JSON.stringify({ parent: PARENT, op, args });
-    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/manager', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: port(), path: '/manager', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
       let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
     });
     req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
@@ -70,7 +73,7 @@ function mcall(op, args) {
 function post(p, obj) {
   return new Promise((resolve) => {
     const body = JSON.stringify(obj);
-    const req = http.request({ host: '127.0.0.1', port: PORT, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: port(), path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
       let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
     });
     req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
@@ -105,7 +108,7 @@ const STOOLS = [
 function scall(op, args) {
   return new Promise((resolve) => {
     const body = JSON.stringify({ parent: PARENT, op, args });
-    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/schedule', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: port(), path: '/schedule', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
       let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
     });
     req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
@@ -115,19 +118,36 @@ function scall(op, args) {
 
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
 
-function delegate(args) {
-  return new Promise((resolve) => {
-    const body = JSON.stringify({ parent: PARENT, task: args.task, title: args.title, model: args.model });
-    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/delegate', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+// One call has one id. When the Hub restarts in the middle, the same id is sent again and joins the task that is already
+// running (or starts it, if the Hub never got it), so a restart is neither a failure nor a second copy.
+async function delegate(args) {
+  const body = JSON.stringify({ parent: PARENT, task: args.task, title: args.title, model: args.model, call: crypto.randomUUID() });
+  const once = () => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: port(), path: '/delegate', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
       let out = ''; res.on('data', (d) => (out += d));
-      res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
+      res.on('error', (e) => resolve({ lost: e.message }));
+      res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve(res.complete ? { error: out || `HTTP ${res.statusCode}` } : { lost: 'the reply was cut off' }); } });
     });
-    req.on('error', (e) => resolve({ error: `Claude Hub restarted or is not reachable (${e.message}). If the task had started it goes on in its own chat: check with agent_status before doing it yourself.` }));
+    req.on('error', (e) => resolve({ lost: e.message }));
     req.end(body);
   });
+  let r;
+  for (let i = 0; i < 5; i++) {
+    await hubUp();
+    r = await once();
+    if (!r.lost) return r;
+    await new Promise((res) => setTimeout(res, 3000));
+  }
+  return { error: `Claude Hub restarted or is not reachable (${r.lost}). If the task had started it goes on in its own chat: check with agent_status before doing it yourself.` };
 }
 
+// Claude Code gives up on a tool that is silent for 30 minutes; long work says every minute that it is still going.
 async function handle(m) {
+  const token = m.method === 'tools/call' && m.params && m.params._meta && m.params._meta.progressToken;
+  let n = 0; const beat = token !== undefined && token !== false && setInterval(() => send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ++n } }), 60000);
+  try { await answer(m); } finally { if (beat) clearInterval(beat); }
+}
+async function answer(m) {
   const { id, method, params } = m;
   if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'claude-hub', version: '1.0.0' } } });
   if (method === 'tools/call') await hubUp();
