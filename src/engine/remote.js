@@ -58,7 +58,7 @@ function shimJs() {
   if (window.hub) return;
   const MAP = ${JSON.stringify(opts.map)};
   const h = location.hash.match(/k=([0-9a-f]{64})/i);
-  if (h) { localStorage.setItem('hubKey', h[1]); history.replaceState(null, '', location.pathname); }
+  if (h) { localStorage.setItem('hubKey', h[1]); history.replaceState(null, '', location.pathname + location.search); }
   let K = localStorage.getItem('hubKey') || '';
   if (!K) { K = (prompt('Pairing key for ${os.hostname()} (Claude Hub > Computers on that machine)') || '').trim(); localStorage.setItem('hubKey', K); }
   window.HUB_REMOTE = { host: ${JSON.stringify(os.hostname())}, key: K };
@@ -107,6 +107,11 @@ async function handle(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (u.pathname === '/remote-shim.js') { res.writeHead(200, { 'Content-Type': TYPES['.js'] }); return res.end(shimJs()); }
   if (u.pathname === '/api/ping') { if (!authed()) return deny(); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(opts.ping())); }
+  if (u.pathname === '/api/pair' && req.method === 'POST') { // the computer that added this one gives its own link: linked both ways
+    if (!authed()) return deny();
+    let out; try { out = await opts.pair(JSON.parse((await readBody(req, 4096)).toString('utf8')).link); } catch (e) { out = { error: String(e.message || e) }; }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(out));
+  }
   if (u.pathname === '/api/rpc' && req.method === 'POST') {
     if (!authed()) return deny();
     let m; try { m = JSON.parse((await readBody(req)).toString('utf8')); } catch { res.writeHead(400); return res.end(); }

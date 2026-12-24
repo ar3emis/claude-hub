@@ -517,9 +517,12 @@ const PRESS = { on: false, dirty: false };
 function pressEnd() { if (!PRESS.on) return; PRESS.on = false; setTimeout(() => { if (PRESS.dirty) { PRESS.dirty = false; renderTree(); } }, 0); } // after the click has been handled
 $('tree').addEventListener('pointerdown', (e) => { if (e.button === 0) PRESS.on = true; });
 for (const t of ['pointerup', 'pointercancel', 'dragend', 'blur']) window.addEventListener(t, pressEnd, true);
+const FAR = { on: false }; // true while the list is drawn from another computer's chats (remote-tab.js)
 function renderTree() {
   document.documentElement.dataset.drawn = '1'; // the window is not empty (engine/blankguard.js)
   if (PRESS.on) { PRESS.dirty = true; return; }
+  if (VIEW.filter === 'remote' && typeof RemoteTab !== 'undefined' && RemoteTab && !$('search').value.trim()) return RemoteTab.draw();
+  $('tree').classList.remove('far');
   if (!REN.sid) return renderTree0();
   if (document.hasFocus()) { REN.dirty = true; return; }
   const i = renameInput(), snap = i ? { sid: REN.sid, value: i.value, sel: [i.selectionStart, i.selectionEnd] } : null;
@@ -563,13 +566,14 @@ function renderTree0() {
   const cIdle = rootLive.filter((s) => !needsYou(s) && s.status !== 'running' && s.status !== 'error').length;
   const dupIds = Object.keys(TWIN).filter((id) => { const s = sess(id); return s && !rootOf(s).archived && s.status !== 'running' && !needsYou(s) && !s.pinned; });
   const tf = $('treeFilters');
-  if (tf) {
+  if (tf && !FAR.on) {
     const f = VIEW.filter || 'all';
     const chip = (id, lbl, cnt, cls = '') => `<button class="tf-chip ${cls}${f === id ? ' on' : ''}" data-tf="${id}" title="Show ${lbl.toLowerCase()} chats">${cls ? '<i></i>' : ''}${lbl}${cnt != null ? `<b>${cnt}</b>` : ''}</button>`;
     tf.innerHTML = chip('all', 'All', rootLive.length) +
       chip('active', 'Active', cActive, cActive ? 'act' : '') +
       (cErr || f === 'error' ? chip('error', 'Failed', cErr, 'err') : '') +
-      chip('idle', 'Idle', cIdle, 'idl');
+      chip('idle', 'Idle', cIdle, 'idl') +
+      (typeof RemoteTab !== 'undefined' && RemoteTab ? chip('remote', 'Remote', RemoteTab.chats() || null) : '');
   }
   const matchFilter = (s) => {
     const f = VIEW.filter || 'all';
@@ -882,6 +886,7 @@ function goHome(pid, secId) {
   $('input').value = draft.new || ''; autosize(); renderAtt(); updateRoute(); $('input').focus();
 }
 async function openSession(id) {
+  if (typeof RemoteTab !== 'undefined' && RemoteTab) RemoteTab.close();
   if (!sess(id)) return;
   if (cur !== id) saveDraft();
   const tok = ++openTok; cur = id; setView('session');
@@ -2485,6 +2490,15 @@ if (window.HUB_REMOTE) {
   hub.linkOpen = async (u) => { window.open(u, '_blank'); return true; };
   const b = document.querySelector('.bname'); if (b) b.innerHTML = 'Claude Hub <span class="rtag" title="You are using the hub on ' + esc(HUB_REMOTE.host) + ' remotely">' + esc(HUB_REMOTE.host) + '</span>';
   document.title = 'Claude Hub · ' + HUB_REMOTE.host;
+  // Inside another computer's Remote tab: only the chat, and that list picks which.
+  const q = new URLSearchParams(location.search);
+  if (q.get('embed')) {
+    document.body.classList.add('embed');
+    let want = null, timer = null;
+    const go = (id) => { want = id; clearInterval(timer); let n = 0; timer = setInterval(() => { if (sess(want)) { clearInterval(timer); setView('session'); openSession(want); } else if (++n > 100) clearInterval(timer); }, 200); };
+    if (q.get('chat')) go(q.get('chat'));
+    window.addEventListener('message', (e) => { if (e.data && typeof e.data.hubOpen === 'string') go(e.data.hubOpen); });
+  }
   $('btnComputers').hidden = true;
 }
 

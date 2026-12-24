@@ -367,10 +367,34 @@ H('machines:add', async (link) => {
   const p = parseLink(link);
   const ping = await pingMachine(p);
   if (!ping.ok) throw new Error(ping.error || 'Could not reach it.');
-  const ex = machines().find((x) => x.url === p.url);
-  if (ex) Object.assign(ex, p, { name: ping.name || ex.name }); else machines().push(Object.assign({ id: store.uid(), name: ping.name || p.url }, p));
-  store.save(); return true;
+  keepMachine(p, ping.name);
+  // Linked both ways by this one paste: this computer is opened to that one, and it is handed the link.
+  const mine = remote.setEnabled(true);
+  if (mine.on && mine.link) await fetch(p.url + 'api/pair', { method: 'POST', headers: { 'x-hub-key': p.key, 'content-type': 'application/json' }, body: JSON.stringify({ link: mine.link }), signal: AbortSignal.timeout(8000) }).catch(() => {});
+  return true;
 });
+function keepMachine(p, name) {
+  const ex = machines().find((x) => x.url === p.url);
+  if (ex) Object.assign(ex, p, { name: name || ex.name }); else machines().push(Object.assign({ id: store.uid(), name: name || p.url }, p));
+  store.save();
+}
+async function pairFrom(link) {
+  const p = parseLink(link);
+  if (!/^http:\/\/100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(p.url)) return { error: 'not a Tailscale address' };
+  const ping = await pingMachine(p); if (!ping.ok) return { error: ping.error || 'not reachable' };
+  keepMachine(p, ping.name); return { ok: true };
+}
+// The Remote tab: what each linked computer has in its chat list.
+H('machines:chats', () => Promise.all(machines().map(async (x) => {
+  const base = { id: x.id, name: x.name };
+  try {
+    const r = await fetch(x.url + 'api/rpc', { method: 'POST', headers: { 'x-hub-key': x.key, 'content-type': 'application/json' }, body: JSON.stringify({ ch: 'state', args: [] }), signal: AbortSignal.timeout(6000) });
+    if (r.status === 401) return Object.assign(base, { ok: false, error: 'The key was changed on that computer: paste its new link.' });
+    const st = (await r.json()).result || {};
+    return Object.assign(base, { ok: true, sessions: st.sessions || [], projects: st.projects || [], sections: st.sections || [], sched: st.sched || [] });
+  } catch (e) { return Object.assign(base, { ok: false, error: 'Not reachable: is it on, with Claude Hub open and Tailscale connected?' }); }
+})));
+H('machines:frame', (id) => { const x = machines().find((m) => m.id === id); return x ? { url: x.url, key: x.key } : null; });
 H('machines:remove', (id) => { store.state.settings.machines = machines().filter((x) => x.id !== id); store.save(); return true; });
 H('machines:ping', (id) => { const x = machines().find((m) => m.id === id); return x ? pingMachine(x) : { ok: false }; });
 const remoteWins = new Map();
@@ -1727,9 +1751,10 @@ function applyLogin() {
 app.whenReady().then(async () => {
   applyLogin();
   protocol.handle('hubmedia', (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })));
-  if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_REMOTE) remote.init({
+  if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_REMOTE || process.env.CLAUDEHUB_SELFTEST_SERVE) remote.init({
     map: require('./api-map'), handlers: HANDLERS,
-    hostOnly: new Set(['chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'machines:open', 'machines:add', 'machines:remove', 'project:open']),
+    hostOnly: new Set(['chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'project:open']),
+    pair: pairFrom,
     senders: { 'voice:chunk': (ab) => voice.push(Buffer.from(ab)) },
     media: (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })),
     ping: () => ({ ok: true, name: require('os').hostname(), running: store.state.sessions.filter((s) => s.status === 'running' && s.kind !== 'subagent').length, asking: store.state.sessions.filter((s) => s.asking).length, chats: store.state.sessions.filter((s) => s.kind !== 'subagent').length }),

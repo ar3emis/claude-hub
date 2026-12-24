@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: hubmedia:; media-src 'self' hubmedia: file:; font-src 'self' data:; script-src 'self' 'wasm-unsafe-eval';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; frame-src http:; style-src 'self' 'unsafe-inline'; img-src 'self' data: hubmedia:; media-src 'self' hubmedia: file:; font-src 'self' data:; script-src 'self' 'wasm-unsafe-eval';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Claude Hub</title>
 <script src="theme-init.js"></script>
@@ -174,6 +174,7 @@
     <div id="cmInfo" class="cm-info"></div>
   </div>
   <div class="cm-sec"><div class="cm-t">Other computers</div>
+    <small class="cm-hint">Paste its link once: the two computers are then linked both ways, and each shows the other's chats in its Remote tab.</small>
     <div id="cmList" class="cm-list"></div>
     <div class="cm-add"><input id="cmLink" placeholder="Paste the link from the other computer (http://100.x.x.x:47120/#k=…)"><button id="cmAdd" class="btn">Add</button></div>
   </div>
@@ -189,6 +190,7 @@
   <div class="mc-actions"><span id="mcTotal"></span><button class="btn" id="mcApply" disabled>Quarantine selected</button></div>
 </dialog>
 <script src="app.js"></script>
+<script src="remote-tab.js"></script>
 <script src="media-cleanup.js"></script>
 <script src="ui2.js"></script>
 <script src="docview.js"></script>
