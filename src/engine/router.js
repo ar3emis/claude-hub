@@ -116,16 +116,16 @@ function finishing(acct, now = Date.now()) {
   return !!g && (u.week.resetsAt > g || u.week.resetsAt - now > DAY);
 }
 
+const LOW = 25; // percent left
+
 function scoreAccount(acct, tier, running, now = Date.now()) {
   const h = headroom(acct, tier, now);
   if (h.blocked) return { score: -1000, ...h };
-  // Quota that would expire first is used first. Chats already running count, so parallel work still spreads out.
-  let score = (h.need || 15) + 0.25 * h.hour - 12 * (running[acct.id] || 0);
-  const room = h.finish ? h.hour : h.avail; // an account being finished off is meant to run out
-  if (h.finish) score += running[acct.id] ? -25 * running[acct.id] : 30; // one chat at a time: there is little left
-  if (room < 25) score -= (25 - room) * 5; // nearly out: only when nothing better is left
-  if (h.avail < (h.finish ? 2 : 5)) score -= 200;
-  return { score, ...h };
+  if (h.avail <= 0) return { score: -500, ...h };
+  // An account that is low is finished first, to 100%, the lowest one before the others; then the next one.
+  if (!h.unknown && h.avail <= LOW) return { score: 1000 - h.avail, ...h, low: true };
+  // Otherwise quota that would expire first is used first. Chats already running count, so parallel work still spreads out.
+  return { score: (h.need || 15) + 0.25 * h.hour - 12 * (running[acct.id] || 0), ...h };
 }
 
 // Returns the best {tier, account} honoring availability; downshifts the tier if nothing can take it.
@@ -140,13 +140,14 @@ function plan({ prompt, session, accounts, running = {}, forceTier = null, force
   const done = (best, useTier, avail) => {
     const s = best.s;
     const why = s.unknown ? 'usage unknown' : `${Math.round(avail)}% headroom${pinned && avail < 6 ? ' (pinned)' : ''}`;
-    reasons.push(`${best.a.label}: ${why}${s.unknown || pinned || forceAccount ? '' : s.finish ? ', finish it, then use its free reset' : `, needs ${Math.round(s.need)}% a day so nothing expires`}`);
-    return { tier: useTier, baseTier: tier, model: TIERS[useTier].id, account: best.a, score: cls.score, reasons, avail, need: s.need, finish: s.finish, ranked: ranked.map((r) => ({ id: r.a.id, label: r.a.label, score: Math.round(r.s.score), avail: Math.round(r.s.avail || 0), need: Math.round(r.s.need || 0) })) };
+    const goal = s.finish ? ', finish it, then use its free reset' : s.low ? ', low: using it up first' : `, needs ${Math.round(s.need)}% a day so nothing expires`;
+    reasons.push(`${best.a.label}: ${why}${s.unknown || pinned || forceAccount ? '' : goal}`);
+    return { tier: useTier, baseTier: tier, model: TIERS[useTier].id, account: best.a, score: cls.score, reasons, avail, need: s.need, finish: s.finish, low: !!s.low, ranked: ranked.map((r) => ({ id: r.a.id, label: r.a.label, score: Math.round(r.s.score), avail: Math.round(r.s.avail || 0), need: Math.round(r.s.need || 0) })) };
   };
   for (;;) {
     ranked = pool.map((a) => ({ a, s: scoreAccount(a, tier, running, now) })).sort((x, y) => y.s.score - x.s.score);
     const best = ranked[0];
-    const ok = best && !best.s.blocked && (pinned ? best.s.avail > 0 : best.s.score > -100 && best.s.avail >= (best.s.finish ? 2 : 6));
+    const ok = best && !best.s.blocked && best.s.avail > 0;
     // Quota on this account would expire unused: real work gets the next stronger model, which also uses it faster.
     if (ok && !forceTier && !lifted && best.s.need >= 20 && (tier === 'sonnet' || tier === 'opus')) {
       lifted = true;

@@ -14,9 +14,13 @@ near(router.burnNeed(s2, null, now), 108 / 4.167);  // 8% plus a whole free rese
 near(router.burnNeed(c1, null, now), 100 / 2.957); // today's reset, then all of it before the free reset expires
 assert(router.finishing(s2, now)); assert(!router.finishing(c1, now), 'resets by itself today: do not spend the free one'); assert(!router.finishing(c3, now));
 const all = [c1, s2, c3, c4, c5], running = {}, order = [];
-for (let i = 0; i < 6; i++) { const r = router.plan({ prompt: 'fix the bug in app.js', accounts: all, running, now }); order.push(r.account.id); running[r.account.id] = (running[r.account.id] || 0) + 1; if (!i) console.log(r.reasons.join(' | ')); }
+for (let i = 0; i < 4; i++) { const r = router.plan({ prompt: 'fix the bug in app.js', accounts: all, running, now }); order.push(r.account.id); running[r.account.id] = (running[r.account.id] || 0) + 1; if (!i) console.log(r.reasons.join(' | ')); }
 console.log(order.join(' > '));
-assert.deepStrictEqual(order.slice(0, 2).sort(), ['claude2', 'claude5']); assert(order.includes('claude3')); assert(!order.includes('c1'));
+// the lowest account gets everything until it is at 100%, then the next lowest, then the one expiring soonest
+assert.deepStrictEqual(order, ['claude2', 'claude2', 'claude2', 'claude2']);
+s2.usage.week.pct = 99; assert.strictEqual(router.plan({ prompt: 'fix it', accounts: all, running, now }).account.id, 'claude2', '1% left is still used');
+s2.usage.week.pct = 100; assert.strictEqual(router.plan({ prompt: 'fix it', accounts: all, running, now }).account.id, 'claude4', 'next lowest');
+c4.usage.five.pct = 100; assert.strictEqual(router.plan({ prompt: 'fix it', accounts: all, running: {}, now }).account.id, 'claude5');
 // real work is lifted to a stronger model while quota is expiring; a simple question is not; a relaxed week is not
 assert.strictEqual(router.plan({ prompt: 'fix the bug in app.js', accounts: [c5], now }).tier, 'opus');
 assert.strictEqual(router.plan({ prompt: 'what is this', accounts: [c5], now }).tier, 'haiku');

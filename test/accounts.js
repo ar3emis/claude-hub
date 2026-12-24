@@ -9,14 +9,15 @@ const mk = (id, label, weekPct, cool) => ({ id, label, enabled: true, signedIn: 
 const set = (...a) => { store.state.accounts.length = 0; store.state.accounts.push(...a); };
 const check = (name, got, want) => { const ok = got === want; if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + name + ' -> ' + got + (ok ? '' : '   (expected ' + want + ')')); };
 set(mk('A', 'claude2', 100, wk), mk('B', 'claude3', 20), mk('C', 'claude4', 97));
+// claude4 has 3% left: whenever the Hub chooses by itself, that one is finished first.
 const route = (s) => { const r = runner.routeFor(s, 'continue the trailer work'); return r ? r.account.label + (r.move ? ' moved' : '') : 'none'; };
 check('started on claude2 (out), box says claude3', route({ id: '1', started: true, accountId: 'A', accountMode: 'B', turns: 3, modelMode: 'fable' }), 'claude3 moved');
-check('started on claude2 (out), box says Auto', route({ id: '2', started: true, accountId: 'A', accountMode: 'auto', turns: 3, modelMode: 'fable' }), 'claude3 moved');
+check('started on claude2 (out), box says Auto', route({ id: '2', started: true, accountId: 'A', accountMode: 'auto', turns: 3, modelMode: 'fable' }), 'claude4 moved');
 check('started on claude3, box says claude3', route({ id: '3', started: true, accountId: 'B', accountMode: 'B', turns: 3, modelMode: 'fable' }), 'claude3');
-check('started on claude3 (healthy), box says claude2 (out): stays off the one that is out', route({ id: '4', started: true, accountId: 'B', accountMode: 'A', turns: 3, modelMode: 'fable' }), 'claude3 moved');
-check('new chat, box says claude2 (out): switches before the turn', route({ id: '6', started: false, accountMode: 'A', turns: 0, modelMode: 'auto' }), 'claude3 moved');
+check('started on claude3 (healthy), box says claude2 (out): stays off the one that is out', route({ id: '4', started: true, accountId: 'B', accountMode: 'A', turns: 3, modelMode: 'fable' }), 'claude4 moved');
+check('new chat, box says claude2 (out): switches before the turn', route({ id: '6', started: false, accountMode: 'A', turns: 0, modelMode: 'auto' }), 'claude4 moved');
 check('new chat, box says claude4 (low, not out): the pick is kept', route({ id: '5', started: false, accountMode: 'C', turns: 0, modelMode: 'auto' }), 'claude4');
-check('started on claude2, box names a removed account', route({ id: '7', started: true, accountId: 'A', accountMode: 'ZZ', turns: 3, modelMode: 'fable' }), 'claude3 moved');
+check('started on claude2, box names a removed account', route({ id: '7', started: true, accountId: 'A', accountMode: 'ZZ', turns: 3, modelMode: 'fable' }), 'claude4 moved');
 const ev = []; runner.emitEv = (sid, e) => ev.push(e); runner.copyTranscript = () => true; runner.touch = () => {}; let spawned = null; runner.spawnTurn = async (s, a) => { spawned = a.label; };
 const limit = async (accts, sess) => { set(...accts); store.state.sessions.length = 0; store.state.sessions.push(sess); ev.length = 0; spawned = null; await runner.onLimit(sess, accts[0], "You've hit your weekly limit", 'continue', {}); return (spawned || 'nobody') + ' | ' + (ev.filter((e) => e.k === 'error').map((e) => e.text)[0] || 'no error'); };
 (async () => {

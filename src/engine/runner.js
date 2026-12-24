@@ -160,7 +160,7 @@ class Runner extends EventEmitter {
     if (r && !pick && !r.move && s.started && s.accountId && !r.blocked && s.turnEndAt && Date.now() - s.turnEndAt > 3600e3) {
       const alt = router.plan({ prompt, session: s, accounts, running: this.running, forceTier });
       const val = (id) => { const x = ((alt && alt.ranked) || []).find((k) => k.id === id); return x ? x.score : -1000; };
-      if (alt && !alt.lowHeadroom && alt.account.id !== s.accountId && val(alt.account.id) > val(s.accountId) + 15) { alt.move = true; alt.moveWhy = 'its quota expires sooner'; r = alt; }
+      if (alt && !alt.lowHeadroom && alt.account.id !== s.accountId && val(alt.account.id) > val(s.accountId) + 15) { alt.move = true; alt.moveWhy = alt.low ? 'it is low on quota: using it up first' : 'its quota expires sooner'; r = alt; }
     }
     if (r && exact) r.model = exact;
     if (r && s.fallback) Object.assign(r, { tier: s.fallback.tier, model: router.TIERS[s.fallback.tier].id, reasons: [...(r.reasons || []), 'continuing after the safety filter stopped a reply'] });
@@ -1185,6 +1185,9 @@ class Runner extends EventEmitter {
     const fullWindows = u && !u.error ? [u.five, u.week].filter((x) => x && x.pct >= 99) : [];
     const scopedHit = modelScopedMsg || (u && !u.error && !fullWindows.length && u.scoped && Object.values(u.scoped).some((x) => x && x.pct >= 99));
     if (scopedHit) {
+      const hit = s.lastTier || (s.model && /fable/i.test(s.model) ? 'fable' : s.model && /opus/i.test(s.model) ? 'opus' : 'sonnet');
+      const w0 = account.usage && account.usage.scoped && account.usage.scoped[hit];
+      if (w0) w0.pct = 100; // the CLI says it is out: a meter still showing 99% must not send it straight back
       // Only a single model tier is out (e.g. Fable weekly limit): keep the account available for other models!
       if (account.cooldownUntil && account.cooldownUntil > Date.now() && !fullWindows.length) account.cooldownUntil = 0;
       const tier = s.lastTier || (s.model && /fable/i.test(s.model) ? 'fable' : s.model && /opus/i.test(s.model) ? 'opus' : 'sonnet');
@@ -1241,7 +1244,7 @@ class Runner extends EventEmitter {
       } catch (e) { this.emitEv(sid, { k: 'notice', text: `The local model could not take over: ${e.message}` }); }
     }
     // Nothing took over: say exactly why and what helps, instead of a generic line.
-    const free = others.filter((a) => { const h = router.headroom(a, tier); return !h.blocked && h.avail >= 6; }).map((a) => a.label);
+    const free = others.filter((a) => { const h = router.headroom(a, tier); return !h.blocked && h.avail > 0; }).map((a) => a.label);
     const back = store.state.accounts.filter((a) => a.enabled !== false && a.signedIn && a.cooldownUntil > Date.now()).sort((x, y) => x.cooldownUntil - y.cooldownUntil)[0];
     const text2 = free.length
       ? `This chat changed account ${opts.failovers || 0} times in a row and hit a limit each time, so it stopped. ${free.join(', ')} still ${free.length > 1 ? 'show' : 'shows'} quota: send again to try there.`
@@ -1257,7 +1260,7 @@ class Runner extends EventEmitter {
       const w = s.quotaWait;
       if (s.userStopped || s.paused || s.archived || Date.now() - w.at > 8 * 86400e3) { delete s.quotaWait; store.save(); continue; }
       if (this.procs.has(s.id) || s.status === 'running') continue;
-      if (!store.state.accounts.some((a) => { const h = router.headroom(a, w.tier); return !h.blocked && h.avail >= 6; })) continue;
+      if (!store.state.accounts.some((a) => { const h = router.headroom(a, w.tier); return !h.blocked && h.avail > 0; })) continue;
       delete s.quotaWait; store.save(); n++;
       const cont = `An account has quota again. Continue the task from where you left off. The last request was:\n\n${w.prompt}`;
       this.send(s.id, cont, { silentUser: true, auto: true, by: 'Claude Hub (quota is back)' }).catch((e) => this.emitEv(s.id, { k: 'error', text: 'Could not continue: ' + e.message }));

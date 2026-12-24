@@ -6,9 +6,9 @@ const now = Date.now(), H = 3600e3;
 const acct = (id, week, five = 0, extra = {}) => Object.assign({ id, label: id, enabled: true, signedIn: true, cooldownUntil: 0,
   usage: { five: { pct: five, resetsAt: now + 2 * H }, week: { pct: week, resetsAt: now + 48 * H }, scoped: {} } }, extra);
 
-// 1) A busy account with plenty of quota beats an idle one that is nearly out.
-let r = router.plan({ prompt: 'fix the bug in app.js', accounts: [acct('busy', 10), acct('almostOut', 90)], running: { busy: 3 }, now });
-assert.strictEqual(r.account.id, 'busy', 'busy account with quota chosen'); console.log('1 ok', r.reasons.join(' | '));
+// 1) A low account is finished first, even against one with plenty, and down to its last percent.
+let r = router.plan({ prompt: 'fix the bug in app.js', accounts: [acct('fresh', 10), acct('almostOut', 99)], running: { almostOut: 3 }, now });
+assert.strictEqual(r.account.id, 'almostOut', 'low account used up first'); assert.strictEqual(!!r.lowHeadroom, false); console.log('1 ok', r.reasons.join(' | '));
 
 // 2) The 2026-12-15 case: the chat's own account hit its weekly limit (cooling down), another still has ~5%.
 const out = acct('claude3', 100, 0, { cooldownUntil: now + 3 * H }), low = acct('claude2', 95), dead = acct('claude4', 100);

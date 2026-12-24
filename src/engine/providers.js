@@ -123,7 +123,6 @@ function route(id, reasons, skip = []) {
 }
 // Auto: which other AI takes this turn (null = stay on Claude).
 // - every Claude account is out: the first ready one in the user's order takes any task
-// - Claude is low (< 30% headroom) and the task is simple: Gemini (or the next ready one) takes it, to save Claude quota
 function pick(r, cls) {
   const c = cfg(); if (!c.auto) return null;
   const first = c.order.concat(IDS).find((id) => ready(id));
@@ -134,7 +133,6 @@ function pick(r, cls) {
       : `every Claude account is out of quota: running on ${P[first].name}`;
     return route(first, [why]);
   }
-  if (c.simple && cls && cls.tier === 'haiku' && !r.finish && (r.avail || 0) < 30) return route(first, [`simple task and Claude is low (${Math.round(r.avail || 0)}% left): ${P[first].name} takes it`]);
   return null;
 }
 const forced = (mode) => { const id = mode.slice(4); const i = info(id); if (!i.installed) return { error: `${i.name} is not installed on this PC.` }; if (!i.signedIn) return { error: `${i.name} has no signed-in account. ${i.help}` }; if (i.cooldown) return { error: `Every ${i.name} account is at its limit (${i.cooldown.why}).` }; return route(id, [`${i.name} chosen in the model box`]); };
