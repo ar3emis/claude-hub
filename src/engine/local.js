@@ -101,6 +101,27 @@ async function placement(model, list) {
 }
 const thinkFor = (m) => (/^gpt-oss/.test(m) ? 'low' : false);
 
+// Is Unreal rendering or recording? (2026-12-24: the overseer judged a night's worth of stopped chats while a film recorded
+// and took most of the graphics card: under 1 picture a second instead of 8. Ollama reads prompts on the card even when the
+// model itself sits in RAM, so only waiting helps.) A headless job counts, and an editor that renders or is driven by a script.
+const SLOT = path.join(process.env.CLAUDEHUB_SLOTDIR || path.join(os.homedir(), '.claude', 'tools', 'workboard'), 'state');
+function rendering() {
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(SLOT, f), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; } };
+  const h = (read('unreal-slot.json') || {}).holder; if (!h || !h.pid) return false;
+  try { process.kill(h.pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
+  if ([h, ...[].concat(h.members || [])].some((m) => m && m.mode === 'headless')) return true;
+  const w = [].concat((read('slot-watchdog.json') || {}).unreal || []).find((x) => x && x.pid === h.pid);
+  return !!(w && (w.rendering || w.script));
+}
+// The model the Hub loaded leaves memory at once when a render has started; it would stay for minutes otherwise.
+let loaded = null;
+async function yieldGpu() {
+  if (!loaded || busy || !rendering()) return false;
+  const m = loaded; loaded = null;
+  await one(() => call('/api/generate', { model: m, keep_alive: 0 }, { timeout: 20000 })).catch(() => {});
+  log('unloaded ' + m + ': Unreal is rendering'); return true;
+}
+
 // One model call at a time: the GPU/CPU is shared with real work.
 let chain = Promise.resolve();
 const one = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
@@ -110,15 +131,18 @@ async function chat(messages, o = {}) {
   if (!cfg().on && !o.force) throw new Error('the local brain is off');
   if (!(await ensureServer())) throw new Error('Ollama is not installed or would not start');
   return one(async () => {
+    const film = rendering();
+    if (film && o.background) throw Object.assign(new Error('Unreal is rendering'), { later: true });
     const list = await models(); const model = o.model || (await pick(o.kind || 'brain', list)); if (!model) throw new Error('no local model is installed');
     const pl = await placement(model, list);
-    const body = { model, messages, stream: false, think: thinkFor(model), keep_alive: o.keepAlive || '6m',
+    const body = { model, messages, stream: false, think: thinkFor(model), keep_alive: film ? 0 : o.keepAlive || '6m',
       options: Object.assign({ temperature: 0, num_ctx: o.ctx || 8192 }, pl.gpu ? {} : { num_gpu: 0, num_thread: 6 }) };
     if (o.format) body.format = o.format;
     if (o.tools) body.tools = o.tools;
     const t = Date.now(); let r;
     try { r = await call('/api/chat', body, { timeout: o.timeout || 300000 }); }
     catch (e) { if (e.status === 400 && /think/i.test(e.message)) { delete body.think; r = await call('/api/chat', body, { timeout: o.timeout || 300000 }); } else throw e; }
+    loaded = film ? null : model;
     const ms = Date.now() - t, tps = r.eval_count && r.eval_duration ? Math.round((r.eval_count / (r.eval_duration / 1e9)) * 10) / 10 : null;
     last = { at: Date.now(), model, ms, tps, gpu: pl.gpu };
     return { text: (r.message && r.message.content) || '', tools: (r.message && r.message.tool_calls) || [], model, ms, tps, gpu: pl.gpu };
@@ -158,7 +182,7 @@ function candidates(runner) {
     if ((s.kind || 'chat') !== 'chat' || s.role === 'manager' || s.role === 'github' || !s.started || s.mirror) return false;
     if (runner.procs.has(s.id) || s.status === 'running' || (s.queue || []).length) return false;
     if (s.userStopped || s.paused || s.autoDone || s.autoAsks || s.asking || s.bgPending || s.priority) return false; // the rules in runner.js own those
-    const end = s.turnEndAt || 0; if (!end || now - end < 4 * 60e3 || now - end > 12 * 3600e3) return false;
+    const end = s.turnEndAt || 0; if (!end || now - end < 4 * 60e3 || now - end > (s.brainWait === end ? 36 : 12) * 3600e3) return false; // one that had to wait for a render is still judged after it
     if (s.brainSeen === end) return false; // already judged this stop
     if ((s.brainPokes || []).filter((t) => now - t < 12 * 3600e3).length >= 2) return false;
     return true;
@@ -168,14 +192,19 @@ let busy = false;
 async function oversee(runner, o = {}) {
   const c = cfg(); if (busy || !c.on || !c.overseer || process.env.CLAUDEHUB_SELFTEST && !o.test) return [];
   if (require('./nighthold').active()) return [];
+  if (rendering()) { // nobody waits for this: later
+    const w = candidates(runner).filter((s) => s.brainWait !== s.turnEndAt);
+    if (w.length) { for (const s of w) s.brainWait = s.turnEndAt; store.save(); log(`${w.length} stopped chat${w.length > 1 ? 's wait' : ' waits'}: Unreal is rendering`); }
+    return [];
+  }
   busy = true; const out = [];
   try {
     for (const s of candidates(runner).slice(0, o.max || 3)) {
       const end = s.turnEndAt; s.brainSeen = end; store.save();
       const d = digest(s);
       if (/BLOCKED \(Unreal slot\)/.test(d.rows.join('\n'))) { log('left alone (waiting for the Unreal slot, its autopilot handles it)', { chat: s.title }); continue; }
-      let v; try { v = await json(DECIDE_SYS, `Chat: "${s.title}"\nStatus: ${s.status}, stopped ${Math.round((Date.now() - end) / 60e3)} min ago.\n\n${d.asText()}`, DECIDE); }
-      catch (e) { log('could not judge: ' + e.message, { chat: s.title }); break; }
+      let v; try { v = await json(DECIDE_SYS, `Chat: "${s.title}"\nStatus: ${s.status}, stopped ${Math.round((Date.now() - end) / 60e3)} min ago.\n\n${d.asText()}`, DECIDE, { background: true }); }
+      catch (e) { if (e.later) { delete s.brainSeen; s.brainWait = end; store.save(); break; } log('could not judge: ' + e.message, { chat: s.title }); break; }
       const rec = { chat: s.title, sid: s.id, action: v.action, why: clip(v.why, 200), model: v._model, ms: v._ms }; log('judged', rec); out.push(rec);
       if (v.action === 'done') { s.autoDone = true; store.save(); continue; }
       if (v.action === 'ask_user') { s.autoAsks = true; store.save(); continue; }
@@ -261,7 +290,8 @@ let timer = null, runnerRef = null;
 function start(runner) {
   runnerRef = runner; if (timer) return;
   timer = setInterval(() => { if (cfg().on) { refresh().catch(() => {}); oversee(runnerRef).catch(() => {}); } }, 5 * 60e3);
+  setInterval(() => yieldGpu().catch(() => {}), 20e3);
   setTimeout(() => { if (cfg().on) refresh().catch(() => {}); }, 15e3);
 }
 
-module.exports = { ACCOUNT, ALIAS, cfg, status, set, test, plan, oversee, candidates, digest, start, refresh, workerReady, ensureAlias, env, seed, noteFor, route, pick, models, NOTE, ensureServer, chat, json, log };
+module.exports = { rendering, yieldGpu, ACCOUNT, ALIAS, cfg, status, set, test, plan, oversee, candidates, digest, start, refresh, workerReady, ensureAlias, env, seed, noteFor, route, pick, models, NOTE, ensureServer, chat, json, log };
