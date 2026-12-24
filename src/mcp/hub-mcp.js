@@ -11,6 +11,9 @@ async function hubUp() { for (let i = 0; i < 90 && !(await listening()); i++) aw
 
 const TOOL = {
   name: 'delegate_task',
+  // Claude Code runs a tool beside others only when it says it is read-only; without this, eight tasks sent in one message
+  // ran one after another and seven cards said 'still starting' (2026-12-24).
+  annotations: { readOnlyHint: true },
   description: 'Run an independent task in a separate Claude session on the Claude Hub account with the most free quota, and return its final report. Call several times in one message to run tasks in parallel. The delegate starts with no context: give complete, self-contained instructions and the files it owns.',
   inputSchema: {
     type: 'object',

@@ -35,5 +35,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const [x, y] = [post({ parent: 'p', task: 'once', call: 'k1' }), (async () => { await wait(100); return post({ parent: 'p', task: 'once', call: 'k1' }); })()];
   await Promise.all([x, y]);
   assert.strictEqual(sends, 1, 'sent once'); assert.strictEqual(store.state.sessions.length, n + 1, 'one task chat');
+  const listed = await new Promise((res) => {
+    const p = cp.spawn(process.execPath, [path.join(__dirname, '..', 'src', 'mcp', 'hub-mcp.js')], { env: Object.assign({}, process.env, { HUB_TOKEN: b.token, HUB_PARENT: 'p' }) });
+    let out = ''; p.stdout.on('data', (d) => { out += d; if (out.includes('\n')) { p.kill(); res(JSON.parse(out.split('\n')[0]).result.tools); } });
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
+  });
+  assert.ok(listed.find((x) => x.name === 'delegate_task').annotations.readOnlyHint, 'several tasks sent at once start together');
   console.log('DELEGATE OK'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
