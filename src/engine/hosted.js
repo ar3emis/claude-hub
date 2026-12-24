@@ -38,7 +38,7 @@ function writeAtomic(p, text) { fs.writeFileSync(p + '.tmp', text); fs.renameSyn
 class HostedProc extends EventEmitter {
   constructor(dir, pid, meta, saved) {
     super();
-    Object.assign(this, { dir, pid, meta, saved: saved || null, off: (saved && saved.offset) || 0, errOff: 0, ticks: 0, closed: false });
+    Object.assign(this, { dir, pid, meta, saved: saved || null, off: (saved && saved.offset) || 0, errOff: 0, ticks: 0, closed: false, fds: {} });
     this.stdout = new EventEmitter(); this.stderr = new EventEmitter();
     this.stdout.destroy = this.stderr.destroy = () => {};
     this.stdin = { end: (text) => writeAtomic(path.join(dir, 'in.txt'), String(text == null ? '' : text)) };
@@ -51,15 +51,17 @@ class HostedProc extends EventEmitter {
     if (!this.live || this.closed || fs.existsSync(path.join(this.dir, 'closed')) || fs.existsSync(path.join(this.dir, 'exit.json'))) return false;
     try { fs.appendFileSync(path.join(this.dir, 'more.jsonl'), text); return true; } catch { return false; }
   }
+  // Each output file is opened once and kept open. Opening them on every look blocked the whole app: with 30 chats writing,
+  // the virus scanner checks a growing file at each open, and the window stayed empty (2026-12-24: 50 s of every minute).
   read(name, from, wholeLines) {
-    let fd; try { fd = fs.openSync(path.join(this.dir, name), 'r'); } catch { return null; }
-    try {
-      const size = fs.fstatSync(fd).size; if (size <= from) return null;
-      let b = Buffer.alloc(Math.min(size - from, 8 << 20)); fs.readSync(fd, b, 0, b.length, from);
-      if (wholeLines) { const i = b.lastIndexOf(10); if (i < 0) { if (b.length < 8 << 20) return null; } else b = b.subarray(0, i + 1); }
-      return b;
-    } finally { fs.closeSync(fd); }
+    let fd = this.fds[name];
+    if (fd === undefined) { try { fd = this.fds[name] = fs.openSync(path.join(this.dir, name), 'r'); } catch { return null; } }
+    const size = fs.fstatSync(fd).size; if (size <= from) return null;
+    let b = Buffer.alloc(Math.min(size - from, 8 << 20)); fs.readSync(fd, b, 0, b.length, from);
+    if (wholeLines) { const i = b.lastIndexOf(10); if (i < 0) { if (b.length < 8 << 20) return null; } else b = b.subarray(0, i + 1); }
+    return b;
   }
+  release() { for (const fd of Object.values(this.fds)) { try { fs.closeSync(fd); } catch {} } this.fds = {}; }
   drain(final) {
     const e = this.read('err.txt', this.errOff, !final); if (e) { this.errOff += e.length; this.stderr.emit('data', e); }
     let moved = false;
@@ -70,8 +72,8 @@ class HostedProc extends EventEmitter {
   tick() {
     if (this.closed) return;
     try {
-      let x = readJson(path.join(this.dir, 'exit.json'));
-      if (!x && ++this.ticks % 8 === 0) {
+      let x = ++this.ticks % 4 === 0 ? readJson(path.join(this.dir, 'exit.json')) : null; // twice a second is soon enough
+      if (!x && this.ticks % 8 === 0) {
         let age = 0; try { age = Date.now() - fs.statSync(path.join(this.dir, 'beat')).mtimeMs; } catch {}
         if (!alive(this.pid) || age > 60000) x = readJson(path.join(this.dir, 'exit.json')) || { code: -1 }; // the host was ended from outside
       }
@@ -80,12 +82,12 @@ class HostedProc extends EventEmitter {
     } catch (e) { this.emit('error', e); }
   }
   close(code) {
-    if (this.closed) return; this.closed = true; clearInterval(this.timer);
+    if (this.closed) return; this.closed = true; clearInterval(this.timer); this.release();
     this.emit('exit', code); this.emit('close', code);
   }
   kill() { try { cp.spawn('taskkill', ['/pid', String(this.pid), '/t', '/f'], { windowsHide: true }); } catch { try { process.kill(this.pid); } catch {} } return true; }
   dispose() {
-    clearInterval(this.timer); const rm = () => fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    clearInterval(this.timer); this.release(); const rm = () => fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     try { rm(); } catch { setTimeout(() => { try { rm(); } catch {} }, 1500); } // the host may still be closing
   }
 }
