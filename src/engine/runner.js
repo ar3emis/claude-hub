@@ -195,7 +195,7 @@ class Runner extends EventEmitter {
     if (s.recovering && opts.auto && !opts.recovery) return { error: 'restart recovery pending' };
     if (opts.recovery && (!s.recovering || s.paused || s.userStopped || s.archived)) return { error: 'recovery cancelled' };
     if (!opts.auto) delete s.recovering;
-    if (!opts.auto) { delete s.fallback; delete s.filtered; s.userStopped = false; s.autoRun = 0; s.idleWakes = 0; s.reopens = 0; delete s.wakeStop; s.paused = false; delete s.pausedAt; } // the user wrote: auto-continue may resume after this turn
+    if (!opts.auto) { delete s.fallback; delete s.filtered; s.userStopped = false; s.autoRun = 0; s.idleWakes = 0; s.reopens = 0; delete s.wakeStop; delete s.redo; s.paused = false; delete s.pausedAt; } // the user wrote: auto-continue may resume after this turn
     if (s.mirror) { // replying to a live view: the chat continues here from now on
       const now = opts.now && s.cliSessionId;
       if (!now && (s.status === 'running' || !s.cliSessionId)) { // still mid-step elsewhere: it goes in the moment that step ends
@@ -477,7 +477,10 @@ class Runner extends EventEmitter {
         const next = (!stopped || steer) ? this.takeNext(s) : null;
         if (!this.procs.has(sid)) this.setStatus(s, errored ? 'error' : 'idle');
         if (next) this.send(sid, next.prompt, Object.assign({}, next.opts, { silentUser: false }));
-        else this.emit('turn-done', sid, { ok, text: resultText });
+        else {
+          this.emit('turn-done', sid, { ok, text: resultText });
+          if (!stopped && !errored) this.redelegate(s);
+        }
         resolve({ ok });
       });
     });
@@ -1321,6 +1324,14 @@ class Runner extends EventEmitter {
   //    a monitor that had died with its turn). Such a chat is woken ~10 min later to check on that work.
   // 2. A Priority chat that went idle is woken after 3 min to keep going until it says ALL DONE.
   // Never when the user stopped it, when it is asking the user something, or after 3 woken turns in a row did nothing.
+  redelegate(s) {
+    const evs = store.readEvents(s.id, 4000).filter((e) => !s.turnStartAt || e.t >= s.turnStartAt);
+    const prompt = require('./redelegate').ask(s, evs);
+    if (!prompt) return;
+    store.save();
+    this.emitEv(s.id, { k: 'notice', text: 'Delegated tasks failed: asked to start them again.' });
+    this.send(s.id, prompt, { silentUser: true, auto: true, by: 'Claude Hub (automatic)' }).catch(() => {});
+  }
   noteTurnEnd(s, stopped, errored = false) {
     s.turnEndAt = Date.now();
     if (stopped) { s.userStopped = true; return; }
