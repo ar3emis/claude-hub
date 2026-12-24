@@ -518,6 +518,7 @@ function pressEnd() { if (!PRESS.on) return; PRESS.on = false; setTimeout(() => 
 $('tree').addEventListener('pointerdown', (e) => { if (e.button === 0) PRESS.on = true; });
 for (const t of ['pointerup', 'pointercancel', 'dragend', 'blur']) window.addEventListener(t, pressEnd, true);
 function renderTree() {
+  document.documentElement.dataset.drawn = '1'; // the window is not empty (engine/blankguard.js)
   if (PRESS.on) { PRESS.dirty = true; return; }
   if (!REN.sid) return renderTree0();
   if (document.hasFocus()) { REN.dirty = true; return; }

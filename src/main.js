@@ -614,6 +614,7 @@ function createWindow() {
     const z = applyZoom(d === 0 ? 1 : (store.state.settings.zoom || 1) + d); store.state.settings.zoom = z; store.save(); pushState();
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/blankguard').guard(win, bootLog);
   ui2.start();
   // Started at sign-in: show the window behind whatever is open, never taking focus. A hidden window may never
   // fire ready-to-show, so show it once the page has loaded, with a timer as a backstop.

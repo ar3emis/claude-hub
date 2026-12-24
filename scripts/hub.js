@@ -13,7 +13,7 @@ const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['syntax', 'renderguard', 'delegate', 'live', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'subchats', 'subreply', 'hubsend', 'section', 'slotowner', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['syntax', 'blankguard', 'renderguard', 'delegate', 'live', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'subchats', 'subreply', 'hubsend', 'section', 'slotowner', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
