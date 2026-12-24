@@ -52,6 +52,7 @@ const plain = (t) => { if (!REFUSED_RE.test(t || '')) return t; const why = (/De
 // The connection to Claude failed or its servers hiccuped: nothing is wrong with the chat or the account, so it is tried
 // again by itself (2026-12-24: one reset connection showed three error lines and left the chat marked failed).
 const DROP_RE = /^\s*API Error:[\s\S]{0,200}?(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ENETUNREACH|Connection (error|dropped|closed|reset)|socket hang ?up|fetch failed|network error|Request timed out|terminated|overloaded|Internal server error|\b(500|502|503|504|529)\b)/i;
+const HANDOFF_NOTE = '\n\n[Claude Hub: your previous reply was ended between two steps so that you could read this. The task you were on is not finished: deal with the message, then carry on from where you were. Check what is already done; a command you had left in the background has ended with that reply.]';
 const DROPS = 5; // within half an hour; after that the error is shown and it waits
 const SPENT_RE = /(you['’]ve hit your [\w -]{0,30}limit|usage limit reached|limit will reset)/i;
 const LIMIT_RE = /(hit your [\w -]{0,30}limit|usage limit|rate.?limit|limit reached|limit will reset|exceeded .*limit|quota|overloaded|credit balance|too many requests|\b429\b|\b529\b)/i;
@@ -422,6 +423,7 @@ class Runner extends EventEmitter {
     s.midAsks = [];
     const done = this.follow(s, account, p, prompt, opts); // registers it first: what follows kills copies that are not ours
     if (!opts.auto && s.cliSessionId && !LOCALRUN) this.stopOutsideCopies(s, [s.cliSessionId, s.desktopId]).catch(() => {});
+    if (opts.handoff) stdinText += HANDOFF_NOTE;
     if (!liveIn) p.stdin.end(stdinText);
     else if (p.child) { p.stdin.on('error', () => {}); p.stdin.write(live.line(store.uid(), stdinText)); }
     else p.stdin.end(live.line(store.uid(), stdinText));
@@ -441,6 +443,7 @@ class Runner extends EventEmitter {
     if (p.saved) { gotResult = !!p.saved.gotResult; resultText = p.saved.resultText || ''; s.lastResultError = !!p.saved.lastResultError; }
     p.state = () => ({ gotResult, resultText, lastResultError: s.lastResultError });
     if (gotResult) p.rest = true;
+    const calls = new Set(); // the chat's own tool calls that have no result yet
     const handle = (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
       if (p.spent && m.type === 'result') return; // background tasks reporting back to a turn that is over
@@ -459,6 +462,11 @@ class Runner extends EventEmitter {
         }
       }
       const res = this.onMessage(s, account, m);
+      if (!m.parent_tool_use_id && (m.type === 'assistant' || m.type === 'user')) {
+        const c = m.message && Array.isArray(m.message.content) ? m.message.content : [];
+        for (const b of c) { if (b.type === 'tool_use') calls.add(b.id); else if (b.type === 'tool_result') calls.delete(b.tool_use_id); }
+        if (m.type === 'user' && !calls.size && c.some((b) => b.type === 'tool_result')) this.handOff(s, p);
+      }
       // Out of quota: end this process now. With subagents or background work it can stay open for hours, and the move
       // to another account only happens once it has ended (2026-12-23: chats sat "running" on a used-up account).
       if (m.type === 'result' && m.is_error && !LOCALRUN && (s.limitHit || SPENT_RE.test(m.result || ''))) this.endSpent(s, p, res);
@@ -486,10 +494,10 @@ class Runner extends EventEmitter {
         const stopped = s.stopRequested && !p.spent; s.stopRequested = false;
         const steer = s.steer && !p.spent; s.steer = false; // a message sent meanwhile stays queued and goes on the next account
         const { ok, errored } = life.outcome(code, gotResult, s.lastResultError, stopped);
-        require('./openasks').end(s, { answered: gotResult && !s.lastResultError, errored, stopped, steered: steer });
+        require('./openasks').end(s, { answered: gotResult && !s.lastResultError && !p.handoff, errored, stopped, steered: steer });
         const dropped = !s.limitHit && !stopped && !LOCALRUN && DROP_RE.test((s.lastResultError && resultText) || '');
         const limitish = !dropped && (s.limitHit || LIMIT_RE.test(errBuf) || (gotResult && s.lastResultError && LIMIT_RE.test(resultText)));
-        if (stopped && steer) { if (!gotResult) this.emitEv(sid, { k: 'notice', text: 'Interrupted to take your new message.' }); } // a stop says what it ended itself
+        if (stopped && steer) { if (!gotResult && !p.handoff) this.emitEv(sid, { k: 'notice', text: 'Interrupted to take your new message.' }); } // a stop says what it ended itself
         else if (errored && !limitish && life.killedOutside(code, gotResult, errBuf)) {
           if (await this.afterKill(s, account, prompt, opts, resolve)) return;
         }
@@ -523,7 +531,7 @@ class Runner extends EventEmitter {
         this.noteTurnEnd(s, stopped, errored);
         const next = (!stopped || steer) ? this.takeNext(s) : null;
         if (!this.procs.has(sid)) this.setStatus(s, errored ? 'error' : 'idle');
-        if (next) this.send(sid, next.prompt, Object.assign({}, next.opts, { silentUser: false }));
+        if (next) this.send(sid, next.prompt, Object.assign({}, next.opts, { silentUser: false, handoff: !!p.handoff }));
         else {
           this.emit('turn-done', sid, { ok, text: resultText });
           if (!stopped && !errored) this.redelegate(s);
@@ -616,6 +624,20 @@ class Runner extends EventEmitter {
   cut(s) {
     const p = this.procs.get(s.id); if (!p || !p.live || p.rest) return false;
     return p.push(JSON.stringify({ type: 'control_request', request_id: 'b-' + store.uid(), request: { subtype: 'background_tasks' } }) + '\n');
+  }
+
+  // A working turn whose input is closed would leave your messages unread for as long as it goes on (2026-12-25: a chat
+  // retried one command for 20 minutes). Between two steps, when nothing of it is running, it is carried on in a new
+  // process that gets them. A background command left over holds this back for 5 minutes, subagents for as long as they work.
+  handOff(s, p) {
+    if (p.handoff || p.spent || p.rest || this.procs.get(s.id) !== p || !(p.child || (p.meta && p.meta.live)) || this.isLive(s.id)) return false;
+    const waiting = (s.queue || []).filter((x) => live.midTurn(x)); if (!waiting.length) return false;
+    const bg = p.bg || [];
+    if (bg.some((t) => t.task_type !== 'local_bash')) return false;
+    if (bg.length && Date.now() - Math.min(...waiting.map((x) => x.at || 0)) < 5 * 60e3) return false;
+    p.handoff = true;
+    this.emitEv(s.id, { k: 'notice', text: 'This reply could not take your message, so the chat carries on in a new one that reads it.' });
+    return this.steerNow(s.id);
   }
 
   // ---- messages for a chat that is working (live.js) ----

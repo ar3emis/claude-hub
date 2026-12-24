@@ -1674,7 +1674,7 @@ function renderQueue() {
   const follow = FOLLOW.on;
   if (!host) { host = el('<div id="pend" class="col"></div>'); t.appendChild(host); }
   PEND.sig = sig;
-  const when = (x) => s.mirror ? 'goes in when that chat finishes its current step' : !busy ? 'goes in with your next message or Continue' : x.sent ? 'sent, Claude reads it after the current step' : s.noInput ? 'this reply can no longer take messages: it goes in the moment it ends' : 'goes in when this reply finishes';
+  const when = (x) => s.mirror ? 'goes in when that chat finishes its current step' : !busy ? 'goes in with your next message or Continue' : x.sent ? 'sent, Claude reads it after the current step' : s.noInput ? 'it goes in as soon as the current step ends' : 'goes in when this reply finishes';
   // No button where it could not do anything: already sent at once, or a reply that takes no more messages.
   const nowBtn = (x) => (x.sent && x.cut) || s.noInput ? '' : `<button data-op="now" title="Send now: Claude reads it beside the running work, which is not stopped">${ic('arrowUp', 13, 2.4)}Send now</button>`;
   const who = Object.entries(auto.reduce((m, x) => { m[x.from] = (m[x.from] || 0) + 1; return m; }, {})).map(([k, n]) => (n > 1 ? `${k} ${n}` : k)).join(' · ');
@@ -1690,7 +1690,7 @@ async function pendClick(b) {
   const sid = cur, op = b.dataset.op, row = b.closest('[data-q]'); if (!op) return;
   const r = await hub.sessionQueue(sid, op, row ? row.dataset.q : '');
   if (r === 'sent') toast('Sent: Claude reads it as soon as the current step lets it.');
-  if (r === 'later') toast('This reply can no longer take messages: it goes in the moment it ends.');
+  if (r === 'later') toast('It goes in as soon as the current step ends.');
   if (op === 'edit' && typeof r === 'string') { putBack(sid, r, $('input').value); $('input').focus(); }
   await refreshState();
 }
