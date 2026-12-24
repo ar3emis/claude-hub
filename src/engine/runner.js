@@ -195,7 +195,7 @@ class Runner extends EventEmitter {
     if (s.recovering && opts.auto && !opts.recovery) return { error: 'restart recovery pending' };
     if (opts.recovery && (!s.recovering || s.paused || s.userStopped || s.archived)) return { error: 'recovery cancelled' };
     if (!opts.auto) delete s.recovering;
-    if (!opts.auto) { delete s.fallback; delete s.filtered; s.userStopped = false; s.autoRun = 0; s.idleWakes = 0; s.reopens = 0; delete s.wakeStop; delete s.redo; s.paused = false; delete s.pausedAt; } // the user wrote: auto-continue may resume after this turn
+    if (!opts.auto) { delete s.fallback; delete s.filtered; s.userStopped = false; s.autoRun = 0; s.idleWakes = 0; s.reopens = 0; delete s.wakeStop; delete s.redo; delete s.peerSends; s.paused = false; delete s.pausedAt; } // the user wrote: auto-continue may resume after this turn
     if (s.mirror) { // replying to a live view: the chat continues here from now on
       const now = opts.now && s.cliSessionId;
       if (!now && (s.status === 'running' || !s.cliSessionId)) { // still mid-step elsewhere: it goes in the moment that step ends
@@ -346,15 +346,17 @@ class Runner extends EventEmitter {
       allow.push('mcp__hub__agent_status', 'mcp__hub__agent_send');
       allow.push('mcp__hub__schedule_task', 'mcp__hub__list_schedules', 'mcp__hub__cancel_schedule');
       allow.push('mcp__hub__generate_image');
+      if (s.role !== 'manager') { allow.push('mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send'); sys += '\n\n' + require('./peers').prompt(s); }
       sys = sys + '\n\n' + require('./scheduler').promptNote();
       if (s.role === 'manager') { servers.hub.env.HUB_ROLE = 'manager'; allow.push('mcp__hub'); }
       const sec = require('./section').prompt(s);
-      if (sec) { servers.hub.env.HUB_SECTION = '1'; allow.push('mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send', 'mcp__hub__chat_set'); sys += '\n\n' + sec; }
+      if (sec) { servers.hub.env.HUB_SECTION = '1'; allow.push('mcp__hub__chat_set'); sys += '\n\n' + sec; }
     }
     else if (this.bridge && s.kind !== 'subagent') { // task chats: only the picture tool
       const script = path.join(__dirname, '..', 'mcp', 'hub-mcp.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
       servers.hub = { type: 'stdio', command: this.hosting ? require('./hosted').EXE : process.execPath, args: [this.hosting ? require('./hosted').MCP : script], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(this.bridge.port), HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_TOKEN: this.bridge.token, HUB_PARENT: sid, HUB_ROLE: 'task' } };
-      allow.push('mcp__hub__generate_image');
+      allow.push('mcp__hub__generate_image', 'mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send');
+      sys = (sys ? sys + '\n\n' : '') + require('./peers').prompt(s);
     }
     if (!LOCALRUN) { const L = require('./manager').lessonsPrompt(); if (L && s.role !== 'manager') sys = (sys ? sys + '\n\n' : '') + L; } // the user's standing corrections, for every chat
     const toolNote = tools.describe(Object.keys(servers).filter((n) => n !== 'hub'));

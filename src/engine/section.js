@@ -65,5 +65,5 @@ async function op(runner, me, name, a) {
   }
   return { error: 'unknown op ' + name };
 }
-const prompt = (me) => { const sec = sectionOf(me); return sec ? `The user lets this chat manage the chats of the section "${sec.name}" in Claude Hub: mcp__hub__chat_list, chat_read, chat_send (write to a chat, which also starts an idle one) and chat_set (model, effort, archive). Continue the existing chats instead of starting new ones, only a few at a time, and never one the user stopped or paused.` : ''; };
+const prompt = (me) => { const sec = sectionOf(me); return sec ? `The user lets this chat manage the chats of the section "${sec.name}" in Claude Hub: mcp__hub__chat_list, chat_read, chat_send (write to a chat, which also starts an idle one) and, for that section only, chat_set (model, effort, archive). Continue the existing chats instead of starting new ones, only a few at a time, and never one the user stopped or paused.` : ''; };
 module.exports = { op, prompt, sectionOf };

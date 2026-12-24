@@ -64,12 +64,16 @@ const MTOOLS = [
 ];
 // A chat the user lets manage one section of the chat list (HUB_SECTION; the Hub checks the right on every call).
 const CHAT = { type: 'string', description: 'Chat id from chat_list, or its exact title.' };
-const CTOOLS = process.env.HUB_SECTION && !ROLE ? [
-  { name: 'chat_list', op: 'list', description: 'List the chats of the section this chat may manage: id, title, status, model, effort, idle time, whether the user stopped it, and how many run now.', inputSchema: S({ archived: { type: 'boolean', description: 'true = archived chats too.' } }) },
-  { name: 'chat_read', op: 'read', description: 'Read the latest events of one chat of the section (messages, tool calls, results).', inputSchema: S({ chat: CHAT, events: { type: 'number', description: 'How many recent events (default 30, max 200).' } }, ['chat']) },
-  { name: 'chat_send', op: 'send', description: 'Write to a chat of the section. An idle chat starts working at once; a running one reads it after its current step. Answers at once and does not wait for the work. Refused for a chat the user stopped or paused.', inputSchema: S({ chat: CHAT, text: { type: 'string', description: 'The instruction, complete and concrete.' } }, ['chat', 'text']) },
-  { name: 'chat_set', op: 'set', description: 'Change a chat of the section: its model, its effort, or put it in the Archive (nothing is deleted; archived false takes it out again).', inputSchema: S({ chat: CHAT, model: { type: 'string', enum: ['auto', 'haiku', 'sonnet', 'opus', 'fable'] }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }, archived: { type: 'boolean' } }, ['chat']) },
-] : [];
+// Every chat can find, read and write to every other one (peers.js); chat_set only for a chat that manages a section.
+const RO = { readOnlyHint: true }; // several in one message run side by side
+const CTOOLS = ROLE === 'manager' ? [] : [
+  { name: 'chat_list', op: 'list', annotations: RO, description: 'List other chats of Claude Hub: id, title, section, status, model, folder, idle time. By default the chats of your own section.', inputSchema: S({ section: { type: 'string', description: '"mine" (default), "all", or a section name.' }, search: { type: 'string', description: 'Part of a title; also finds task chats, subagents and forks.' }, tasks: { type: 'boolean', description: 'true = task chats and subagents too.' }, archived: { type: 'boolean', description: 'true = archived chats too.' } }) },
+  { name: 'chat_read', op: 'read', annotations: RO, description: 'Read the latest events of any other chat (messages, tool calls, results).', inputSchema: S({ chat: CHAT, events: { type: 'number', description: 'How many recent events (default 30, max 200).' } }, ['chat']) },
+  { name: 'chat_send', op: 'send', annotations: RO, description: 'Write to any other chat, subagent or fork. An idle one starts working at once; a running one reads it after its current step. It does not see this conversation, so write what it needs. Refused for a chat the user stopped or paused.', inputSchema: S({ chat: CHAT, text: { type: 'string', description: 'The message, complete and concrete.' }, wait: { type: 'boolean', description: 'true = wait until it has finished and return its answer.' } }, ['chat', 'text']) },
+].concat(process.env.HUB_SECTION ? [
+  { name: 'chat_set', op: 'set', description: 'Change a chat of the section you manage: its model, its effort, or put it in the Archive (nothing is deleted; archived false takes it out again).', inputSchema: S({ chat: CHAT, model: { type: 'string', enum: ['auto', 'haiku', 'sonnet', 'opus', 'fable'] }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }, archived: { type: 'boolean' } }, ['chat']) },
+] : []);
+const PEERS = CTOOLS.map(({ op, ...t }) => t);
 function mcall(op, args) {
   return new Promise((resolve) => {
     const body = JSON.stringify({ parent: PARENT, op, args });
@@ -162,7 +166,7 @@ async function answer(m) {
   const { id, method, params } = m;
   if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'claude-hub', version: '1.0.0' } } });
   if (method === 'tools/call') await hubUp();
-  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...CTOOLS.map(({ op, ...t }) => t)] } });
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE, ...PEERS] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...PEERS] } });
   if (method === 'tools/call' && params && STOOLS.some((t) => t.name === params.name)) {
     const a = params.arguments || {}; if (params.name === 'schedule_task' && a.target === 'new_chat') a.target = 'new';
     const r = await scall(STOOLS.find((t) => t.name === params.name).op, a);
@@ -183,7 +187,7 @@ async function answer(m) {
     return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!(r.error || r.ok === false) } });
   }
   if (method === 'tools/call' && params && CTOOLS.some((t) => t.name === params.name)) {
-    const r = await post('/section', { parent: PARENT, op: CTOOLS.find((t) => t.name === params.name).op, args: params.arguments || {} });
+    const r = await post('/peers', { parent: PARENT, op: CTOOLS.find((t) => t.name === params.name).op, args: params.arguments || {} });
     return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });
   }
   if (method === 'tools/call' && ROLE === 'manager' && params && MTOOLS.some((t) => t.name === params.name)) {

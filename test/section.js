@@ -32,9 +32,9 @@ const bad = (r, re) => assert.ok(r.error && re.test(r.error), JSON.stringify(r))
   const b = await require('../src/engine/bridge').start(runner);
   const mcp = (parent, on, msg) => new Promise((res) => { const c = cp.spawn(process.execPath, [path.join(__dirname, '..', 'src', 'mcp', 'hub-mcp.js')], { env: Object.assign({}, process.env, { HUB_PORT: String(b.port), HUB_TOKEN: b.token, HUB_PARENT: parent, HUB_ROLE: '', HUB_SECTION: on }), windowsHide: true }); let o = ''; c.stdout.on('data', (d) => { o += d; if (o.includes('\n')) { c.kill(); res(JSON.parse(o).result); } }); c.stdin.write(JSON.stringify(Object.assign({ jsonrpc: '2.0', id: 1 }, msg)) + '\n'); });
   const names = async (on) => (await mcp(me.id, on, { method: 'tools/list' })).tools.map((t) => t.name).filter((n) => /^chat_/.test(n));
-  assert.deepStrictEqual(await names(''), []); assert.deepStrictEqual(await names('1'), ['chat_list', 'chat_read', 'chat_send', 'chat_set']);
-  const call = { method: 'tools/call', params: { name: 'chat_list', arguments: {} } };
-  assert.ok(/"section": "One"/.test((await mcp(me.id, '1', call)).content[0].text)); assert.ok((await mcp(out.id, '1', call)).isError);
+  assert.deepStrictEqual(await names(''), ['chat_list', 'chat_read', 'chat_send']); assert.deepStrictEqual(await names('1'), ['chat_list', 'chat_read', 'chat_send', 'chat_set']);
+  const call = { method: 'tools/call', params: { name: 'chat_set', arguments: { chat: a.id, model: 'haiku' } } };
+  assert.ok(!(await mcp(me.id, '1', call)).isError); assert.ok((await mcp(out.id, '1', call)).isError, 'only the managing chat changes others');
   me.role = 'x'; bad(await op('list'), /may not manage/);
   console.log('SECTION OK'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
