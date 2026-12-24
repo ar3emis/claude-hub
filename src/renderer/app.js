@@ -472,7 +472,7 @@ function shortAge(ts) {
 }
 function sessRow(s, depth, kd, dup) {
   const a = acct(s.accountId);
-  const kind = TWIN[s.id] ? '<span class="kindtag" title="An older chat with the same name">earlier</span>' : s.kind === 'swarm' ? '<span class="kindtag">split</span>' : s.kind === 'subagent' || (s.role === 'github' && depth) ? '<span class="kindtag">agent</span>' : s.kind === 'delegate' ? '<span class="kindtag">task</span>' : '';
+  const kind = TWIN[s.id] ? '<span class="kindtag" title="An older chat with the same name">earlier</span>' : s.kind === 'swarm' ? '<span class="kindtag">split</span>' : s.kind === 'subagent' || s.toolUseId || (s.role === 'github' && depth) ? '<span class="kindtag">agent</span>' : s.kind === 'delegate' ? '<span class="kindtag">task</span>' : '';
   const model = s.model ? tierName(s.model) : '';
   const age = s.status === 'running' ? '' : shortAge(s.updatedAt || s.createdAt);
   const drag = !depth && !dup && s.kind !== 'subagent' ? ' draggable="true"' : '';
@@ -938,15 +938,15 @@ function syncControls() {
   $('title').disabled = !s;
   const a = s && acct(s.accountId);
   const bits = s ? [a ? `<span class="dotc" style="background:${a.color}"></span>${esc(a.label)}` : 'Auto account', s.model ? esc(tierName(s.model)) : '', s.turns ? `${s.turns} turn${s.turns > 1 ? 's' : ''}` : '', s.tokens ? `${fmtTok(s.tokens)} tokens` : '', s.ctx ? `<span class="ctx${s.ctx / ctxMax(s) >= 0.85 ? ' hot' : ''}" title="How full this chat's memory is: ${fmtTok(s.ctx)} of ${fmtTok(ctxMax(s))} tokens. Near 100% Claude compacts older messages.">context ${Math.round((s.ctx / ctxMax(s)) * 100)}%</span>` : '', s.projectId && S.projects.find((p) => p.id === s.projectId) ? esc(S.projects.find((p) => p.id === s.projectId).name) : ''].filter(Boolean) : [];
-  if (s && s.kind === 'subagent' && sess(s.parentId)) bits.unshift(`<button class="sub-back" data-back="${s.parentId}" title="Back to the chat that called this subagent">← ${esc(sess(s.parentId).title)}</button>`);
+  if (s && (s.kind === 'subagent' || s.toolUseId) && sess(s.parentId)) bits.unshift(`<button class="sub-back" data-back="${s.parentId}" title="Back to the chat that called this subagent">← ${esc(sess(s.parentId).title)}</button>`);
   $('sub').innerHTML = bits.join('<span>·</span>');
   const mir = s && s.mirror;
   const running = !!(s && s.status === 'running' && s.kind !== 'subagent' && !mir);
   $('btnStop').classList.toggle('on', running);
   const sub = !!(s && s.kind === 'subagent');
   const watchOnly = !!(mir && (mir.live || !mir.found));
-  $('input').disabled = sub;
-  $('input').placeholder = watchOnly ? (mir.found ? (s.status === 'running' ? 'Reply to this chat: Enter replies right away on a branch · Ctrl+Enter waits until its current step ends…' : 'Reply to this chat: it continues here…') : 'Reply: it goes in as soon as this chat shows up…') : mir ? 'That chat has stopped. Reply to continue it here…' : sub ? `Subagent of “${(sess(s.parentId) || {}).title || 'its parent'}”. It reports back there; reply in that chat.` : !s ? 'How can I help you today?' : running ? 'Enter steers it now · Ctrl+Enter queues for after this reply…' : 'Reply…';
+  $('input').disabled = false;
+  $('input').placeholder = watchOnly ? (mir.found ? (s.status === 'running' ? 'Reply to this chat: Enter replies right away on a branch · Ctrl+Enter waits until its current step ends…' : 'Reply to this chat: it continues here…') : 'Reply: it goes in as soon as this chat shows up…') : mir ? 'That chat has stopped. Reply to continue it here…' : sub ? (s.status === 'running' ? 'Write to this subagent while it works · Ctrl+Enter waits until it is done…' : 'Reply to this subagent…') : !s ? 'How can I help you today?' : running ? 'Enter steers it now · Ctrl+Enter queues for after this reply…' : 'Reply…';
   const selA = $('selAcct'), av = selA.value;
   selA.innerHTML = '<option value="auto">Auto account</option>' + byQuota(S.accounts).map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('');
   if (s) { selA.value = s.accountMode || 'auto'; $('selModel').value = s.modelMode || 'auto'; $('selPerm').value = s.permission || 'auto'; setEffort(s.effort); setUltra(!!s.ultracode); } else selA.value = selA.dataset.draft && acct(av) ? av : 'auto'; // a new chat starts on Auto, not on the last viewed chat's account
@@ -969,7 +969,7 @@ function syncControls() {
   $('osNotify').checked = !!(S.settings && S.settings.osNotify);
   $('openAtLogin').checked = !(S.settings && S.settings.openAtLogin === false);
   // Continue: only when something is left to do (stopped, interrupted, failed, paused or asking you). A finished chat has none.
-  const canCont = !!(s && s.started && (s.needsGo || (s.queue || []).length || s.status === 'error' || s.status === 'failed' || mir) && !running && s.status !== 'running' && !sub && !(mir && mir.live) && true);
+  const canCont = !!(s && (s.started || sub) && (sub ? (s.queue || []).length : s.needsGo || (s.queue || []).length || s.status === 'error' || s.status === 'failed' || mir) && !running && s.status !== 'running' && !(mir && mir.live) && true);
   $('contBar').hidden = !canCont;
   if (canCont) $('btnCont').innerHTML = ic('play', 12) + (s.status === 'failed' ? 'Continue (retry)' : 'Continue');
   renderQueue();
@@ -1397,7 +1397,7 @@ $('transcript').addEventListener('click', async (e) => {
   const cp = e.target.closest('.copy');
   if (cp) { const code = cp.closest('.codeblk').querySelector('code').innerText; navigator.clipboard.writeText(code).then(() => { cp.lastChild.textContent = 'Copied'; setTimeout(() => (cp.lastChild.textContent = 'Copy'), 1400); }); return; }
   const c = e.target.closest('.subcard'); if (!c) return;
-  const kids = S.sessions.filter((x) => x.parentId === cur && x.kind === 'delegate');
+  const kids = S.sessions.filter((x) => x.parentId === cur && x.kind === 'delegate' && !x.toolUseId);
   if (!c.dataset.tool) { // a delegated task: the chat with its name that was started for this card
     const name = (x) => String(x || '').replace(/\s+/g, ' ').slice(0, 70), t = +c.dataset.t || 0, err = c.dataset.err;
     const same = kids.filter((x) => name(x.title) === name(c.dataset.title)).sort((a, b) => a.createdAt - b.createdAt);
@@ -1537,7 +1537,6 @@ async function submitKey(key, mode = 'now') {
   if ((MIC.on || MIC.finishing) && MIC.key === key) { const again = MIC.sendAfter && MIC.finishing; MIC.sendAfter = true; if (MIC.on) micFinish(); else hub.voiceFinish(); $('voiceText').textContent = 'Sending in a moment…'; if (again) hub.voiceFinish(); return; }
   if (!text || sending) return;
   const s = key === 'new' ? null : sess(key);
-  if (s && s.kind === 'subagent') return;
   sending = true;
   try {
     setComposer(key, ''); if (att.length) { delete ATT[key]; renderAtt(); }
@@ -1628,7 +1627,7 @@ async function updateRoute() {
   const chip = $('routechip');
   if ($('swarmOn').checked) { chip.innerHTML = '<b>Split across accounts</b> · a planner divides the goal, workers run in parallel, an integrator merges'; return; }
   const s = sess(cur);
-  if (s && s.kind === 'subagent') { chip.textContent = ''; return; }
+  if (s && s.kind === 'subagent' && s.status === 'running') { chip.textContent = ''; return; }
   const text = $('input').value.trim();
   const r = await hub.routePreview(text || 'hello', cur, $('selAcct').value, $('selModel').value);
   if (!r || r.error) { chip.textContent = S.accounts.some((a) => a.signedIn) ? '' : 'Sign in to an account to start.'; return; }

@@ -50,4 +50,24 @@ function fromParent(parentEvents, toolUseId) {
   if (res) out.push({ k: 'text', text: res.text, t: res.t });
   return out;
 }
-module.exports = { find, events, fromParent };
+// A finished subagent becomes a conversation of its own: its transcript, saved beside its caller's as a normal session.
+function adopt(file, configDir, newId) {
+  const out = fs.readFileSync(file, 'utf8').split('\n').map((l) => {
+    let j; try { j = JSON.parse(l); } catch { return ''; }
+    j.isSidechain = false; j.sessionId = newId; delete j.agentId;
+    return JSON.stringify(j);
+  }).filter(Boolean);
+  if (!out.length) return false;
+  const dir = path.join(configDir, 'projects', path.basename(path.resolve(file, '..', '..', '..'))); // <project>/<session>/subagents/agent-x.jsonl
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, newId + '.jsonl'), out.join('\n') + '\n');
+  return true;
+}
+// Without a transcript: what this chat shows, as text for a new conversation.
+function retell(evs) {
+  const t = evs.filter((e) => ['user', 'text', 'result', 'tool'].includes(e.k)).map((e) => e.k === 'tool' ? `[used ${e.name}: ${JSON.stringify(e.input || {}).slice(0, 300)}]` : `${e.k === 'user' ? 'Task' : 'You'}: ${e.text || ''}`).join('\n\n');
+  return t.length > 60000 ? t.slice(0, 10000) + '\n\n[…]\n\n' + t.slice(-50000) : t;
+}
+const note = (parent) => `[Claude Hub: until now you worked as a subagent of the chat "${parent}" and reported back there. The user has opened your chat and writes to you directly from here on. Your earlier work is in this conversation; limits from that task (such as read-only) stay in force unless the user lifts them. Answer the user, not the chat that called you.]\n\n`;
+const relay = (s, text) => `The user wrote this to your running subagent "${s.title}" (agent id ${s.agentId}), in its own chat. Pass it on now, word for word, with the SendMessage tool (to: "${s.agentId}"), then carry on with your own work. Do not do it yourself.\n\n---\n${text}`;
+module.exports = { find, events, fromParent, adopt, retell, note, relay };

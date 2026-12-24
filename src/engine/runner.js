@@ -191,6 +191,7 @@ class Runner extends EventEmitter {
   async send(sid, prompt, opts = {}) {
     const s = store.session(sid);
     if (!s) throw new Error('no such session');
+    if (s.kind === 'subagent') { const r = this.toSubagent(s, prompt, opts); if (r) return r; }
     if (s.recovering && opts.auto && !opts.recovery) return { error: 'restart recovery pending' };
     if (opts.recovery && (!s.recovering || s.paused || s.userStopped || s.archived)) return { error: 'recovery cancelled' };
     if (!opts.auto) delete s.recovering;
@@ -240,12 +241,49 @@ class Runner extends EventEmitter {
       try { await loc.ensureAlias(); }
       catch (e) { this.emitEv(sid, { k: 'error', text: `No account has quota left and the local model is not ready: ${e.message}` }); return { error: 'local model not ready' }; }
     } else if (r.move) await this.moveTo(sid, r.account.id, r.moveWhy || 'auto-failover', true);
-    if (!r.local) { s.accountId = r.account.id; s.lastTier = r.baseTier || r.tier; prompt = loc.noteFor(s) + require('./providers').noteFor(s) + prompt; } // a local turn keeps the chat's own account and tier
+    if (!r.local) { s.accountId = r.account.id; s.lastTier = r.baseTier || r.tier; prompt = loc.noteFor(s) + require('./providers').noteFor(s) + prompt; }
+    if (s.adoptNote) { prompt = s.adoptNote + prompt; delete s.adoptNote; } // a local turn keeps the chat's own account and tier
     s.model = r.model;
     s.turnBy = opts.by || (opts.auto ? 'Claude Hub (automatic)' : 'you'); // shown in Running: who started this turn
     this.emitEv(sid, { k: 'route', tier: r.tier, model: r.model, account: r.account.label, accountId: r.account.id, color: r.account.color, reasons: r.reasons, low: !!r.lowHeadroom });
     if (opts.recovery && (!s.recovering || s.paused || s.userStopped || s.archived || this.procs.has(sid) || this.quitting)) return { error: 'recovery cancelled' };
     return this.spawnTurn(s, r.account, prompt, r, opts);
+  }
+
+  // Writing to a subagent. While it works, its caller hands the message over (Enter) or it waits here until the work is
+  // done. A finished one becomes a chat of its own that remembers its work; send() then goes on as for any chat.
+  toSubagent(s, prompt, opts) {
+    const owner = store.session(this.ownerOf(s.id));
+    if (s.status === 'running' && owner && this.procs.has(owner.id)) {
+      if (opts.now && s.agentId && s.parentId === owner.id && this.isLive(owner.id) && !/^\s*\//.test(prompt)) {
+        this.emitEv(s.id, { k: 'user', text: prompt });
+        this.emitEv(s.id, { k: 'notice', text: `Handed over through “${owner.title}”: this subagent reads it after its current step.` });
+        this.send(owner.id, require('./subchats').relay(s, prompt), { by: 'you' }).catch(() => {});
+        return { relayed: true };
+      }
+      this.enqueue(s, prompt, opts); store.save(true); this.emit('state');
+      return { queued: true };
+    }
+    this.adoptSub(s, owner);
+    return null;
+  }
+  adoptSub(s, owner) {
+    const subs = require('./subchats'), p = store.session(s.parentId) || owner || {}, o = owner || p;
+    const signed = store.account(s.accountId) || store.account(o.accountId) || store.state.accounts[0];
+    const roots = [...new Set([path.join(require('os').homedir(), '.claude'), ...store.state.accounts.map((a) => a.configDir)].filter(Boolean))];
+    const id = store.uid(); let kept = false;
+    try { const file = subs.find(roots, [o.cliSessionId, o.desktopId, o.localCli].filter(Boolean), s.toolUseId); kept = !!(file && signed && subs.adopt(file, signed.configDir, id)); } catch {}
+    s.adoptNote = subs.note(p.title || 'another chat') + (kept ? '' : 'What you did there:\n\n' + subs.retell(store.readEvents(s.id, 1e9)) + '\n\n---\n\n');
+    if (signed) s.accountId = signed.id;
+    s.kind = 'delegate'; s.status = 'idle'; s.started = kept; s.cliSessionId = kept ? id : null; delete s.fromDisk; // a chat under its caller, like a delegated task
+    this.touch(s);
+  }
+  // Its work is done: what was written to it meanwhile goes in now.
+  drainSub(cid) {
+    setTimeout(() => {
+      const c = store.session(cid); if (!c || c.kind !== 'subagent' || c.status === 'running' || this.quitting) return;
+      const next = this.takeNext(c); if (next) this.send(cid, next.prompt, Object.assign({}, next.opts, { silentUser: false })).catch(() => {});
+    }, this.subWait == null ? 1500 : this.subWait); // its last lines are being saved
   }
 
   spawnTurn(s, account, prompt, r, opts) {
@@ -428,7 +466,7 @@ class Runner extends EventEmitter {
         s.lastResultError = false;
         if (!errored && !stopped) { delete s.fallback; delete s.filtered; }
         // Subagents still marked running when their parent's turn ended are finished one way or another.
-        for (const cid of Object.values(this.subOf)) { const c = store.session(cid); if (c && c.status === 'running' && this.ownerOf(cid) === sid) this.setStatus(c, stopped ? 'idle' : 'idle'); }
+        for (const cid of Object.values(this.subOf)) { const c = store.session(cid); if (c && c.kind === 'subagent' && c.status === 'running' && this.ownerOf(cid) === sid) { this.setStatus(c, 'idle'); if (!stopped || steer) this.drainSub(cid); } }
         if (!errored && !stopped && !s.autoTitled && !LOCALRUN) this.autoTitle(s, prompt, resultText).catch(() => {});
         if (LOCALRUN) {
           if (errored && /No conversation found with session ID/i.test(resultText + '\n' + errBuf)) s.localCli = null;
@@ -481,7 +519,7 @@ class Runner extends EventEmitter {
     if (pause) s.pausedAt = Date.now(); else delete s.pausedAt;
     if (p) s.stopRequested = true;
     s.stopping = Date.now(); store.save(); this.emit('state');
-    const kids = store.state.sessions.filter((c) => c.parentId === sid && c.kind !== 'subagent' && (this.procs.has(c.id) || pt.has('hub:' + c.id)));
+    const kids = store.state.sessions.filter((c) => c.parentId === sid && c.kind !== 'subagent' && !c.toolUseId && (this.procs.has(c.id) || pt.has('hub:' + c.id)));
     await Promise.all(kids.map((c) => this.stop(c.id, { pause, by: `its parent chat being ${pause ? 'paused' : 'stopped'}` }).catch(() => null)));
     if (p && !pt.keys.has('hub:' + sid)) pt.track('hub:' + sid, p.pid, { sid });
     let r;
@@ -793,6 +831,7 @@ class Runner extends EventEmitter {
   // On start: continue every session whose turn was cut off by a restart, update or crash.
   // Staggered so multiple sessions don't collide on startup, with automatic retries instead of swallowing errors.
   resumeInterrupted() {
+    for (const s of store.state.sessions) if (s.kind === 'subagent' && s.accountMode === s.accountId) s.accountMode = (store.session(s.parentId) || {}).accountMode || 'auto'; // they were tied to one account while nobody could write to them
     const out = [];
     const RETRIES = [10000, 25000, 60000];
     const tryResume = async (sid, cont, attempt = 0) => {
@@ -850,6 +889,7 @@ class Runner extends EventEmitter {
       s.status = 'idle';
       if (!resumable) { // subagents / swarm pieces belong to a parent turn, which redoes or re-delegates them
         this.emitEv(s.id, { k: 'notice', text: 'Interrupted when Claude Hub restarted. The parent session continues the work.' });
+        if (s.kind === 'subagent' && (s.queue || []).length) this.drainSub(s.id);
         continue;
       }
       s.recovering = true;
@@ -939,13 +979,14 @@ class Runner extends EventEmitter {
             t = String(t || '');
             const tr = m.tool_use_result || {};
             if (tr.transcriptDir && tr.taskId) { (s.flowDirs || (s.flowDirs = {}))[tr.taskId] = tr.transcriptDir; this.touch(s); }
-            if (tr.status === 'async_launched' && this.subOf[b.tool_use_id]) continue; // still working: closed by its task_notification
+            if (tr.status === 'async_launched' && this.subOf[b.tool_use_id]) { const cs = store.session(this.subOf[b.tool_use_id]); if (cs && tr.agentId) { cs.agentId = tr.agentId; this.touch(cs); } continue; } // still working: closed by its task_notification
             this.routeEv(sid, { k: 'toolres', id: b.tool_use_id, text: t.slice(0, 6000), isError: !!b.is_error, parent });
             const child = this.subOf[b.tool_use_id];
             if (child) { // a subagent finished: close out its own session view
               const cs = store.session(child);
+              if (cs && cs.kind !== 'subagent') continue; // you took it over: it has turns of its own
               this.emitEv(child, { k: 'result', ok: !b.is_error, text: t.slice(0, 6000) });
-              if (cs) { this.setStatus(cs, b.is_error ? 'error' : 'idle'); this.emit('turn-done', child, { ok: !b.is_error, text: t }); }
+              if (cs) { this.setStatus(cs, b.is_error ? 'error' : 'idle'); this.emit('turn-done', child, { ok: !b.is_error, text: t }); this.drainSub(child); }
             }
           }
         }
@@ -969,9 +1010,9 @@ class Runner extends EventEmitter {
   closeSub(sid, child, toolId, text, bad, parent) {
     this.routeEv(sid, { k: 'toolres', id: toolId, text: String(text).slice(0, 6000), isError: bad, parent });
     const cs = store.session(child);
-    if (!cs || cs.status !== 'running') return;
+    if (!cs || cs.kind !== 'subagent' || cs.status !== 'running') return;
     this.emitEv(child, { k: 'result', ok: !bad, text: String(text).slice(0, 6000) });
-    this.setStatus(cs, bad ? 'error' : 'idle'); this.emit('turn-done', child, { ok: !bad, text });
+    this.setStatus(cs, bad ? 'error' : 'idle'); this.emit('turn-done', child, { ok: !bad, text }); this.drainSub(child);
   }
 
   // ---------- subagents: each one Claude starts gets its own session in the sidebar ----------
@@ -980,7 +1021,7 @@ class Runner extends EventEmitter {
   subChat(sid, toolUseId) {
     const p = store.session(sid); if (!p || !toolUseId) return null;
     let child = store.state.sessions.find((x) => x.toolUseId === toolUseId);
-    if (child && !child.fromDisk) return { id: child.id };
+    if (child && (!child.fromDisk || child.kind !== 'subagent')) return { id: child.id };
     const subs = require('./subchats');
     const parentEvents = store.readEvents(p.id, 1e9);
     const call = parentEvents.find((e) => e.k === 'tool' && e.id === toolUseId);
@@ -1013,7 +1054,7 @@ class Runner extends EventEmitter {
     const owner = store.session(ownerSid) || s;
     const i = b.input || {};
     const child = this.createSession({ projectId: owner.projectId, title: String(i.description || i.subagent_type || 'Subagent').slice(0, 70), parentId: ownerSid, kind: 'subagent', permission: owner.permission, cwd: owner.cwd });
-    Object.assign(child, { accountId: account.id, accountMode: account.id, model: s.model, status: 'running', toolUseId: b.id, titleManual: true, agentType: i.subagent_type || '' });
+    Object.assign(child, { accountId: account.id, accountMode: owner.accountMode || 'auto', model: s.model, status: 'running', toolUseId: b.id, titleManual: true, agentType: i.subagent_type || '' });
     this.subOf[b.id] = child.id;
     this.emitEv(child.id, { k: 'user', text: String(i.prompt || '') });
     this.touch(child);
