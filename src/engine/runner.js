@@ -447,20 +447,22 @@ class Runner extends EventEmitter {
       // Work that goes on beside the reply: subagents, and commands moved to the background for a message of yours. The
       // input stays open while there is any, so what you write is answered at once, and the work is not ended.
       const beside = () => (p.bg || []).some((t) => t.task_type !== 'local_bash' || (p.moved && p.moved.has(t.task_id)));
-      const shut = () => { if (p.child && p.live) { p.live = false; p.stdin.end(); } };
+      const owed = () => (s.queue || []).some((x) => x.sent); // sent in, not read yet: a turn for it follows
+      const shut = (now) => { if (p.child && p.live && (now || !owed())) { p.live = false; p.stdin.end(); } };
+      const later = () => setTimeout(() => { if (this.procs.get(sid) === p && p.rest && !beside()) shut(true); }, this.restWait || 60000).unref();
       if (m.type === 'system') {
         if (m.subtype === 'init') p.rest = false;
         else if (m.subtype === 'task_updated' && m.patch && m.patch.is_backgrounded) (p.moved = p.moved || new Set()).add(m.task_id);
         else if (m.subtype === 'background_tasks_changed') {
           p.bg = m.tasks || [];
-          if (p.rest && !beside()) setTimeout(() => { if (this.procs.get(sid) === p && p.rest && !beside()) shut(); }, this.restWait || 60000).unref(); // normally a last reply follows and ends it
+          if (p.rest && !beside()) later(); // normally a last reply follows and ends it
         }
       }
       const res = this.onMessage(s, account, m);
       // Out of quota: end this process now. With subagents or background work it can stay open for hours, and the move
       // to another account only happens once it has ended (2026-12-23: chats sat "running" on a used-up account).
       if (m.type === 'result' && m.is_error && !LOCALRUN && (s.limitHit || SPENT_RE.test(m.result || ''))) this.endSpent(s, p, res);
-      if (m.type === 'result') { gotResult = true; resultText = res || ''; p.rest = true; if (m.is_error || !beside()) shut(); }
+      if (m.type === 'result') { gotResult = true; resultText = res || ''; p.rest = true; if (m.is_error) shut(true); else if (!beside()) { shut(); if (p.live && owed()) later(); } }
       else if (m.type === 'assistant') p.rest = false;
       else if (m.type === 'user' && m.isReplay && m.uuid) this.delivered(s, m.uuid, !p.rest);
     };
@@ -617,7 +619,9 @@ class Runner extends EventEmitter {
   }
 
   // ---- messages for a chat that is working (live.js) ----
-  isLive(sid) { const p = this.procs.get(sid); return !!(p && p.live); }
+  isLive(sid) { const p = this.procs.get(sid); return !!(p && p.live && !(p.open && !p.open())); }
+  // False only for a turn that is still working and can take no more messages: they go in when it ends.
+  takesInput(sid) { const p = this.procs.get(sid); return !p || !!p.rest || this.isLive(sid); }
   pushWaiting(s) {
     const p = this.procs.get(s.id); if (!p || !p.live) return;
     for (const x of s.queue || []) if (!x.sent && live.midTurn(x)) {
@@ -696,18 +700,18 @@ class Runner extends EventEmitter {
     const q = s.queue || []; const i = q.findIndex((x, k) => (x.id || 'q' + k) === qid); if (i < 0) return null;
     const [item] = q.splice(i, 1);
     const running = this.procs.get(sid);
-    if (op === 'now' && running && running.live && !/^\s*\//.test(item.prompt)) { // the same as Enter
+    if (op === 'now' && running && this.isLive(sid) && !/^\s*\//.test(item.prompt)) { // the same as Enter
       if (item.opts) delete item.opts.after; item.cut = true; q.unshift(item);
       if (!item.sent) this.pushWaiting(s);
       this.cut(s); require('./bridge').release(sid);
-      store.save(); this.emit('state'); return true;
+      store.save(); this.emit('state'); return 'sent';
     }
     if (item.sent && op !== 'now') { const p = this.procs.get(sid); if (p && p.live) p.push(live.cancel(item.id)); (this.taken = this.taken || new Map()).set(item.id, item); } // take it back from Claude too
     if (op === 'now') {
       q.unshift(item);
       if (!running) { q.shift(); this.send(sid, item.prompt, Object.assign({}, item.opts, { now: true })); }
       else if (running.rest) this.steerNow(sid);
-      else if (item.opts) delete item.opts.after; // it cannot take input: first in line when this reply finishes
+      else if (item.opts) { delete item.opts.after; store.save(); this.emit('state'); return 'later'; } // it cannot take input: first in line when this reply finishes
     }
     store.save(); this.emit('state');
     return op === 'edit' ? item.prompt : true;

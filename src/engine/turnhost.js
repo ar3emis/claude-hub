@@ -14,24 +14,28 @@ function done(code, why) {
   process.exit(0);
 }
 let spec; try { spec = JSON.parse(fs.readFileSync(f('spec.json'), 'utf8')); } catch (e) { done(-1, 'turn host: ' + e.message); }
-// Open input: the first message, then whatever Claude Hub adds to more.jsonl. It is closed when the answer is there and no
-// background work is left (at most 10 minutes later); "closed" tells the Hub that nothing more goes in.
+// Open input: the first message, then whatever Claude Hub adds to more.jsonl. It is closed when the answer is there, every
+// added message has been read and no background work is left (at most 10 minutes later); "closed" tells the Hub that
+// nothing more goes in. Closing while a message was unread left a working turn that took no further messages (2026-12-25).
 function feed(p) {
   p.stdin.on('error', () => {}); p.stdin.write(fs.readFileSync(f('in.txt')));
   let inAt = 0, outAt = 0, rest = '', bg = 0, restAt = 0;
+  const owed = new Set(); // added messages Claude has not repeated back yet
+  const sent = (text) => { for (const l of text.split('\n')) { let m; try { m = JSON.parse(l); } catch { continue; }
+    if (m.type === 'user' && m.uuid) owed.add(m.uuid); else if (m.request && m.request.subtype === 'cancel_async_message') owed.delete(m.request.message_uuid); } };
   const tail = (name, at) => { let fd; try { fd = fs.openSync(f(name), 'r'); } catch { return null; } try { const n = Math.min(fs.fstatSync(fd).size - at, 4 << 20); if (n <= 0) return null; const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, at); return b; } finally { fs.closeSync(fd); } };
   const t = setInterval(() => {
     try {
-      let b = tail('more.jsonl', inAt); if (b) { const i = b.lastIndexOf(10); if (i >= 0) { p.stdin.write(b.subarray(0, i + 1)); inAt += i + 1; } }
+      let b = tail('more.jsonl', inAt); if (b) { const i = b.lastIndexOf(10); if (i >= 0) { p.stdin.write(b.subarray(0, i + 1)); sent(b.toString('utf8', 0, i + 1)); inAt += i + 1; } }
       while ((b = tail('out.jsonl', outAt))) {
         outAt += b.length; const ls = (rest + b.toString('latin1')).split('\n'); rest = ls.pop();
         for (const l of ls) {
-          if (!/"type":"(result|assistant|system)"/.test(l.slice(0, 40)) && !l.includes('"type":"result"')) continue;
+          if (!/"type":"(result|assistant|system)"/.test(l.slice(0, 40)) && !l.includes('"type":"result"') && !l.includes('"isReplay":true')) continue;
           let m; try { m = JSON.parse(l); } catch { continue; }
-          if (m.type === 'result') restAt = Date.now(); else if (m.type === 'assistant') restAt = 0; else if (m.subtype === 'background_tasks_changed') bg = (m.tasks || []).length;
+          if (m.type === 'result') restAt = Date.now(); else if (m.type === 'assistant' || m.subtype === 'init') restAt = 0; else if (m.isReplay) owed.delete(m.uuid); else if (m.subtype === 'background_tasks_changed') bg = (m.tasks || []).length;
         }
       }
-      if (restAt && (!bg || Date.now() - restAt > 600e3)) { clearInterval(t); fs.writeFileSync(f('closed'), ''); p.stdin.end(); }
+      if (restAt && ((!bg && !owed.size) || Date.now() - restAt > 600e3)) { clearInterval(t); fs.writeFileSync(f('closed'), ''); p.stdin.end(); }
     } catch {}
   }, 200);
 }

@@ -442,7 +442,7 @@ async function stateNow(runner, quick) {
     const u = ue.find((x) => x.pid === h.pid);
     const elapsed = (now - new Date(h.since).getTime()) / 60e3;
     eta = Math.max(2, hold - elapsed);
-    unreal = { project: h.project, since: h.since, uePid: h.pid || null, ueMb: u ? u.mb : null, mode: h.mode, state: h.pid ? 'active' : 'starting', procs: ue.filter((x) => normProj(x.project) === normProj(h.project)).map((x) => ({ pid: x.pid, gui: x.gui, mb: x.mb })) };
+    unreal = { project: h.project, since: h.since, turnMin: h.turnMin || null, uePid: h.pid || null, ueMb: u ? u.mb : null, mode: h.mode, state: h.pid ? 'active' : 'starting', procs: ue.filter((x) => normProj(x.project) === normProj(h.project)).map((x) => ({ pid: x.pid, gui: x.gui, mb: x.mb })) };
     if (u) {
       unreal.ueBoot = u.boot || ''; unreal.ueStarted = u.started || h.since;
       const prev = CPU.get(u.pid); CPU.set(u.pid, { cpu: u.cpu, t: now });

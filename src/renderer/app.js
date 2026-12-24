@@ -1669,14 +1669,16 @@ function renderQueue() {
   if (!q.length || !t.querySelector(':scope > .col')) { if (host) host.remove(); PEND.sig = ''; return; }
   const mine = q.filter((x) => !x.from), auto = q.filter((x) => x.from), open = !!PEND.open[cur];
   const busy = s.status === 'running', sinceOf = (x) => { if (!x.at) return ''; const m = Math.floor((Date.now() - x.at) / 60e3); return `waiting since ${new Date(x.at).toDateString() === new Date().toDateString() ? '' : new Date(x.at).toLocaleDateString([], { weekday: 'short' }) + ' '}${clock(x.at)}${m >= 1 ? ` (${m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '')})` : ''}`; };
-  const sig = [cur, s.mirror ? 'm' : '', busy, Math.floor(Date.now() / 60e3), ...q.map((x) => x.sent), open ? 1 : 0, ...q.map((x) => x.id + ':' + (x.from || '') + ':' + (x.text || '').length)].join('|');
+  const sig = [cur, s.mirror ? 'm' : '', s.noInput ? 'n' : '', busy, Math.floor(Date.now() / 60e3), ...q.map((x) => x.sent), ...q.map((x) => x.cut ? 1 : 0), open ? 1 : 0, ...q.map((x) => x.id + ':' + (x.from || '') + ':' + (x.text || '').length)].join('|');
   if (host && sig === PEND.sig) return;
   const follow = FOLLOW.on;
   if (!host) { host = el('<div id="pend" class="col"></div>'); t.appendChild(host); }
   PEND.sig = sig;
-  const when = (x) => s.mirror ? 'goes in when that chat finishes its current step' : !busy ? 'goes in with your next message or Continue' : x.sent ? 'Claude reads it after the current step' : 'goes in when this reply finishes';
+  const when = (x) => s.mirror ? 'goes in when that chat finishes its current step' : !busy ? 'goes in with your next message or Continue' : x.sent ? 'sent, Claude reads it after the current step' : s.noInput ? 'this reply can no longer take messages: it goes in the moment it ends' : 'goes in when this reply finishes';
+  // No button where it could not do anything: already sent at once, or a reply that takes no more messages.
+  const nowBtn = (x) => (x.sent && x.cut) || s.noInput ? '' : `<button data-op="now" title="Send now: Claude reads it beside the running work, which is not stopped">${ic('arrowUp', 13, 2.4)}Send now</button>`;
   const who = Object.entries(auto.reduce((m, x) => { m[x.from] = (m[x.from] || 0) + 1; return m; }, {})).map(([k, n]) => (n > 1 ? `${k} ${n}` : k)).join(' · ');
-  host.innerHTML = mine.map((x, i) => `<div class="upend" data-q="${esc(x.id)}"><div class="bub"></div><div class="pacts"><span class="pw">${ic('clock', 12)}Not read yet${sinceOf(x) ? ', ' + sinceOf(x) : ''} · ${when(x)}</span><button data-op="now" title="Send now: interrupt the current reply and send this next">${ic('arrowUp', 13, 2.4)}Send now</button><button data-op="edit" title="Take it back into the box to edit">${ic('edit', 13)}Edit</button><button data-op="remove" class="x" title="Remove it: it is never sent">${ic('x', 13, 2.4)}</button></div></div>`).join('') +
+  host.innerHTML = mine.map((x, i) => `<div class="upend" data-q="${esc(x.id)}"><div class="bub"></div><div class="pacts"><span class="pw">${ic('clock', 12)}Not read yet${sinceOf(x) ? ', ' + sinceOf(x) : ''} · ${when(x)}</span>${nowBtn(x)}<button data-op="edit" title="Take it back into the box to edit">${ic('edit', 13)}Edit</button><button data-op="remove" class="x" title="Remove it: it is never sent">${ic('x', 13, 2.4)}</button></div></div>`).join('') +
     (auto.length ? `<div class="await${open ? ' open' : ''}"><button class="aw-h" title="Sent to this chat by the hub's helpers while it was busy. They go in together${mine.length ? ', after your own messages,' : ''} when the reply finishes. Nothing for you to do.">${ic('clock', 13)}<span>${auto.length} automatic message${auto.length > 1 ? 's' : ''} waiting</span><i>${esc(who)}</i>${ic('chevDown', 13)}</button>` +
       (open ? `<div class="aw-l">${auto.map((x) => `<div class="aw-i" data-q="${esc(x.id)}"><b>${esc(x.from)}</b><time>${x.at ? clock(x.at) : ''}</time><span class="aw-x"></span><button data-op="remove" class="x" title="Discard it: it is never sent">${ic('x', 12, 2.4)}</button></div>`).join('')}<div class="aw-f"><span>They go in as one message${mine.length ? ', after yours' : ''}.</span><button data-op="clearauto">Discard all</button></div></div>` : '') + '</div>' : '');
   host.querySelectorAll('.upend .bub').forEach((b, i) => { bubFill(b, mine[i].text, cur); });
@@ -1687,6 +1689,8 @@ async function pendClick(b) {
   if (b.classList.contains('aw-h')) { PEND.open[cur] = !PEND.open[cur]; renderQueue(); return; }
   const sid = cur, op = b.dataset.op, row = b.closest('[data-q]'); if (!op) return;
   const r = await hub.sessionQueue(sid, op, row ? row.dataset.q : '');
+  if (r === 'sent') toast('Sent: Claude reads it as soon as the current step lets it.');
+  if (r === 'later') toast('This reply can no longer take messages: it goes in the moment it ends.');
   if (op === 'edit' && typeof r === 'string') { putBack(sid, r, $('input').value); $('input').focus(); }
   await refreshState();
 }
@@ -2272,7 +2276,7 @@ function slNow(g, d) {
   else if (g.noUeMin != null && !g.ueOpen) note = g.noUeMin >= 10 ? 'Nothing is open for it any more; the next project gets Unreal now.' : `Nothing is open for it yet; the next project gets Unreal in ${slMin(Math.max(1, 10 - g.noUeMin))} if that stays so.`;
   else if (!busy && waitingOthers && g.state === 'active') note = 'Nothing is happening in it. It is saved and closed automatically if it stays idle while others wait.';
   else if (g.wd && g.wd.rendering && waitingOthers) note = 'It is rendering and stays open until that has ended.';
-  else if (waitingOthers && mins >= 60) note = `Its turn is over (${slMin(mins)}): new chats for it wait until the other projects have had theirs.`;
+  else if (waitingOthers && mins >= 60) note = `It has had Unreal for ${slMin(mins)} while other projects wait. ${g.turnMin ? 'It hands over after its current Unreal run and gets it back later to finish.' : 'It passes on when its Unreal work pauses or ends.'}`;
   const log = g.ueLog && g.ueLog.line ? `<div class="sln-log" title="${esc(g.ueLog.line)}">${slAgo(g.ueLog.at)} ago · ${esc(g.ueLog.line)}</div>` : '';
   return `<div class="sln${busy ? ' busy' : ''}"><div class="sln-h"><i></i><b title="${esc(g.project)}">${esc(g.name)}</b><span class="sln-f">${facts.filter(Boolean).join(' · ')}</span><button class="ib" data-g="pausegroup" data-o="${esc((g.chats[0] || {}).owner || '')}" title="Save and close it: frees GPU and memory. Its chats go back to the front of the queue, paused">${ic('pause', 12)}</button></div>${log}<div class="sln-c">${g.chats.map((x) => slChat(x, 'now')).join('')}</div>${note ? `<div class="sln-n">${note}</div>` : ''}</div>`;
 }

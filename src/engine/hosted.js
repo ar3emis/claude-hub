@@ -46,9 +46,10 @@ class HostedProc extends EventEmitter {
     this.state = () => ({});
     this.timer = setInterval(() => this.tick(), 120);
   }
+  open() { return !fs.existsSync(path.join(this.dir, 'closed')) && !fs.existsSync(path.join(this.dir, 'exit.json')); }
   // Adds to the open input of a running turn (turnhost.js passes it on). False = it takes nothing more.
   push(text) {
-    if (!this.live || this.closed || fs.existsSync(path.join(this.dir, 'closed')) || fs.existsSync(path.join(this.dir, 'exit.json'))) return false;
+    if (!this.live || this.closed || !this.open()) return false;
     try { fs.appendFileSync(path.join(this.dir, 'more.jsonl'), text); return true; } catch { return false; }
   }
   // Each output file is opened once and kept open. Opening them on every look blocked the whole app: with 30 chats writing,
