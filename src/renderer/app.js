@@ -1307,7 +1307,8 @@ function renderEvent(ev, sid) {
       const t = TOOLS[sid] && TOOLS[sid][ev.id];
       if (t && t.ask) { const ans = [...String(ev.text || '').matchAll(/"=\"([^"]*)\"/g)].map((m) => m[1]); const plan = t.d.dataset.kind === 'plan'; askDone(t.d, ev.isError ? (plan ? 'not approved' : 'dismissed') : plan ? 'approved' : 'answered', ans); break; }
       if (t && t.card) { t.d.classList.remove('pending'); t.d.classList.toggle('bad', !!ev.isError);
-        if (ev.isError) { const why = String(ev.text || '').replace(/^Delegation failed: /, '').replace(/\s+/g, ' ').trim(); t.d.dataset.err = why.slice(0, 400); t.d.querySelector('.sc-k').textContent = why.slice(0, 110); t.d.title = why.slice(0, 400); } // why, on the card itself const m = /ran on ([^,\]]+)/.exec(ev.text || ''); t.d.querySelector('.sc-s').textContent = ev.isError ? 'failed' : `done${m ? ' · ' + m[1] : ''}`; }
+        if (ev.isError) { const why = String(ev.text || '').replace(/^Delegation failed: /, '').replace(/\s+/g, ' ').trim(); t.d.dataset.err = why.slice(0, 400); t.d.querySelector('.sc-k').textContent = why.slice(0, 110); t.d.title = why.slice(0, 400); }
+        const m = /ran on ([^,\]]+)/.exec(ev.text || ''); t.d.querySelector('.sc-s').textContent = ev.isError ? 'failed' : `done${m ? ' · ' + m[1] : ''}`; }
       else if (t && t.plan) {}
       else if (t) {
         t.d.classList.remove('pending'); t.d.classList.add(ev.isError ? 'bad' : 'ok');
