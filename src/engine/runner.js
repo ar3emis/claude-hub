@@ -208,11 +208,17 @@ class Runner extends EventEmitter {
     }
     if (this.procs.has(sid) && this.procs.get(sid).spent) { this.enqueue(s, prompt, opts); store.save(true); this.emit('state'); return { queued: true }; } // goes on the next account in a moment
     if (this.procs.has(sid)) {
-      // Send now (Enter): steer. It goes first and the running turn is interrupted (keeps what it did so far); a turn
+      // Send now (Enter): steer. It goes first and the current step is cut short (the turn keeps what it did so far); a turn
       // that already answered and only lingers (background work, MCP servers closing) just ends.
-      if (this.isLive(sid) && !/^\s*\//.test(prompt)) { // goes in after the current step; nothing is stopped for it
-        this.enqueue(s, prompt, opts); this.pushWaiting(s); store.save(true); this.emit('state');
-        return { queued: true, live: true };
+      if (this.isLive(sid) && !/^\s*\//.test(prompt)) { // goes into the running process: after the current step, or at once (Enter)
+        const urgent = !!(opts.now && !opts.auto && !opts.from), held = urgent ? this.cannotCut(s) : null;
+        const item = this.enqueue(s, prompt, opts);
+        if (urgent && !held && !item.from) item.cut = true;
+        this.pushWaiting(s);
+        const cut = !!(item.cut && item.sent && this.cut(s));
+        if (held) this.emitEv(sid, { k: 'notice', text: `Claude reads it after the current step: ${held}.` });
+        store.save(true); this.emit('state');
+        return { queued: true, live: true, steered: cut };
       }
       if (opts.now) { this.enqueue(s, prompt, opts, true); store.save(); this.emit('state'); this.steerNow(sid); return { steered: true }; }
       this.enqueue(s, prompt, opts); // Queue (Ctrl+Enter): goes in when the current reply finishes
@@ -430,6 +436,7 @@ class Runner extends EventEmitter {
     const handle = (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
       if (p.spent && m.type === 'result') return; // background tasks reporting back to a turn that is over
+      if (m.type === 'result' && p.cut) { p.cut = false; if (m.is_error && m.subtype === 'error_during_execution') return; } // cut short for your message, which starts now: no error, and the input stays open
       const res = this.onMessage(s, account, m);
       // Out of quota: end this process now. With subagents or background work it can stay open for hours, and the move
       // to another account only happens once it has ended (2026-12-23: chats sat "running" on a used-up account).
@@ -579,6 +586,22 @@ class Runner extends EventEmitter {
     try { require('child_process').spawn('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }); } catch { try { p.kill(); } catch {} }
     return true;
   }
+  // Enter means now (2026-12-24: it only queued behind a long command). Claude Code's own interrupt ends the step and the
+  // turn inside the same process, so background work goes on, and the waiting message starts the next turn at once.
+  // Not while something would be lost with the step: a render, or subagents working inside it.
+  cannotCut(s) {
+    if (Object.values(this.subOf).some((cid) => { const c = store.session(cid); return c && c.kind === 'subagent' && c.status === 'running' && this.ownerOf(cid) === s.id; })) return 'its subagents are working and stopping the step would end them';
+    const slot = this.slotOf && this.slotOf(s);
+    if (slot && slot.state === 'holding' && this.rendering()) return 'Unreal is rendering and stopping the step could cut the render';
+    return null;
+  }
+  rendering() { return loc.rendering(); }
+  cut(s) {
+    const p = this.procs.get(s.id); if (!p || !p.live || p.rest) return false;
+    p.cut = p.push(JSON.stringify({ type: 'control_request', request_id: 'i-' + store.uid(), request: { subtype: 'interrupt' } }) + '\n');
+    return p.cut;
+  }
+
   // ---- messages for a chat that is working (live.js) ----
   isLive(sid) { const p = this.procs.get(sid); return !!(p && p.live); }
   pushWaiting(s) {
@@ -658,6 +681,14 @@ class Runner extends EventEmitter {
     if (op === 'clearauto') { s.queue = (s.queue || []).filter((x) => !an.fromOf(x)); store.save(); this.emit('state'); return true; }
     const q = s.queue || []; const i = q.findIndex((x, k) => (x.id || 'q' + k) === qid); if (i < 0) return null;
     const [item] = q.splice(i, 1);
+    const running = this.procs.get(sid);
+    if (op === 'now' && running && running.live && !/^\s*\//.test(item.prompt)) { // the same as Enter
+      const held = this.cannotCut(s);
+      if (item.opts) delete item.opts.after; item.cut = !held; q.unshift(item);
+      if (!item.sent) this.pushWaiting(s);
+      if (held) this.emitEv(sid, { k: 'notice', text: `Claude reads it after the current step: ${held}.` }); else this.cut(s);
+      store.save(); this.emit('state'); return true;
+    }
     if (item.sent && op !== 'now') { const p = this.procs.get(sid); if (p && p.live) p.push(live.cancel(item.id)); (this.taken = this.taken || new Map()).set(item.id, item); } // take it back from Claude too
     if (op === 'now') {
       q.unshift(item);

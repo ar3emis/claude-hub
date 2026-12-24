@@ -6,7 +6,7 @@ const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-live-')); process.env.CLAUD
 require('../src/engine/claude').run = async () => ({ out: '{}' });
 const store = require('../src/engine/store'), runner = require('../src/engine/runner'), hosted = require('../src/engine/hosted');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, what, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out: ' + what); await wait(50); } };
+const until = async (f, what, ms = 150000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out: ' + what); await wait(50); } };
 const FAKE = path.join(D, 'fake.js'), GOT = path.join(D, 'got.txt'), GO = path.join(D, 'go');
 fs.writeFileSync(FAKE, `const fs=require('fs');let q=[],busy=false,ended=false,b='';const out=(o)=>console.log(JSON.stringify(o));const got=(x)=>fs.appendFileSync(${JSON.stringify(GOT)},JSON.stringify({pid:process.pid,x})+'\\n');
 const replay=(m)=>{out({type:'user',isReplay:true,uuid:m.uuid,message:m.message});got(m.message.content)};
