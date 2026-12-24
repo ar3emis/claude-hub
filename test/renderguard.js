@@ -20,7 +20,7 @@ const stamp = (min) => { const d = new Date(Date.now() - min * 60e3); return new
 const W = (f, o) => fs.writeFileSync(path.join(ST, f), JSON.stringify(o)), R = (f) => JSON.parse(fs.readFileSync(path.join(ST, f), 'utf8').replace(/^\uFEFF/, ''));
 // writes: MB a second it writes; the stand-in ends by itself after 10 minutes at the latest
 function start(writes) {
-  const js = `const fs=require('fs');setTimeout(()=>process.exit(),600000);const b=Buffer.alloc(${Math.round(writes * 1048576) || 1});setInterval(()=>{if(${writes})fs.writeFileSync(${JSON.stringify(path.join(D, 'out.bin').replace(/\\/g, '/'))},b)},1000)`;
+  const js = `const fs=require('fs');setTimeout(()=>process.exit(),600000);const b=Buffer.alloc(${Math.round(writes * 1048576) || 1});setInterval(()=>{if(${writes})try{fs.writeFileSync(${JSON.stringify(path.join(D, 'out.bin').replace(/\\/g, '/'))},b)}catch{}},1000)`;
   const k = cp.spawn(EXE, ['-', proj], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }); k.stdin.end(js); kids.push(k); return k;
 }
 const ps = (f, ...a) => { const r = cp.spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(D, f), ...a], { encoding: 'utf8', windowsHide: true, timeout: 240e3 }); return (r.stdout || '') + (r.stderr || ''); };
@@ -39,9 +39,9 @@ const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   try {
     // 1. Writes 4 MB frames, log silent: works, stays open. This is the case of 18:19.
-    fs.writeFileSync(LOG, 'LogInit: x\n'); let k = start(4); await nap(4000);
-    scene(k); ps('slot-watchdog.ps1');
-    assert(alive(k), 'a render that writes frames was closed'); assert.equal(row().progress, true); assert.equal(row().logQuietMin, 0);
+    fs.writeFileSync(LOG, 'LogInit: x\n'); let k = start(4); for (let i = 0; i < 60 && !fs.existsSync(path.join(D, 'out.bin')); i++) await nap(500); await nap(2500); // a busy computer starts it late
+    scene(k); const o1 = ps('slot-watchdog.ps1');
+    assert(alive(k), `a render that writes frames was closed (exit ${k.exitCode}, ${k.signalCode}): ` + o1 + fs.readFileSync(path.join(ST, 'slot-watchdog.json'), 'utf8').slice(0, 1500)); assert.equal(row().progress, true); assert.equal(row().logQuietMin, 0);
     // 2. Pause while it writes: it waits, nothing is closed; when the render has ended it is carried out by the watchdog.
     scene(k); const said = ps('slot-admin.ps1', 'pause', 'film');
     assert(/^rendering/m.test(said), said); assert(alive(k)); assert.equal(R('unreal-slot.json').holder.pauseAfter.owner, 'film');
