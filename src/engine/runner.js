@@ -342,6 +342,8 @@ class Runner extends EventEmitter {
       allow.push('mcp__hub__generate_image');
       sys = sys + '\n\n' + require('./scheduler').promptNote();
       if (s.role === 'manager') { servers.hub.env.HUB_ROLE = 'manager'; allow.push('mcp__hub'); }
+      const sec = require('./section').prompt(s);
+      if (sec) { servers.hub.env.HUB_SECTION = '1'; allow.push('mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send', 'mcp__hub__chat_set'); sys += '\n\n' + sec; }
     }
     else if (this.bridge && s.kind !== 'subagent') { // task chats: only the picture tool
       const script = path.join(__dirname, '..', 'mcp', 'hub-mcp.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);

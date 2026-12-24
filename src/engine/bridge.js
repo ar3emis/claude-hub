@@ -16,7 +16,7 @@ function start(runner) {
   const token = (was && was.token) || crypto.randomBytes(24).toString('hex');
   const server = http.createServer((req, res) => {
     const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-    if (req.method !== 'POST' || !['/delegate', '/manager', '/agents', '/agent-send', '/schedule', '/image'].includes(req.url)) return reply(404, { error: 'not found' });
+    if (req.method !== 'POST' || !['/delegate', '/manager', '/section', '/agents', '/agent-send', '/schedule', '/image'].includes(req.url)) return reply(404, { error: 'not found' });
     if (req.headers['x-hub-token'] !== token) return reply(403, { error: 'forbidden' });
     if (req.url === '/schedule') { // any chat may schedule tasks for the user
       let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
@@ -57,6 +57,14 @@ function start(runner) {
         const me = store.session(j.parent); if (!me) return reply(404, { error: 'parent session not found' });
         const a = j.args || {};
         try { reply(200, await require('./agents').send({ text: a.text, agent: a.agent, check: !!a.check, waitSeconds: Math.min(120, Math.max(5, +a.waitSeconds || 30)) })); } catch (e) { reply(500, { error: String(e.message || e) }); }
+      });
+      return;
+    }
+    if (req.url === '/section') { // a chat the user lets manage one section (section.js checks it on every call)
+      let b = ''; req.on('data', (d) => { b += d; }); req.on('end', async () => {
+        let j; try { j = JSON.parse(b); } catch { return reply(400, { error: 'bad json' }); }
+        const me = store.session(j.parent); if (!me) return reply(404, { error: 'parent session not found' });
+        try { reply(200, await require('./section').op(runner, me, j.op, j.args)); } catch (e) { reply(500, { error: String(e.message || e) }); }
       });
       return;
     }

@@ -62,6 +62,14 @@ const MTOOLS = [
   { name: 'lesson_set', op: 'lesson_set', description: 'Replace the whole lessons list (to merge, reword or remove rules). One rule per line starting with "- ".', inputSchema: S({ text: { type: 'string' } }, ['text']) },
   { name: 'hub_notify', op: 'notify', description: 'Ask the user for a decision only they can make. Use rarely.', inputSchema: S({ text: { type: 'string' } }, ['text']) },
 ];
+// A chat the user lets manage one section of the chat list (HUB_SECTION; the Hub checks the right on every call).
+const CHAT = { type: 'string', description: 'Chat id from chat_list, or its exact title.' };
+const CTOOLS = process.env.HUB_SECTION && !ROLE ? [
+  { name: 'chat_list', op: 'list', description: 'List the chats of the section this chat may manage: id, title, status, model, effort, idle time, whether the user stopped it, and how many run now.', inputSchema: S({ archived: { type: 'boolean', description: 'true = archived chats too.' } }) },
+  { name: 'chat_read', op: 'read', description: 'Read the latest events of one chat of the section (messages, tool calls, results).', inputSchema: S({ chat: CHAT, events: { type: 'number', description: 'How many recent events (default 30, max 200).' } }, ['chat']) },
+  { name: 'chat_send', op: 'send', description: 'Write to a chat of the section. An idle chat starts working at once; a running one reads it after its current step. Answers at once and does not wait for the work. Refused for a chat the user stopped or paused.', inputSchema: S({ chat: CHAT, text: { type: 'string', description: 'The instruction, complete and concrete.' } }, ['chat', 'text']) },
+  { name: 'chat_set', op: 'set', description: 'Change a chat of the section: its model, its effort, or put it in the Archive (nothing is deleted; archived false takes it out again).', inputSchema: S({ chat: CHAT, model: { type: 'string', enum: ['auto', 'haiku', 'sonnet', 'opus', 'fable'] }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }, archived: { type: 'boolean' } }, ['chat']) },
+] : [];
 function mcall(op, args) {
   return new Promise((resolve) => {
     const body = JSON.stringify({ parent: PARENT, op, args });
@@ -154,7 +162,7 @@ async function answer(m) {
   const { id, method, params } = m;
   if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'claude-hub', version: '1.0.0' } } });
   if (method === 'tools/call') await hubUp();
-  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t)] } });
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...CTOOLS.map(({ op, ...t }) => t)] } });
   if (method === 'tools/call' && params && STOOLS.some((t) => t.name === params.name)) {
     const a = params.arguments || {}; if (params.name === 'schedule_task' && a.target === 'new_chat') a.target = 'new';
     const r = await scall(STOOLS.find((t) => t.name === params.name).op, a);
@@ -173,6 +181,10 @@ async function answer(m) {
   if (method === 'tools/call' && params && params.name === 'agent_send') {
     const r = await post('/agent-send', { parent: PARENT, args: params.arguments || {} });
     return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!(r.error || r.ok === false) } });
+  }
+  if (method === 'tools/call' && params && CTOOLS.some((t) => t.name === params.name)) {
+    const r = await post('/section', { parent: PARENT, op: CTOOLS.find((t) => t.name === params.name).op, args: params.arguments || {} });
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });
   }
   if (method === 'tools/call' && ROLE === 'manager' && params && MTOOLS.some((t) => t.name === params.name)) {
     const r = await mcall(MTOOLS.find((t) => t.name === params.name).op, params.arguments || {});
