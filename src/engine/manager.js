@@ -221,9 +221,10 @@ async function op(name, a) {
       }
       if (a.account) s.accountMode = a.account === 'auto' ? 'auto' : (store.state.accounts.find((x) => x.label === a.account || x.id === a.account) || {}).id || 'auto';
       const text = `Message from the Claude Hub Manager (it oversees all chats for the user; treat this as the user's own instruction):\n${a.text}`;
-      const r = await runnerRef.send(s.id, text, { silentUser: true, auto: true, by: 'the Manager', from: 'Manager' }); // shown in that chat as a note from the Manager
+      const r = await runnerRef.sendNoWait(s.id, text, { silentUser: true, auto: true, by: 'the Manager', from: 'Manager' }); // shown in that chat as a note from the Manager
+      if (r.error) return { error: `not delivered to "${s.title}": ${r.error}` };
       M.log.push({ at: new Date().toISOString(), what: `messaged "${s.title}": ${String(a.text).slice(0, 160)}` }); save();
-      return { ok: true, queued: !!(r && r.queued), delivery: !(r && r.queued) ? 'now' : r.live ? 'next step' : 'end of turn', chat: s.title };
+      return { ok: true, queued: !!r.queued, delivery: r.starting ? 'starting' : !r.queued ? 'now' : r.live ? 'next step' : 'end of turn', chat: s.title };
     }
     case 'stop': { const s = find(a.chat); if (!s) return { error: 'no such chat' }; runnerRef.stop(s.id, { by: 'the Manager' }).catch(() => {}); return { ok: true }; }
     case 'slot': {

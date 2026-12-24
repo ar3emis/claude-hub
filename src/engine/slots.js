@@ -1031,7 +1031,7 @@ async function actNow(op, o, runner, extra) {
     for (const x of store.state.sessions) if (x.mirror && x.mirror.file === it.file) { delete x.mirror; x.status = 'idle'; } // the live view becomes the chat
     review.remember(it.cliId, { file: it.file, accountId: r && r.id, cwd: mt && mt.cwd, title: (mt && mt.title) || it.title });
     const sid = await review.adopt(it.cliId, runner);
-    await runner.send(sid, CONTINUE(o, it.project), { by: 'you (Resume in the Unreal pane)' });
+    { const r = await runner.sendNoWait(sid, CONTINUE(o, it.project), { by: 'you (Resume in the Unreal pane)' }); if (r.error) throw new Error(r.error); }
     return { resumed: 'chat', sid };
   }
   throw new Error('unknown op ' + op);

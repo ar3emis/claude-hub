@@ -250,6 +250,19 @@ class Runner extends EventEmitter {
     return this.spawnTurn(s, r.account, prompt, r, opts);
   }
 
+  // send() answers when the whole turn has ended. This one answers as soon as the message is queued or its turn runs
+  // (2026-12-24: the Manager's hub_send stood still for 30 minutes on every idle chat). Later errors show in the chat.
+  async sendNoWait(sid, prompt, opts = {}, max = 20e3) {
+    const was = this.procs.get(sid); let out = null;
+    this.send(sid, prompt, opts).then((r) => { out = r || {}; }, (e) => { out = { error: String(e.message || e) }; });
+    for (const t0 = Date.now(); ; await new Promise((r) => setTimeout(r, 50))) {
+      if (out) return out;
+      const p = this.procs.get(sid);
+      if (p && p !== was) return { started: true };
+      if (Date.now() - t0 > max) return { starting: true };
+    }
+  }
+
   // Writing to a subagent. While it works, its caller hands the message over (Enter) or it waits here until the work is
   // done. A finished one becomes a chat of its own that remembers its work; send() then goes on as for any chat.
   toSubagent(s, prompt, opts) {
