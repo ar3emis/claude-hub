@@ -21,7 +21,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual(a.accountMode, 'auto', 'not tied to one account');
   a.agentId = 'ag1';
   let r = await runner.send(a.id, 'also check B', { now: true });
-  assert.ok(r.relayed && pushed.length === 1 && /ag1/.test(pushed[0]) && /also check B/.test(pushed[0]), 'handed to the caller');
+  assert.ok(r.relayed && pushed.length === 2 && /ag1/.test(pushed[0]) && /also check B/.test(pushed[0]), 'handed to the caller');
+  assert.ok(/background_tasks/.test(pushed[1]), 'read at once: a step the caller waits in moves to the background');
   assert.strictEqual((a.queue || []).length, 0);
   r = await runner.send(a.id, 'and then C', { after: true });
   assert.ok(r.queued && a.queue.length === 1 && !turns.length && a.kind === 'subagent', 'waits until it is done');
@@ -41,7 +42,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.ok(turns.length === 2 && !turns[1].started && /look it up/.test(turns[1].prompt) && /why\?$/.test(turns[1].prompt));
 
   const c = view('toolu_c'); file(3, 'toolu_c'); // called without background: the caller cannot hand anything over
-  r = await runner.send(c.id, 'hm', { now: true }); assert.ok(r.queued && pushed.length === 1);
+  r = await runner.send(c.id, 'hm', { now: true }); assert.ok(r.queued && pushed.length === 2);
   runner.procs.delete(p.id); // its caller is gone although it still shows as working
   await runner.send(c.id, 'go on', { now: true }); assert.ok(turns.length === 3 && /go on/.test(turns[2].prompt) && /hm/.test(turns[2].prompt));
   console.log('SUBREPLY OK'); process.exit(0);

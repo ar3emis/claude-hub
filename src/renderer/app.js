@@ -989,7 +989,7 @@ function syncSendBtn() {
   const stop = running && !has && !MIC.on;
   b.classList.toggle('stop', stop);
   b.innerHTML = ic(stop ? 'stop' : 'arrowUp', 17, 2.2);
-  b.title = stop ? 'Stop' : running ? (s.live ? 'Send (Enter): Claude reads it after the current step · Ctrl+Enter waits until the reply is finished' : 'Send now: interrupts the reply (Enter) · Ctrl+Enter queues it') : 'Send (Enter) · Ctrl+Enter queues';
+  b.title = stop ? 'Stop' : running ? (s.live ? 'Send (Enter): read at once, running work goes on · Ctrl+Enter waits until the reply is finished' : 'Send (Enter): goes in when this reply finishes; nothing is interrupted') : 'Send (Enter) · Ctrl+Enter queues';
   const dictating = (MIC.on || MIC.finishing) && MIC.key === curKey();
   b.disabled = !stop && ((!has && !dictating) || $('input').disabled);
 }

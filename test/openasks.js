@@ -13,6 +13,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const s = runner.createSession({ modelMode: 'sonnet', title: 't' }); s.titleManual = true; s.autoTitled = true; s.cwd = D;
   runner.scheduleUsage = () => {}; runner.stopOutsideCopies = async () => []; runner.syncHomeCopy = async () => {};
   runner.send(s.id, 'FIRST JOB'); await wait(1500);
+  runner.procs.get(s.id).rest = true; // only a turn that merely lingers is ended for a message
   await runner.send(s.id, 'SECOND JOB', { now: true }); await wait(5000);
   const l = fs.readFileSync(got, 'utf8').trim().split('\n').map((x) => JSON.parse(x));
   assert.strictEqual(l.length, 2); assert.ok(/SECOND JOB[\s\S]*1\. FIRST JOB/.test(l[1]), 'second turn carries the first request');

@@ -50,6 +50,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let runs = 0; runner.send = async (id) => { runs++; store.appendEvent(id, { k: 'result', ok: runs > 1, text: runs > 1 ? 'fixed' : 'broke' }); };
   const again = await post({ parent: 'p', task: 'flaky', call: 'k3' });
   assert.ok(again.ok && again.result === 'fixed' && runs === 2, 'retried by itself');
+  // A message from the user while a task runs: the call returns at once, the task goes on, its report follows as a message.
+  const sent = []; let done;
+  runner.send = async (id, text, o) => { sent.push({ id, text, o }); if (id !== 'p') { store.session(id).status = 'running'; done = () => { store.appendEvent(id, { k: 'result', ok: true, text: 'late report' }); store.session(id).status = 'idle'; }; } };
+  const held = post({ parent: 'p', task: 'long one', call: 'k4' }); await wait(400);
+  bridge.release('p'); const early = await held;
+  assert.ok(early.ok && /Still working/.test(early.result), JSON.stringify(early));
+  done(); await wait(1500);
+  const rep = sent.find((x) => x.id === 'p');
+  assert.ok(rep && /late report/.test(rep.text) && rep.o.from && rep.o.auto, 'the report reaches the chat: ' + JSON.stringify(sent));
   const redo = require('../src/engine/redelegate');
   const call1 = { k: 'tool', name: 'mcp__hub__delegate_task', id: '1', input: { title: 'A' } }, bad = { k: 'toolres', id: '1', isError: true, text: 'Connection closed' };
   const chat = {};

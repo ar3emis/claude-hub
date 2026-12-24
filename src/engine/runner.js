@@ -37,6 +37,7 @@ const STATUS_PROMPT = `Status questions come first. When the user asks what beca
 Requests to another agent or app: "ask it / tell it / have it do X" means the user wants you to deliver X to that agent yourself when you have any way to (for the Unreal Canvas agent: mcp__hub__agent_send, never clicks, keystrokes or clipboard pastes into the editor). Do not hand them a prompt to paste as if that were the delivery; if you truly cannot deliver it, say so plainly with the reason the tool gave.`;
 
 const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your process exits. Monitors, background commands and agents you left behind are stopped or can no longer reach you, so a turn that ends "waiting for" something usually just stops the task.
+- Run subagents and long commands in the background (run_in_background) so you can answer the user while they work. A message that arrives while you work is an addition: answer it right away and carry on; never stop or redo running work because of it.
 - Wait inside the turn: run the long step in the foreground (up to 10 minutes per command, repeat as needed) and carry on when it is done.
 - While you hold the Unreal slot, stay in the turn and keep working until your Unreal steps are finished, then run ue-guard.ps1 stop so the next chat gets it. An editor that nobody drives is closed.
 - When ue-guard says BLOCKED (Unreal slot): do the parts that need no Unreal, then end your turn. Claude Hub keeps your place in the queue and wakes you when Unreal is yours. Do not poll for it and do not leave a waiting script or monitor behind.
@@ -48,6 +49,10 @@ const BG_NOTE = '\n\n(Commands you had left running in the background may still 
 const REFUSED_RE = /^\s*API Error:[\s\S]*(legal\/aup|Start a new session to continue)/i;
 const plain = (t) => { if (!REFUSED_RE.test(t || '')) return t; const why = (/Details:\s*`?\[?([\w, ]+)/.exec(t) || [])[1]; return `Claude's safety filter stopped this reply${why ? ` (${why.trim()})` : ''}. Your chat and files are kept.`; };
 // The reply itself saying the account has no quota left ("You've hit your 5-hour limit · resets …").
+// The connection to Claude failed or its servers hiccuped: nothing is wrong with the chat or the account, so it is tried
+// again by itself (2026-12-24: one reset connection showed three error lines and left the chat marked failed).
+const DROP_RE = /^\s*API Error:[\s\S]{0,200}?(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ENETUNREACH|Connection (error|dropped|closed|reset)|socket hang ?up|fetch failed|network error|Request timed out|terminated|overloaded|Internal server error|\b(500|502|503|504|529)\b)/i;
+const DROPS = 5; // within half an hour; after that the error is shown and it waits
 const SPENT_RE = /(you['’]ve hit your [\w -]{0,30}limit|usage limit reached|limit will reset)/i;
 const LIMIT_RE = /(hit your [\w -]{0,30}limit|usage limit|rate.?limit|limit reached|limit will reset|exceeded .*limit|quota|overloaded|credit balance|too many requests|\b429\b|\b529\b)/i;
 
@@ -211,17 +216,18 @@ class Runner extends EventEmitter {
       // Send now (Enter): steer. It goes first and the current step is cut short (the turn keeps what it did so far); a turn
       // that already answered and only lingers (background work, MCP servers closing) just ends.
       if (this.isLive(sid) && !/^\s*\//.test(prompt)) { // goes into the running process: after the current step, or at once (Enter)
-        const urgent = !!(opts.now && !opts.auto && !opts.from), held = urgent ? this.cannotCut(s) : null;
+        const urgent = !!(opts.now && !opts.auto && !opts.from);
         const item = this.enqueue(s, prompt, opts);
-        if (urgent && !held && !item.from) item.cut = true;
+        if (urgent && !item.from) item.cut = true;
         this.pushWaiting(s);
         const cut = !!(item.cut && item.sent && this.cut(s));
-        if (held) this.emitEv(sid, { k: 'notice', text: `Claude reads it after the current step: ${held}.` });
+        if (urgent) require('./bridge').release(sid); // a delegated task it is waiting for goes on by itself
         store.save(true); this.emit('state');
         return { queued: true, live: true, steered: cut };
       }
-      if (opts.now) { this.enqueue(s, prompt, opts, true); store.save(); this.emit('state'); this.steerNow(sid); return { steered: true }; }
-      this.enqueue(s, prompt, opts); // Queue (Ctrl+Enter): goes in when the current reply finishes
+      // Only a turn that has already answered and merely lingers is ended for a message; working ones are never cut.
+      if (opts.now && this.procs.get(sid).rest) { this.enqueue(s, prompt, opts, true); store.save(); this.emit('state'); this.steerNow(sid); return { steered: true }; }
+      this.enqueue(s, prompt, opts, !!opts.now); // Queue (Ctrl+Enter), or a turn that cannot take input: goes in when the current reply finishes
       store.save(); this.emit('state');
       return { queued: true };
     }
@@ -277,7 +283,7 @@ class Runner extends EventEmitter {
       if (opts.now && s.agentId && s.parentId === owner.id && this.isLive(owner.id) && !/^\s*\//.test(prompt)) {
         this.emitEv(s.id, { k: 'user', text: prompt });
         this.emitEv(s.id, { k: 'notice', text: `Handed over through “${owner.title}”: this subagent reads it after its current step.` });
-        this.send(owner.id, require('./subchats').relay(s, prompt), { by: 'you' }).catch(() => {});
+        this.send(owner.id, require('./subchats').relay(s, prompt), { by: 'you', now: true }).catch(() => {});
         return { relayed: true };
       }
       this.enqueue(s, prompt, opts); store.save(true); this.emit('state');
@@ -438,12 +444,23 @@ class Runner extends EventEmitter {
     const handle = (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
       if (p.spent && m.type === 'result') return; // background tasks reporting back to a turn that is over
-      if (m.type === 'result' && p.cut) { p.cut = false; if (m.is_error && m.subtype === 'error_during_execution') return; } // cut short for your message, which starts now: no error, and the input stays open
+      // Work that goes on beside the reply: subagents, and commands moved to the background for a message of yours. The
+      // input stays open while there is any, so what you write is answered at once, and the work is not ended.
+      const beside = () => (p.bg || []).some((t) => t.task_type !== 'local_bash' || (p.moved && p.moved.has(t.task_id)));
+      const shut = () => { if (p.child && p.live) { p.live = false; p.stdin.end(); } };
+      if (m.type === 'system') {
+        if (m.subtype === 'init') p.rest = false;
+        else if (m.subtype === 'task_updated' && m.patch && m.patch.is_backgrounded) (p.moved = p.moved || new Set()).add(m.task_id);
+        else if (m.subtype === 'background_tasks_changed') {
+          p.bg = m.tasks || [];
+          if (p.rest && !beside()) setTimeout(() => { if (this.procs.get(sid) === p && p.rest && !beside()) shut(); }, this.restWait || 60000).unref(); // normally a last reply follows and ends it
+        }
+      }
       const res = this.onMessage(s, account, m);
       // Out of quota: end this process now. With subagents or background work it can stay open for hours, and the move
       // to another account only happens once it has ended (2026-12-23: chats sat "running" on a used-up account).
       if (m.type === 'result' && m.is_error && !LOCALRUN && (s.limitHit || SPENT_RE.test(m.result || ''))) this.endSpent(s, p, res);
-      if (m.type === 'result') { gotResult = true; resultText = res || ''; p.rest = true; if (p.child && p.live) { p.live = false; p.stdin.end(); } }
+      if (m.type === 'result') { gotResult = true; resultText = res || ''; p.rest = true; if (m.is_error || !beside()) shut(); }
       else if (m.type === 'assistant') p.rest = false;
       else if (m.type === 'user' && m.isReplay && m.uuid) this.delivered(s, m.uuid, !p.rest);
     };
@@ -468,10 +485,14 @@ class Runner extends EventEmitter {
         const steer = s.steer && !p.spent; s.steer = false; // a message sent meanwhile stays queued and goes on the next account
         const { ok, errored } = life.outcome(code, gotResult, s.lastResultError, stopped);
         require('./openasks').end(s, { answered: gotResult && !s.lastResultError, errored, stopped, steered: steer });
-        const limitish = s.limitHit || LIMIT_RE.test(errBuf) || (gotResult && s.lastResultError && LIMIT_RE.test(resultText));
+        const dropped = !s.limitHit && !stopped && !LOCALRUN && DROP_RE.test((s.lastResultError && resultText) || '');
+        const limitish = !dropped && (s.limitHit || LIMIT_RE.test(errBuf) || (gotResult && s.lastResultError && LIMIT_RE.test(resultText)));
         if (stopped && steer) { if (!gotResult) this.emitEv(sid, { k: 'notice', text: 'Interrupted to take your new message.' }); } // a stop says what it ended itself
         else if (errored && !limitish && life.killedOutside(code, gotResult, errBuf)) {
           if (await this.afterKill(s, account, prompt, opts, resolve)) return;
+        }
+        else if (errored && dropped && this.canRetryDrop(s)) {
+          if (await this.afterDrop(s, account, prompt, opts, resolve)) return;
         }
         else if (errored && !LOCALRUN && REFUSED_RE.test(s.lastResultError && resultText || errBuf)) {
           if (await this.afterRefusal(s, account, plain(resultText || errBuf), prompt, opts, resolve)) return;
@@ -588,20 +609,11 @@ class Runner extends EventEmitter {
     try { require('child_process').spawn('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }); } catch { try { p.kill(); } catch {} }
     return true;
   }
-  // Enter means now (2026-12-24: it only queued behind a long command). Claude Code's own interrupt ends the step and the
-  // turn inside the same process, so background work goes on, and the waiting message starts the next turn at once.
-  // Not while something would be lost with the step: a render, or subagents working inside it.
-  cannotCut(s) {
-    if (Object.values(this.subOf).some((cid) => { const c = store.session(cid); return c && c.kind === 'subagent' && c.status === 'running' && this.ownerOf(cid) === s.id; })) return 'its subagents are working and stopping the step would end them';
-    const slot = this.slotOf && this.slotOf(s);
-    if (slot && slot.state === 'holding' && this.rendering()) return 'Unreal is rendering and stopping the step could cut the render';
-    return null;
-  }
-  rendering() { return loc.rendering(); }
+  // Enter means now, and nothing that runs is ever interrupted (2026-12-24). Claude Code is asked to move the running
+  // command or subagent to the background (its Ctrl+B): the work goes on, and the message is read at once beside it.
   cut(s) {
     const p = this.procs.get(s.id); if (!p || !p.live || p.rest) return false;
-    p.cut = p.push(JSON.stringify({ type: 'control_request', request_id: 'i-' + store.uid(), request: { subtype: 'interrupt' } }) + '\n');
-    return p.cut;
+    return p.push(JSON.stringify({ type: 'control_request', request_id: 'b-' + store.uid(), request: { subtype: 'background_tasks' } }) + '\n');
   }
 
   // ---- messages for a chat that is working (live.js) ----
@@ -677,7 +689,7 @@ class Runner extends EventEmitter {
     const m = an.merge(q);
     return { id: q[0].id, at: q[0].at, prompt: m.prompt, opts: Object.assign({}, q[0].opts, { auto: true, from: 'Claude Hub', key: undefined, by: 'automatic messages that waited', parts: m.parts }) };
   }
-  // Queued follow-ups: send one now (interrupts the running turn, keeps what it did so far), pull one back to edit, or drop it.
+  // Queued follow-ups: send one now (beside the running work, which goes on), pull one back to edit, or drop it.
   queueOp(sid, op, qid) {
     const s = store.session(sid); if (!s) return null;
     if (op === 'clearauto') { s.queue = (s.queue || []).filter((x) => !an.fromOf(x)); store.save(); this.emit('state'); return true; }
@@ -685,16 +697,17 @@ class Runner extends EventEmitter {
     const [item] = q.splice(i, 1);
     const running = this.procs.get(sid);
     if (op === 'now' && running && running.live && !/^\s*\//.test(item.prompt)) { // the same as Enter
-      const held = this.cannotCut(s);
-      if (item.opts) delete item.opts.after; item.cut = !held; q.unshift(item);
+      if (item.opts) delete item.opts.after; item.cut = true; q.unshift(item);
       if (!item.sent) this.pushWaiting(s);
-      if (held) this.emitEv(sid, { k: 'notice', text: `Claude reads it after the current step: ${held}.` }); else this.cut(s);
+      this.cut(s); require('./bridge').release(sid);
       store.save(); this.emit('state'); return true;
     }
     if (item.sent && op !== 'now') { const p = this.procs.get(sid); if (p && p.live) p.push(live.cancel(item.id)); (this.taken = this.taken || new Map()).set(item.id, item); } // take it back from Claude too
     if (op === 'now') {
       q.unshift(item);
-      if (!this.steerNow(sid)) { q.shift(); this.send(sid, item.prompt, Object.assign({}, item.opts, { now: true })); }
+      if (!running) { q.shift(); this.send(sid, item.prompt, Object.assign({}, item.opts, { now: true })); }
+      else if (running.rest) this.steerNow(sid);
+      else if (item.opts) delete item.opts.after; // it cannot take input: first in line when this reply finishes
     }
     store.save(); this.emit('state');
     return op === 'edit' ? item.prompt : true;
@@ -1012,7 +1025,7 @@ class Runner extends EventEmitter {
         // How full the chat's context is: what the last request sent in (fresh + cached). Subagents have their own.
         { const mu = !parent && m.message && m.message.usage; if (mu) { const n = (mu.input_tokens || 0) + (mu.cache_read_input_tokens || 0) + (mu.cache_creation_input_tokens || 0); if (n > 0 && n !== s.ctx) { s.ctx = n; this.emit('state'); } } }
         for (const b of c) {
-          if (b.type === 'text' && b.text) { if (!REFUSED_RE.test(b.text)) this.routeEv(sid, { k: 'text', text: b.text, parent }); } // a refusal is shown once, by the error line
+          if (b.type === 'text' && b.text) { if (!REFUSED_RE.test(b.text) && !DROP_RE.test(b.text)) this.routeEv(sid, { k: 'text', text: b.text, parent }); } // a refusal is shown once, by the error line
           else if (b.type === 'thinking' && b.thinking) this.routeEv(sid, { k: 'thinking', text: b.thinking, parent });
           else if (b.type === 'tool_use') {
             this.routeEv(sid, { k: 'tool', id: b.id, name: b.name, input: b.input, parent });
@@ -1051,6 +1064,8 @@ class Runner extends EventEmitter {
         account.tokensToday = (account.tokensToday || 0) + tokens;
         s.lastResultError = !!m.is_error;
         if (m.is_error && REFUSED_RE.test(m.result || '')) s.refused = { model: s.model, at: Date.now() };
+        if (m.is_error && !s.limitHit && !account.local && DROP_RE.test(m.result || '') && this.canRetryDrop(s)) { this.touch(s); return m.result; } // tried again in a moment
+        if (!m.is_error) delete s.drops;
         this.emitEv(sid, { k: 'result', ok: !m.is_error, text: plain(m.result || ''), cost: m.total_cost_usd, tokens, ms: m.duration_ms, turns: m.num_turns });
         this.touch(s);
         return m.result || '';
@@ -1152,6 +1167,26 @@ class Runner extends EventEmitter {
       if (r && r.error) throw new Error(r.error);
       resolve(r); return true;
     } catch (e) { delete s.fallback; this.emitEv(sid, { k: 'error', text: text + ' Press Continue. ' + e.message }); return false; }
+  }
+
+  canRetryDrop(s) { return !s.userStopped && !s.paused && !s.archived && (s.drops || []).filter((t) => Date.now() - t < 30 * 60e3).length < DROPS; }
+  async afterDrop(s, account, prompt, opts, resolve) {
+    const sid = s.id, now = Date.now();
+    s.drops = (s.drops || []).filter((t) => now - t < 30 * 60e3).concat(now);
+    this.emitEv(sid, { k: 'notice', text: 'The connection to Claude dropped. Trying again.' });
+    const req = opts.dropReq || prompt;
+    s.currentPrompt = req; store.save(); // a Hub restart meanwhile still picks it up
+    await new Promise((r) => setTimeout(r, this.dropWait == null ? Math.min(60e3, 5000 * 2 ** (s.drops.length - 1)) : this.dropWait));
+    if (this.quitting) { resolve({ ok: false, interrupted: true }); return true; }
+    if (this.procs.has(sid)) { resolve({ ok: false, superseded: true }); return true; }
+    if (s.userStopped || s.paused || s.archived) { s.currentPrompt = null; return false; }
+    if (!account.local && s.started && !this.findTranscript(account, s.cliSessionId)) { s.started = false; s.cliSessionId = null; }
+    const cont = 'Claude Hub: the connection dropped in the middle of your previous turn. Everything before that is in this conversation and on disk. Check where you got to, then finish the task without redoing finished work.\n\nThe request you were working on:\n\n' + req;
+    try {
+      const r = await this.send(sid, cont, Object.assign({}, opts, { silentUser: true, auto: true, recovery: false, now: false, from: undefined, parts: undefined, dropReq: req, by: 'Claude Hub (connection dropped)' }));
+      if (r && r.error) throw new Error(r.error);
+      resolve(r); return true;
+    } catch (e) { this.emitEv(sid, { k: 'error', text: 'Could not continue: ' + e.message }); return false; }
   }
 
   async afterKill(s, account, prompt, opts, resolve) {

@@ -1,6 +1,7 @@
 'use strict';
-// Enter on a working chat cuts the current step short in the same process; Ctrl+Enter waits; a render or working
-// subagents are not cut. A stand-in replaces the Claude CLI, under the real turn host.
+// Enter on a working chat is read at once and nothing is interrupted: the running step is moved to the background.
+// Ctrl+Enter waits. While subagents work after a reply, the chat still takes messages. A stand-in replaces the Claude
+// CLI, under the real turn host.
 const os = require('os'), path = require('path'), fs = require('fs'), assert = require('assert');
 const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-cut-')); process.env.CLAUDEHUB_DATA = D; process.env.CLAUDEHUB_NO_WISP = '1';
 require('../src/engine/claude').run = async () => ({ out: '{}' });
@@ -11,9 +12,10 @@ const FAKE = path.join(D, 'fake.js'), GOT = path.join(D, 'got.txt'), GO = path.j
 fs.writeFileSync(FAKE, `const fs=require('fs');let q=[],busy=false,ended=false,b='',t=null;const out=(o)=>console.log(JSON.stringify(o));
 const replay=(m)=>{out({type:'user',isReplay:true,uuid:m.uuid,message:m.message});fs.appendFileSync(${JSON.stringify(GOT)},JSON.stringify({pid:process.pid,x:m.message.content})+'\\n')};
 const end=(o)=>{clearInterval(t);out(Object.assign({type:'result'},o));busy=false;run()};
-const run=()=>{if(busy)return;if(!q.length){if(ended)process.exit(0);return}busy=true;q.splice(0).forEach(replay);out({type:'assistant',message:{content:[{type:'tool_use',id:'t1',name:'Bash',input:{command:'long'}}]}});
+const bg=(tasks)=>out({type:'system',subtype:'background_tasks_changed',tasks});
+const run=()=>{if(busy)return;if(!q.length){if(ended)process.exit(0);return}const w=q[0].message.content;if(/AGENTS|FINISH/.test(w)){q.splice(0).forEach(replay);bg(/AGENTS/.test(w)?[{task_id:'a',task_type:'local_agent'}]:[]);out({type:'result',result:'ok'});return run()}busy=true;q.splice(0).forEach(replay);out({type:'assistant',message:{content:[{type:'tool_use',id:'t1',name:'Bash',input:{command:'long'}}]}});
 t=setInterval(()=>{if(!fs.existsSync(${JSON.stringify(GO)}))return;q.splice(0).forEach(replay);end({result:'done'})},50)};
-process.stdin.on('data',(d)=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.type==='control_request'){if(m.request.subtype==='interrupt')end({subtype:'error_during_execution',is_error:true});}else{q.push(m);setTimeout(run,20)}}}).on('end',()=>{ended=true;run()});`);
+process.stdin.on('data',(d)=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.type==='control_request'){if(m.request.subtype==='interrupt')process.exit(3);if(m.request.subtype==='background_tasks')setTimeout(()=>q.splice(0).forEach(replay),30);}else{q.push(m);setTimeout(run,20)}}}).on('end',()=>{ended=true;run()});`);
 const got = () => { try { return fs.readFileSync(GOT, 'utf8').trim().split('\n').map(JSON.parse); } catch { return []; } };
 (async () => {
   assert.ok(hosted.install()); runner.hosting = true; runner.hostCmd = () => [process.execPath, [FAKE]];
@@ -22,15 +24,18 @@ const got = () => { try { return fs.readFileSync(GOT, 'utf8').trim().split('\n')
   const s = runner.createSession({}); s.titleManual = true;
   runner.send(s.id, 'FIRST'); await until(() => got().length === 1, 'turn started');
   await runner.send(s.id, 'LATER', { after: true }); await wait(300); assert.strictEqual(got().length, 1, 'Ctrl+Enter waits');
-  runner.slotOf = () => ({ state: 'holding' }); runner.rendering = () => true;
-  const held = await runner.send(s.id, 'DURING RENDER', { now: true }); await wait(400);
-  assert.ok(held.live && !held.steered && got().length === 1, 'a render is not cut');
-  runner.slotOf = () => null;
   const r = await runner.send(s.id, 'NOW', { now: true }); assert.ok(r.steered);
   await until(() => got().some((g) => g.x.startsWith('NOW')), 'taken at once, with the step still running');
-  assert.ok(/cut short/.test(got().find((g) => g.x.startsWith('NOW')).x));
+  assert.ok(/did not stop anything/.test(got().find((g) => g.x.startsWith('NOW')).x));
   assert.ok(got().every((g) => g.pid === got()[0].pid), 'same process');
   fs.writeFileSync(GO, '1'); await until(() => got().some((g) => g.x.startsWith('LATER')) && !runner.procs.has(s.id), 'the queued one follows');
-  assert.ok(!store.readEvents(s.id).some((e) => e.k === 'error' || (e.k === 'result' && !e.ok)), 'no error shown for the cut step');
+  assert.ok(!store.readEvents(s.id).some((e) => e.k === 'error' || (e.k === 'result' && !e.ok)), 'no error shown');
+  const c = runner.createSession({}); c.titleManual = true; fs.rmSync(GO);
+  runner.send(c.id, 'AGENTS'); await until(() => got().some((g) => g.x === 'AGENTS'), 'second chat started'); await wait(500);
+  assert.ok(runner.procs.has(c.id), 'subagents still working: the chat stays open');
+  const n = await runner.send(c.id, 'ASIDE', { now: true }); assert.ok(n.queued && n.live, JSON.stringify(n));
+  await until(() => got().some((g) => g.x.startsWith('ASIDE')), 'read while the subagents work');
+  assert.strictEqual(got().find((g) => g.x.startsWith('ASIDE')).pid, got().find((g) => g.x === 'AGENTS').pid, 'same process');
+  fs.writeFileSync(GO, '1'); await wait(500); runner.send(c.id, 'FINISH', { now: true }); await until(() => !runner.procs.has(c.id), 'ends when nothing is left');
   console.log('CUT OK'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e, got(), store.state.sessions[0] && store.readEvents(store.state.sessions[0].id)); process.exit(1); });

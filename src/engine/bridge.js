@@ -7,6 +7,10 @@ const store = require('./store');
 const MODELS = new Set(['auto', 'haiku', 'sonnet', 'opus', 'fable']);
 const RETRY_MS = +process.env.CLAUDEHUB_RETRY_MS || 20e3, RETRIES = 2;
 const waiting = new Set(); // task chats a call is waiting on right now
+const holding = new Map(); // parent chat id -> calls of delegate_task it is waiting in
+// The user wrote to a chat that waits for a delegated task: the call returns at once, the task goes on, and its report
+// reaches the chat as a message when it is done.
+const release = (parentId) => { for (const f of [...(holding.get(parentId) || [])]) f(); };
 const AGAIN = 'Claude Hub: your last run failed before the task was finished. Continue it from where it stopped and give your final report.';
 
 function start(runner) {
@@ -95,6 +99,16 @@ function start(runner) {
         projectId: parent.projectId, title: String(j.title || task).replace(/\s+/g, ' ').slice(0, 70), parentId: parent.id, kind: 'delegate',
         accountMode: 'auto', modelMode: model, permission: parent.permission, effort: parent.effort, cwd: parent.cwd,
       });
+      let handed = false;
+      const gone = () => !handed && res.destroyed; // the caller was stopped (not: we let it go ourselves)
+      const hand = () => {
+        if (handed || res.destroyed) return;
+        handed = true;
+        const a = store.account(child.accountId);
+        reply(200, { session: child.title, account: a ? a.label : '?', model: child.model || model, ok: true, result: 'Still working. The user wrote to you, so this call returned without stopping the task: it goes on by itself in its own chat, and its report reaches you as a message when it is done. Answer the user now; do not redo it or delegate it again.' });
+      };
+      if (!holding.has(parent.id)) holding.set(parent.id, new Set());
+      holding.get(parent.id).add(hand);
       try {
         waiting.add(child.id);
         if (j.call) child.callId = j.call;
@@ -102,25 +116,27 @@ function start(runner) {
           child.titleManual = !!j.title; child.callTask = key;
           await runner.send(child.id, task, { by: `Claude in “${parent.title}” (delegate_task)` });
         }
-        const settle = async () => { while (!res.destroyed && store.session(child.id) && (runner.procs.has(child.id) || child.status === 'running' || child.recovering)) await new Promise((r) => setTimeout(r, 1000)); };
+        const settle = async () => { while (!gone() && store.session(child.id) && (runner.procs.has(child.id) || child.status === 'running' || child.recovering)) await new Promise((r) => setTimeout(r, 1000)); };
         const failed = () => { const e = store.readEvents(child.id, 400).reverse().find((x) => x.k === 'result' || x.k === 'error'); return !!e && (e.k === 'error' || !e.ok); };
         await settle();
         // A run that failed is gone on with by itself before the caller hears of it.
-        for (let i = 0; i < RETRIES && !res.destroyed && store.session(child.id) && !child.userStopped && !child.paused && failed(); i++) {
+        for (let i = 0; i < RETRIES && !gone() && store.session(child.id) && !child.userStopped && !child.paused && failed(); i++) {
           await new Promise((r) => setTimeout(r, RETRY_MS * (i + 1)));
-          if (res.destroyed || child.userStopped || child.paused) break;
+          if (gone() || child.userStopped || child.paused) break;
           await runner.send(child.id, AGAIN, { from: 'Claude Hub (automatic retry)', auto: true });
           await settle();
         }
-        if (child.userStopped || child.paused) return reply(200, { session: child.title, ok: false, stoppedByUser: true, result: `The user ${child.paused ? 'paused' : 'stopped'} this delegated task in Claude Hub before it finished. Do not redo it or delegate it again unless the user asks; tell the user it was stopped.` });
+        if (child.userStopped || child.paused) return handed ? null : reply(200, { session: child.title, ok: false, stoppedByUser: true, result: `The user ${child.paused ? 'paused' : 'stopped'} this delegated task in Claude Hub before it finished. Do not redo it or delegate it again unless the user asks; tell the user it was stopped.` });
         const evs = store.readEvents(child.id, 400);
         const last = evs.slice().reverse().find((e) => e.k === 'result');
         const err = evs.slice().reverse().find((e) => e.k === 'error');
         const a = store.account(child.accountId);
-        if (!res.destroyed) { child.delivered = true; store.save(); }
-        reply(200, { session: child.title, account: a ? a.label : '?', model: child.model, ok: !!(last && last.ok), result: (last && last.text) || (err && err.text) || '(no report)' });
-      } catch (e) { reply(500, { error: String(e.message || e) }); }
-      finally { waiting.delete(child.id); }
+        if (!gone()) { child.delivered = true; store.save(); }
+        const report = (last && last.text) || (err && err.text) || '(no report)';
+        if (!handed) reply(200, { session: child.title, account: a ? a.label : '?', model: child.model, ok: !!(last && last.ok), result: report });
+        else if (store.session(parent.id) && !parent.userStopped && !parent.paused && !parent.archived) await runner.send(parent.id, `The delegated task “${child.title}” has finished${last && last.ok ? '' : ' with errors'}. Its report:\n\n${report}`, { silentUser: true, auto: true, from: `task “${child.title}”`, by: 'Claude Hub (task finished)' });
+      } catch (e) { if (!handed) reply(500, { error: String(e.message || e) }); }
+      finally { waiting.delete(child.id); holding.get(parent.id).delete(hand); }
     });
   });
   server.requestTimeout = 0; server.headersTimeout = 0; server.timeout = 0;
@@ -151,4 +167,4 @@ function oldPorts(server) {
   });
 }
 
-module.exports = { start };
+module.exports = { start, release };
