@@ -765,7 +765,7 @@ async function wake(it, prompt, runner, grant) {
   return sid;
 }
 async function autopilot(runner) {
-  if (apBusy || !autopilotOn() || process.env.CLAUDEHUB_SELFTEST || require('./nighthold').active()) return;
+  if (apBusy || !autopilotOn() || process.env.CLAUDEHUB_SELFTEST || require('./nighthold').imminent()) return;
   apBusy = true;
   try {
     const st = await state(runner); const s = (LAST && LAST.slot) || {};

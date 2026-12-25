@@ -22,6 +22,10 @@ function active(now = Date.now()) {
   return !!h && h.until * 1000 > now && now - h.at * 1000 < 180e3; // not refreshed for 3 min: the Monitor is closed
 }
 
+// The hibernation countdown is running. Unreal work stops only then: the PC can stay on for hours inside the night window,
+// and waiting chats go on with their turns meanwhile.
+function imminent(now = Date.now()) { return active(now) && !!(read(HOLD) || {}).imminent; }
+
 let D = Object.assign({ at: 0, left: [], log: [] }, read(FILE));
 const save = () => { D.log = D.log.slice(-100); try { fs.writeFileSync(FILE, JSON.stringify(D, null, 1)); } catch {} };
 
@@ -84,4 +88,4 @@ function tick(runner, now = Date.now()) {
 let timer = null;
 function start(runner) { if (!timer) timer = setInterval(() => { try { tick(runner); } catch {} }, 20e3); }
 
-module.exports = { active, candidates, tick, start, _state: () => D };
+module.exports = { active, candidates, tick, start, _state: () => D, imminent };
