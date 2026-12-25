@@ -811,12 +811,15 @@ async function autopilot(runner) {
     }
     if (cleared) return;
     // A chat of Claude Hub that fell out of the queue while it still waits for Unreal gets its place back. That costs no
-    // turn: it is woken when Unreal is its turn.
+    // turn: it is woken when Unreal is its turn. All of them in one look (one a minute left Unreal to others for a
+    // quarter of an hour after many fell out together).
+    let back = 0;
     for (const x of st.items.filter((y) => y.state === 'interrupted' && y.hubSid && !y.byName && now - new Date(y.at || y.since).getTime() < 24 * 3600e3)) {
       const xs = store.session(x.hubSid); const key = 'requeue|' + x.owner + '|' + (x.at || x.since);
       if (!chatWants(xs) || AP.done[key] || xs.status === 'running' || (await guardState(x)) !== 'waiting') continue;
-      AP.done[key] = now; apSave(); await ps(['resume', x.owner]).catch(() => {}); note(x, 'Back in the Unreal queue at its old place', xs.id); return;
+      AP.done[key] = now; apSave(); await ps(['resume', x.owner]).catch(() => {}); note(x, 'Back in the Unreal queue at its old place', xs.id); back++;
     }
+    if (back) return;
     // Nobody live is waiting and Unreal is free or unused: restart the oldest chat that stopped waiting.
     const liveWaiting = st.items.some((x) => x.state === 'waiting');
     const holderBusy = h && (h.state === 'starting' || (h.wd && h.wd.progress) || (h.lastActive && now - h.lastActive < 10 * 60e3));
