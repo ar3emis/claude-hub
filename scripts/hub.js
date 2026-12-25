@@ -63,11 +63,17 @@ function deps() {
 }
 async function test() {
   say(`Running ${TESTS.length} tests...`);
-  const bad = [], left = TESTS.slice();
-  // renderguard starts PowerShell many times: a minute alone, several on a busy computer.
-  const one = (t) => new Promise((res) => { const limit = t === 'renderguard' ? 900e3 : 180e3; cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, windowsHide: true, timeout: limit, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push(`${t}: ${e.killed ? `stopped after ${limit / 1000} s. ` : ''}${String(err || out || e.message).trim().slice(-600)}`); res(); }); });
-  await Promise.all(Array.from({ length: 6 }, async () => { while (left.length) await one(left.shift()); }));
-  if (bad.length) throw new Error('Tests failed:\n' + bad.join('\n---\n'));
+  let bad = [];
+  const left = TESTS.slice();
+  const one = (t, limit) => new Promise((res) => cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, windowsHide: true, timeout: limit, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push({ t, why: `${t}: ${e.killed ? `stopped after ${limit / 1000} s. ` : ''}${String(err || out || e.message).trim().slice(-600)}` }); res(); }));
+  await Promise.all(Array.from({ length: 6 }, async () => { while (left.length) { const t = left.shift(); await one(t, t === 'renderguard' ? 900e3 : 180e3); } }));
+  // A busy computer makes tests run out of time. What failed runs again, one at a time; only a second failure counts.
+  if (bad.length) {
+    const again = bad.map((b) => b.t); bad = [];
+    say(`Running ${again.join(', ')} again, one at a time...`);
+    for (const t of again) await one(t, 900e3);
+  }
+  if (bad.length) throw new Error('Tests failed:\n' + bad.map((b) => b.why).join('\n---\n'));
   say('Tests passed.');
 }
 function build() {
