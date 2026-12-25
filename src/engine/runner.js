@@ -39,7 +39,7 @@ Requests to another agent or app: "ask it / tell it / have it do X" means the us
 const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your process exits. Monitors, background commands and agents you left behind are stopped or can no longer reach you, so a turn that ends "waiting for" something usually just stops the task.
 - Run subagents and long commands in the background (run_in_background) so you can answer the user while they work. A message that arrives while you work is an addition: answer it right away and carry on; never stop or redo running work because of it.
 - Wait inside the turn: run the long step in the foreground (up to 10 minutes per command, repeat as needed) and carry on when it is done.
-- While you hold the Unreal slot, stay in the turn and keep working until your Unreal steps are finished, then run ue-guard.ps1 stop so the next chat gets it. An editor that nobody drives is closed.
+- Unreal is shared by many chats, so hold it only while you run it: write the scripts, prepare the files and plan before you call ue-guard, run your Unreal steps back to back, review and document afterwards, then ue-guard.ps1 stop at once so the next chat gets it. When nothing of yours runs in Unreal for a few minutes while others wait, the slot is given to them; call ue-guard.ps1 again and you are first in line. Stay in the turn until your Unreal steps are finished. An editor that nobody drives is closed.
 - When ue-guard says BLOCKED (Unreal slot): do the parts that need no Unreal, then end your turn. Claude Hub keeps your place in the queue and wakes you when Unreal is yours. Do not poll for it and do not leave a waiting script or monitor behind.
 - Prefer one complete result over many restarts: finish and check the current version before starting another one.
 - Review Media shows the user only finished results: the videos and images whose full paths you name in your final report at the end of a turn. Name every finished deliverable there with its exact full path. Keep drafts, test renders, frames, stills, contact sheets and reference pictures out of that report (mention them mid-turn if useful, and save them in a drafts/work folder or CLAUDEHUB_TEMP\\media); they appear under Review Media > Working & references.`;
@@ -1056,6 +1056,9 @@ class Runner extends EventEmitter {
           else if (b.type === 'tool_use') {
             this.routeEv(sid, { k: 'tool', id: b.id, name: b.name, input: b.input, parent });
             if (/^(Task|Agent)$/.test(b.name)) this.spawnSubagentView(s, account, b, parent);
+            // Who in this chat uses Unreal and for what: the Unreal panel names the subagent and opens it.
+            const cmd = /^(Bash|PowerShell)$/.test(b.name) && b.input && String(b.input.command || '');
+            if (cmd && /ue-guard\.ps1[\\"']*\s+(?:editor|headless)\s/i.test(cmd)) { s.ueUse = { by: (parent && this.subOf[parent]) || null, what: String(b.input.description || '').slice(0, 120), at: Date.now() }; this.touch(s); }
           }
         }
         return;

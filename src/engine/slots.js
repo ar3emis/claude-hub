@@ -420,7 +420,9 @@ async function stateNow(runner, quick) {
   writePrio();
   const PR = prioSet();
   const isPrio = (q) => PR.owners.has(q.owner) || (q.sid && PR.sids.has(q.sid));
-  const queue = [...arr(s.queue).filter(isPrio), ...arr(s.queue).filter((q) => !isPrio(q))]; // the slot serves priority chats first
+  const lent = new Set(arr(s.lent).map((l) => l.owner)), rest = arr(s.queue).filter((q) => !isPrio(q));
+  // As the slot serves them: priority chats, then those that lent it out while not using it, then the others.
+  const queue = [...arr(s.queue).filter(isPrio), ...rest.filter((q) => lent.has(q.owner)), ...rest.filter((q) => !lent.has(q.owner))];
   const paused = new Set(arr(s.pausedOwners).map((p) => p.owner));
   const h = s.holder || null;
   // The chats on the project that has Unreal (a holder written by older code counts its owner as the one member).
@@ -442,7 +444,7 @@ async function stateNow(runner, quick) {
     const u = ue.find((x) => x.pid === h.pid);
     const elapsed = (now - new Date(h.since).getTime()) / 60e3;
     eta = Math.max(2, hold - elapsed);
-    unreal = { project: h.project, since: h.since, turnMin: h.turnMin || null, uePid: h.pid || null, ueMb: u ? u.mb : null, mode: h.mode, state: h.pid ? 'active' : 'starting', procs: ue.filter((x) => normProj(x.project) === normProj(h.project)).map((x) => ({ pid: x.pid, gui: x.gui, mb: x.mb })) };
+    unreal = { project: h.project, since: h.since, turnMin: h.turnMin || null, idleMin: h.idleMin || null, uePid: h.pid || null, ueMb: u ? u.mb : null, mode: h.mode, state: h.pid ? 'active' : 'starting', procs: ue.filter((x) => normProj(x.project) === normProj(h.project)).map((x) => ({ pid: x.pid, gui: x.gui, mb: x.mb })) };
     if (u) {
       unreal.ueBoot = u.boot || ''; unreal.ueStarted = u.started || h.since;
       const prev = CPU.get(u.pid); CPU.set(u.pid, { cpu: u.cpu, t: now });
@@ -468,6 +470,8 @@ async function stateNow(runner, quick) {
       const i = await owner(m.owner, raw, runner, m);
       const it = { ...i, ...unreal, state: unreal.state, mode: m.mode || h.mode, since: h.since, joined: m.since || h.since, lead: m.owner === h.owner, member: true, sessionGone: i.alive === false, job: m.job || 0 };
       if (m.owner === h.owner && i.lastActive && i.lastActive < new Date(h.since).getTime() + 30e3) it.bgJob = true; // got the slot from a background command and has not written since
+      const hs = i.hubSid && store.session(i.hubSid), use = hs && hs.ueUse;
+      if (use && now - use.at < 4 * 3600e3) { const c = use.by && store.session(use.by); it.use = { sid: c ? c.id : hs.id, agent: c ? c.title : '', what: use.what }; }
       it.working = !!((i.lastActive && now - i.lastActive < 10 * 60e3) || (m.job && ue.some((x) => x.pid === m.job)));
       items.push(it);
     }

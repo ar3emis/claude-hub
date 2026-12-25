@@ -2280,6 +2280,11 @@ function slChat(it, where) {
   const acts = where === 'now' ? `<span class="slr-a"><button class="ib" data-a="remove" title="Take it off Unreal">${ic('x', 13)}</button></span>` : `<span class="slr-a"><button class="ib${it.prio ? ' on' : ''}" data-a="prio" title="${it.prio ? 'Remove priority' : 'Priority: its project goes first'}">${ic('bolt', 13)}</button>${st === 'paused' ? `<button class="ib" data-a="resume" title="Resume">${ic('play', 12)}</button>` : `<button class="ib" data-a="pause" title="Skip it until you resume it">${ic('pause', 12)}</button>`}<button class="ib" data-a="remove" title="Take it off the list">${ic('x', 13)}</button></span>`;
   return `<div class="slr d-${dot}" data-o="${esc(it.owner)}" title="${esc(it.title)}${it.account ? ' · ' + esc(it.account) : ''}${it.reason ? '\n' + esc(it.reason) : ''}"><i></i><span class="slr-t">${it.prio ? `<b class="slr-p">${ic('bolt', 11)}</b>` : ''}${esc(it.title)}</span>${right ? `<span class="slr-s">${esc(right)}</span>` : ''}${acts}</div>`;
 }
+// Under the chat that has Unreal: which of its agents asked for it last, and for what. A click opens that one.
+function slUse(x) {
+  const u = x.use; if (!u) return '';
+  return `<div class="slr-u" data-sid="${esc(u.sid)}" title="Open ${u.agent ? 'this subagent' : 'this chat'}">↳ ${esc(u.agent ? 'Subagent: ' + u.agent : 'The chat itself')}${u.what ? ' · ' + esc(u.what) : ''}</div>`;
+}
 function slNow(g, d) {
   const mins = slSince(g.since);
   const busy = g.chats.some((x) => x.working) || (g.wd && g.wd.progress);
@@ -2292,12 +2297,13 @@ function slNow(g, d) {
   let note = '';
   if (g.pauseAfter) note = 'Pauses as soon as the render has ended.';
   else if (g.external) note = 'Opened outside the queue. Other projects wait until it closes.';
+  else if (g.noUeMin != null && !g.ueOpen && g.idleMin) note = waitingOthers ? `Nothing is running in Unreal. The next project gets it in ${slMin(Math.max(1, g.idleMin - g.noUeMin))} unless it runs again; this one then comes back first.` : 'Nothing is running in Unreal. Nobody is waiting, so it is kept for up to 20 min.';
   else if (g.noUeMin != null && !g.ueOpen) note = g.noUeMin >= 10 ? 'Nothing is open for it any more; the next project gets Unreal now.' : `Nothing is open for it yet; the next project gets Unreal in ${slMin(Math.max(1, 10 - g.noUeMin))} if that stays so.`;
   else if (!busy && waitingOthers && g.state === 'active') note = 'Nothing is happening in it. It is saved and closed automatically if it stays idle while others wait.';
   else if (g.wd && g.wd.rendering && waitingOthers) note = 'It is rendering and stays open until that has ended.';
   else if (waitingOthers && mins >= 60) note = `It has had Unreal for ${slMin(mins)} while other projects wait. ${g.turnMin ? 'It hands over after its current Unreal run and gets it back later to finish.' : 'It passes on when its Unreal work pauses or ends.'}`;
   const log = g.ueLog && g.ueLog.line ? `<div class="sln-log" title="${esc(g.ueLog.line)}">${slAgo(g.ueLog.at)} ago · ${esc(g.ueLog.line)}</div>` : '';
-  return `<div class="sln${busy ? ' busy' : ''}"><div class="sln-h"><i></i><b title="${esc(g.project)}">${esc(g.name)}</b><span class="sln-f">${facts.filter(Boolean).join(' · ')}</span><button class="ib" data-g="pausegroup" data-o="${esc((g.chats[0] || {}).owner || '')}" title="Save and close it: frees GPU and memory. Its chats go back to the front of the queue, paused">${ic('pause', 12)}</button></div>${log}<div class="sln-c">${g.chats.map((x) => slChat(x, 'now')).join('')}</div>${note ? `<div class="sln-n">${note}</div>` : ''}</div>`;
+  return `<div class="sln${busy ? ' busy' : ''}"><div class="sln-h"><i></i><b title="${esc(g.project)}">${esc(g.name)}</b><span class="sln-f">${facts.filter(Boolean).join(' · ')}</span><button class="ib" data-g="pausegroup" data-o="${esc((g.chats[0] || {}).owner || '')}" title="Save and close it: frees GPU and memory. Its chats go back to the front of the queue, paused">${ic('pause', 12)}</button></div>${log}<div class="sln-c">${g.chats.map((x) => slChat(x, 'now') + slUse(x)).join('')}</div>${note ? `<div class="sln-n">${note}</div>` : ''}</div>`;
 }
 function slWait(g, n) {
   const open = SLX.open.has(g.project);
@@ -2395,6 +2401,7 @@ $('slotList').addEventListener('click', (e) => {
     else if (gb.dataset.g === 'resumeall' && grp) slotAct('resumeall', null, grp.chats.map((x) => x.owner));
     return;
   }
+  const use = e.target.closest('.slr-u'); if (use) { openSession(use.dataset.sid); return; }
   const r = e.target.closest('.slr');
   if (r) { const b = e.target.closest('[data-a]'); slotAct(b ? b.dataset.a : 'open', r.dataset.o); return; } // a chat: open it live
   const w = e.target.closest('.slw');

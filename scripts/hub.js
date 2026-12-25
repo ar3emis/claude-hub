@@ -118,6 +118,7 @@ function progressWindow() {
 // A restart waits while you type or dictate (uistate.js), however long you keep at it, up to an hour. A Hub from before
 // that file existed cannot say: then it waits until the keyboard and mouse have been quiet for 2 minutes.
 async function whenNotTyping() {
+  { const j = info(); if (j.buildCommit && j.installedCommit === j.buildCommit) return; } // nothing to install: no reason to wait
   const ui = require('../src/engine/uistate'); let said = false;
   for (const t0 = Date.now(); running() && Date.now() - t0 < 60 * 60e3; await sleep(2000)) {
     const now = ui.load(DATA);
