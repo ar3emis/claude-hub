@@ -9,4 +9,5 @@ for (const [m, spec] of Object.entries(MAP)) {
 }
 // Desktop only. No remote handler for quarantine or restore.
 api.mediaCleanup = (...args) => ipcRenderer.invoke('media:cleanup', ...args);
+api.mediaMade = (...args) => ipcRenderer.invoke('media:made', ...args);
 contextBridge.exposeInMainWorld('hub', api);

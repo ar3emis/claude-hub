@@ -1128,7 +1128,10 @@ function toolBody(name, i) {
   return `<pre>${esc(JSON.stringify(i, null, 2).slice(0, 4000))}</pre>`;
 }
 // A tool call that made or read images / videos: small thumbnails on its row, AND surface created media directly in the chat transcript.
-function toolMedia(d, input, out, sid, host, parent) {
+// Calls that look things up: what they return names other chats' and older files, which are not this reply's.
+const LOOKUP_TOOL = /^(Grep|Glob|ToolSearch|mcp__hub__(chat_|agent_|list_|delegate_task))/;
+function toolMedia(d, input, out, sid, host, parent, name) {
+  if (LOOKUP_TOOL.test(name || '')) return;
   const src = JSON.stringify(input || {}) + '\n' + (out || '');
   const list = mediaList(src, 6);
   if (!list.length || d.dataset.tmedia) return;
@@ -1146,12 +1149,14 @@ function toolMedia(d, input, out, sid, host, parent) {
   if (host && !parent) {
     const seen = host._turnMedia || (host._turnMedia = new Set());
     const fresh = list.filter((p) => { const k = p.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+    // In the chat itself only what was made during this turn: listing a folder or reading a log must not fill the reply
+    // with pictures and videos of other work (2026-12-25).
     if (fresh.length) {
-      const pub = mediaInline(fresh.join('\n'), sid, 6);
-      if (pub) {
-        pub.classList.add('from-tool');
-        host.appendChild(pub);
-      }
+      const at = host.appendChild(document.createElement('div')), since = host._turnAt || Date.now() - 3600e3;
+      hub.mediaMade(fresh, since).then((made) => {
+        const pub = made.length ? mediaInline(made.join('\n'), sid, 6) : null;
+        if (pub) { pub.classList.add('from-tool'); at.replaceWith(pub); } else at.remove();
+      }, () => at.remove());
     }
   }
 }
@@ -1280,7 +1285,9 @@ function renderEvent(ev, sid) {
   const au = autoOf(ev);
   if (au) { host._cards = null; host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(autoNote(au, ev)); return; }
   switch (ev.k) {
-    case 'user': host._cards = null; host._turnMedia = new Set(); host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(el(`<div class="msg user"><div class="bub"></div><div class="uacts"><button class="rty" title="Retry: take back this message and its replies, and send it again">${ic('refresh', 13)}Retry</button><button class="frk" title="Fork: continue from this point in a new chat; this chat stays as it is">${ic('branch', 13)}Fork</button><button class="rwd" title="Rewind: take back this message and everything after it, and put the text back in the box to edit">${ic('undo', 13)}Rewind</button><button class="rmv" title="Remove this message and everything after it, as if it never happened">${ic('x', 13)}</button></div></div>`)); host.querySelectorAll('.msg.user.lastu').forEach((x) => x.classList.remove('lastu')); host.lastElementChild.classList.add('lastu'); if (ev.by) { const m0 = host.lastElementChild; m0.classList.add('byother'); m0.insertBefore(el(`<div class="ufrom">${esc(fromLabel(ev.by))}</div>`), m0.firstChild); } { const um = mediaInline(bubFill(host.lastElementChild.querySelector('.bub'), ev.text, sid), sid, 4); if (um) host.lastElementChild.querySelector('.bub').after(um); } break;
+    case 'user': host._cards = null; host._turnMedia = new Set(); host._turnAt = ev.t || 0; host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(el(`<div class="msg user"><div class="bub"></div><div class="uacts"><button class="rty" title="Retry: take back this message and its replies, and send it again">${ic('refresh', 13)}Retry</button><button class="frk" title="Fork: continue from this point in a new chat; this chat stays as it is">${ic('branch', 13)}Fork</button><button class="rwd" title="Rewind: take back this message and everything after it, and put the text back in the box to edit">${ic('undo', 13)}Rewind</button><button class="rmv" title="Remove this message and everything after it, as if it never happened">${ic('x', 13)}</button></div></div>`)); host.querySelectorAll('.msg.user.lastu').forEach((x) => x.classList.remove('lastu')); host.lastElementChild.classList.add('lastu'); if (ev.by) { const m0 = host.lastElementChild; m0.classList.add('byother'); m0.insertBefore(el(`<div class="ufrom">${esc(fromLabel(ev.by))}</div>`), m0.firstChild); } { const bub = host.lastElementChild.querySelector('.bub'), body = bubFill(bub, ev.text, sid); // another chat's message: its pictures stay its own, and a long one is folded
+      const peer = /^“/.test(ev.by || ''); if (peer && String(ev.text).length > 300) { bub.classList.add('folded'); bub.title = 'Message from another chat. Click to open or fold it.'; bub.onclick = () => bub.classList.toggle('folded'); }
+      const um = ev.by ? null : mediaInline(body, sid, 4); if (um) host.lastElementChild.querySelector('.bub').after(um); } break;
     case 'text': { clearLive('text'); const m = host.appendChild(el(`<div class="msg asst"><div class="md">${md(ev.text)}</div><div class="aacts"><button class="cpm" title="Copy this reply">${ic('copy', 13)}Copy</button></div></div>`)); m._t = ev.text; if (!ev.parent) { const seen = host._turnMedia || (host._turnMedia = new Set()); const fresh = mediaList(ev.text, 6).filter((p) => { const k = p.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); const ms = fresh.length ? mediaInline(fresh.join('\n'), sid, 6) : null; if (ms) m.appendChild(ms); } docDecorate(m, sid, host); break; }
     case 'thinking': {
       clearLive('thinking');
@@ -1331,7 +1338,7 @@ function renderEvent(ev, sid) {
         t.d.classList.remove('pending'); t.d.classList.add(ev.isError ? 'bad' : 'ok');
         t.d.querySelector('.ts').innerHTML = ic(ev.isError ? 'x' : 'check', 14, 2.4);
         if (ev.text && ev.text.trim()) t.d.querySelector('.tb').appendChild(el(`<div><div class="cap">${ev.isError ? 'Error' : 'Output'}</div><pre>${esc(ev.text.slice(0, 5000))}</pre></div>`));
-        if (!ev.isError) toolMedia(t.d, t.input, ev.text, sid, host, ev.parent);
+        if (!ev.isError) toolMedia(t.d, t.input, ev.text, sid, host, ev.parent, t.name);
         if (!ev.isError && t.name === 'Write' && t.input && fileTarget(t.input.file_path) === 'abs' && DOC_CARD_RX.test(t.input.file_path)) (WROTE[sid] = WROTE[sid] || new Set()).add(t.input.file_path);
         actsSync(t.d.parentElement);
       }

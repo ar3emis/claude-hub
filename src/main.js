@@ -496,6 +496,7 @@ H('review:mark', (paths, on) => { review.setReviewed(paths, on); return true; })
 H('media:open', (p) => (review.isMedia(p) ? shell.openPath(p) : 'not media'));
 H('media:missing', async (list) => (await Promise.all([].concat(list || []).slice(0, 40).map((p) => fs.promises.stat(String(p)).then((s) => (s.isFile() && s.size ? null : p), () => p)))).filter(Boolean));
 H('flow:agent', (e, sid, flowId, agentId) => { const s = store.session(sid); return require('./engine/flows').agentSteps(s && s.flowDirs && s.flowDirs[flowId], agentId); });
+H('media:made', async (list, since) => (await Promise.all([].concat(list || []).slice(0, 12).map((p) => fs.promises.stat(String(p)).then((s) => (s.isFile() && s.mtimeMs >= since - 5000 ? p : null), () => null)))).filter(Boolean));
 H('media:reveal', (p) => { if (review.isMedia(p)) shell.showItemInFolder(p); });
 // ---- documents and links in chat messages (2026-12-16): resolve, check, open, show in folder, preview
 function docAbs(p, sid) {
