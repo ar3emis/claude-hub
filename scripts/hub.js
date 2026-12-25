@@ -64,7 +64,8 @@ function deps() {
 async function test() {
   say(`Running ${TESTS.length} tests...`);
   const bad = [], left = TESTS.slice();
-  const one = (t) => new Promise((res) => cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, windowsHide: true, timeout: 180e3, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push(`${t}: ${String(err || out || e.message).trim().slice(-600)}`); res(); }));
+  // renderguard starts PowerShell many times: a minute alone, several on a busy computer.
+  const one = (t) => new Promise((res) => { const limit = t === 'renderguard' ? 900e3 : 180e3; cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, windowsHide: true, timeout: limit, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push(`${t}: ${e.killed ? `stopped after ${limit / 1000} s. ` : ''}${String(err || out || e.message).trim().slice(-600)}`); res(); }); });
   await Promise.all(Array.from({ length: 6 }, async () => { while (left.length) await one(left.shift()); }));
   if (bad.length) throw new Error('Tests failed:\n' + bad.join('\n---\n'));
   say('Tests passed.');
