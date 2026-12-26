@@ -55,7 +55,10 @@ while ($true) {
       $pri = Get-Priority; $first = $pri -and (@($pri.items | ForEach-Object { $_.owner }) -contains $owner)
       $open = @(Get-UeProcs | Where-Object { (Get-Norm $_.project) -eq (Get-Norm $h.project) })
       $next = Get-NextOwner $s
-      if ($had -lt $SlotTurnMin -or $first -or $open.Count -or -not $next -or $next.owner -eq $owner) { $h.project = $project; $h.lastUse = $now; return '' }
+      if ($had -lt $SlotTurnMin -or @($open | Where-Object { $_.gui }).Count -or -not $next -or $next.owner -eq $owner) { $h.project = $project; $h.lastUse = $now; return '' }
+      if ($first) { $s.yield = @(@($s.yield) + $owner | Select-Object -Unique) } # priority goes first again after one other
+      # Runs still going are finished, but no further one starts: otherwise runs that overlap keep the turn for ever.
+      if ($open.Count) { return "your turn of $SlotTurnMin min is over and other projects wait; no new run starts until the ones still running have ended" }
       # The turn is over and others wait: to the end of the queue, unfinished work goes on at the next turn.
       $s.queue = @($s.queue) + @(@{ owner = $owner; project = $project; mode = $action; since = $now; lastPoll = $now }); Remove-Holder $s $owner
       Write-SlotLog "TURN OVER $owner after $had min"

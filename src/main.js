@@ -273,7 +273,7 @@ H('session:menu', (sid) => {
   const fork = (accountId) => runner.fork(sid, { accountId }).then((c) => send('hub:open', c.id)).catch((e) => send('hub:notify', { title: 'Fork failed', body: e.message, kind: 'error' }));
   const tpl = [
     { label: s.pinned ? 'Unpin' : 'Pin to top', click: () => { s.pinned = !s.pinned; store.save(); pushState(); } },
-    { label: s.priority ? 'Remove Unreal priority' : 'Priority for Unreal (goes first in the queue)', click: () => { s.priority = !s.priority; store.save(); slots.writePrio(); pushState(); } },
+    { label: s.priority ? 'Remove Unreal priority' : 'Priority for Unreal (goes first; turns still apply)', click: () => { s.priority = !s.priority; store.save(); slots.writePrio(); pushState(); } },
     { label: 'Rename', click: () => send('hub:rename', sid) },
     ...((s.kind || 'chat') === 'chat' && !s.role && !s.parentId && SECS().length ? [{ label: 'May manage chats in', submenu: [{ id: '', name: 'No section' }, ...SECS()].map((x) => ({ label: x.name, type: 'radio', checked: (s.manages || '') === x.id, click: () => { if (x.id) s.manages = x.id; else delete s.manages; store.save(); pushState(); } })) }] : []),
     { type: 'separator' },

@@ -11,6 +11,9 @@ $SlotTurnMin = 60
 # Held only while used: with nothing of its project running for this long while others wait, the slot is lent to them
 # (2026-12-25). The lender comes back first in line and goes on with what is left of its turn.
 $SlotIdleMin = 3
+# While others wait, one headless run may take this long at most; past it, it is taken to be stuck (renders, cooks and
+# builds are left alone).
+$SlotRunMaxMin = 90
 # With a second graphics card a second project may run beside the first, when this much RAM is free for it.
 $SlotLaneRam = 20
 . (Join-Path $PSScriptRoot 'gpu-lib.ps1')
@@ -36,10 +39,11 @@ function Get-AgeMin($iso) { if (-not $iso) { return 9999 } ((Get-Date).ToUnivers
 function Write-SlotLog($m) { Add-Content -Path $SlotLog -Value "$(Get-Now) $m" -Encoding UTF8 }
 
 function Read-Slot {
-  $s = @{ holder = $null; more = @(); queue = @(); dropped = @(); lent = @(); pausedOwners = @(); userHold = $null; paused = $false }
+  $s = @{ holder = $null; more = @(); queue = @(); dropped = @(); lent = @(); pausedOwners = @(); yield = @(); userHold = $null; paused = $false }
   if (Test-Path $SlotFile) {
     $j = Get-Content $SlotFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $s.holder = $j.holder; $s.more = @($j.more | Where-Object { $_ }); $s.userHold = $j.userHold; $s.paused = [bool]$j.paused
+    $s.yield = @($j.yield | Where-Object { $_ })
     $s.queue = @(Get-Unique $j.queue); $s.dropped = @(Get-Unique $j.dropped); $s.pausedOwners = @($j.pausedOwners | Where-Object { $_ })
     $s.lent = @(Get-Unique $j.lent | Where-Object { (Get-AgeMin $_.at) -lt 180 })
   }
@@ -61,10 +65,13 @@ function Invoke-Slot([scriptblock]$Body) {
   } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }
 }
 function Get-UeProcs {
+  if ($env:SLOT_DRYRUN -and $env:SLOT_FAKE_UE) { return @(ConvertFrom-Json $env:SLOT_FAKE_UE | ForEach-Object { $_ }) }
   @(Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%'" | ForEach-Object {
     $p = ''; if ($_.CommandLine -match '([A-Za-z]:[^"]*?\.uproject)') { $p = $Matches[1] }
+    $born = $_.CreationDate
     @{ pid = [int]$_.ProcessId; gui = ($_.Name -notmatch 'Cmd'); project = $p; mb = [int]($_.WorkingSetSize / 1MB)
-       cpu = [math]::Round(($_.KernelModeTime + $_.UserModeTime) / 1e7, 1); started = $_.CreationDate.ToUniversalTime().ToString('o') } })
+       cpu = [math]::Round(($_.KernelModeTime + $_.UserModeTime) / 1e7, 1); started = $_.CreationDate.ToUniversalTime().ToString('o'); cmd = "$($_.CommandLine)"
+       orphan = -not (Get-CimInstance Win32_Process -Filter "ProcessId = $($_.ParentProcessId)" | Where-Object { $_.CreationDate -le $born }) } })
 }
 function Get-Norm($p) { ("$p" -replace '/', '\').ToLower() }
 function Get-FreeGb { [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1) }
@@ -78,12 +85,15 @@ function Test-Allowed($owner) {
   if (-not $p -or -not $p.only -or $p.onlyUntil -lt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) { return $true }
   [bool](@($p.only) | Where-Object { $_.owner -eq $owner })
 }
-# The queue in the order it is served: priority chats first.
+# The queue in the order it is served: priority chats first. One that has just used up its turn ('yield') lets one other
+# chat go before it: priority means going first, never holding Unreal for good.
 function Get-Ordered($s) {
   $p = Get-Priority; $pri = @(); if ($p) { $pri = @($p.items | ForEach-Object { $_.owner } | Where-Object { $_ }) }
   $back = @($s.lent | ForEach-Object { $_.owner })
-  @($s.queue | Where-Object { $pri -contains $_.owner }) + @($s.queue | Where-Object { $pri -notcontains $_.owner -and $back -contains $_.owner }) +
-    @($s.queue | Where-Object { $pri -notcontains $_.owner -and $back -notcontains $_.owner })
+  $last = @($s.yield)
+  $rest = @($s.queue | Where-Object { $last -notcontains $_.owner })
+  @($rest | Where-Object { $pri -contains $_.owner }) + @($rest | Where-Object { $pri -notcontains $_.owner -and $back -contains $_.owner }) +
+    @($rest | Where-Object { $pri -notcontains $_.owner -and $back -notcontains $_.owner }) + @($s.queue | Where-Object { $last -contains $_.owner })
 }
 function Get-NextOwner($s) {
   $held = @($s.pausedOwners | ForEach-Object { $_.owner })
@@ -98,6 +108,7 @@ function Set-Holder($s, $owner, $project, $mode, $gpu) {
   if ($l) { $h.used = $l.used }
   if ($s.holder) { $s.more = @($s.more) + @($h) } else { $s.holder = $h }
   $s.lent = @($s.lent | Where-Object { $_.owner -ne $owner })
+  $s.yield = @()
   $s.queue = @($s.queue | Where-Object { $_.owner -ne $owner })
   $s.dropped = @($s.dropped | Where-Object { $_.owner -ne $owner })
   Write-SlotLog "GRANTED $owner $project"
@@ -109,6 +120,13 @@ function Test-ProjectBusy($project) {
   [bool]@(Get-CimInstance Win32_Process | Where-Object {
     ((Get-Norm $_.ExecutablePath).StartsWith($dir)) -or
     ($_.Name -match '^(AutomationTool|UnrealBuildTool|dotnet|cl|link|ShaderCompileWorker)\.exe$' -and (Get-Norm $_.CommandLine).Contains($dir)) }).Count
+}
+# Headless runs of the holder's project that have gone on too long: ones the slot started for it, or ones whose launcher
+# is gone (nobody is waiting for their result). Never an open editor, a render, a cook or a build.
+function Get-StuckRuns($h) {
+  @(Get-UeProcs | Where-Object { -not $_.gui -and (Get-Norm $_.project) -eq (Get-Norm $h.project) -and
+    (@($h.started) -contains $_.pid -or $_.orphan) -and (Get-AgeMin $_.started) -ge $SlotRunMaxMin -and
+    "$($_.cmd)" -notmatch '(?i)MoviePipeline|MovieRenderPipeline|MovieSceneCapture|-run=(Cook|DerivedDataCache|ResavePackages)|BuildCookRun' })
 }
 # Closes only the Unreal processes this slot started for its holder.
 function Stop-HolderUnreal($h) {
