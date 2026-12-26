@@ -486,6 +486,8 @@ async function stateNow(runner, quick) {
     const it = { ...i, state: st, project: q.project, mode: q.mode, since: q.since, lastPoll: q.lastPoll };
     const hubChat = i.hubSid && store.session(i.hubSid);
     if (hubChat && hubChat.status === 'running' && (st === 'interrupted' || st === 'stalled')) st = 'waiting'; // it is working right now
+    // A chat that wrote in the last 10 min, or whose turn runs, is at work between two asks, not stopped.
+    if ((st === 'interrupted' || st === 'stalled') && (i.lastActive && now - i.lastActive < 10 * 60e3 || i.hubSid && runner.procs.has(i.hubSid))) it.state = st = 'waiting';
     if (st === 'interrupted') it.reason = 'its chat is not running any more';
     if (st === 'stalled') {
       const act = await chatActivity(i);
