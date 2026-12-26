@@ -2348,6 +2348,7 @@ function slotRender() {
   const ban = [];
   if (SL.err) ban.push('Could not read the queue: ' + esc(SL.err));
   if (d && d.userHold) ban.push(`You are using Unreal (${esc(String(d.userHold.project).split(/[\\/]/).pop().replace(/\.uproject$/i, ''))}). Chats wait until you have closed it or left it alone for 20 min.`);
+  if (d && d.dead) ban.push(esc(d.dead));
   if (d && d.boardPaused) ban.push('The workboard is paused: it starts no new tasks.');
   if (d) for (const u of d.unmanaged || []) ban.push(`${esc(u.projectName || 'An Unreal')} is open outside the queue (${(u.mb / 1024).toFixed(1)} GB); everyone waits until it closes.`);
   if (d && (d.only || []).length) ban.push(`Until they are finished, Unreal goes only to: ${d.only.map((x) => `<b>${esc(x.title)}</b>`).join(', ')}. <button class="sl-only">Let everyone in</button>`);

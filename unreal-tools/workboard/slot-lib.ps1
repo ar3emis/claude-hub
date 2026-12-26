@@ -14,6 +14,9 @@ $SlotIdleMin = 3
 # While others wait, one headless run may take this long at most; past it, it is taken to be stuck (renders, cooks and
 # builds are left alone).
 $SlotRunMaxMin = 90
+# A background run that uses no processor for this long is stale and closed: sooner when nobody waits for its result.
+$SlotStaleQuietMin = 30
+$SlotOrphanQuietMin = 10
 # With a second graphics card a second project may run beside the first, when this much RAM is free for it.
 $SlotLaneRam = 20
 . (Join-Path $PSScriptRoot 'gpu-lib.ps1')
@@ -128,6 +131,49 @@ function Get-StuckRuns($h) {
   @(Get-UeProcs | Where-Object { -not $_.gui -and (Get-Norm $_.project) -eq (Get-Norm $h.project) -and
     (@($h.started) -contains $_.pid -or $_.orphan) -and (Get-AgeMin $_.started) -ge $SlotRunMaxMin -and
     "$($_.cmd)" -notmatch '(?i)MoviePipeline|MovieRenderPipeline|MovieSceneCapture|-run=(Cook|DerivedDataCache|ResavePackages)|BuildCookRun' })
+}
+function Read-Json($f) { if (Test-Path $f) { try { return Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch {} }; $null }
+function Write-Json($f, $v) { [IO.File]::WriteAllText($f, (ConvertTo-Json $v -Depth 4), (New-Object Text.UTF8Encoding $false)) }
+# Processes that have ended but that Windows cannot free (a thread stuck in a driver): they keep their memory until the
+# PC restarts. Unreal itself and packaged builds of a game.
+function Get-DeadProcs {
+  if ($env:SLOT_DRYRUN) { return @(if ($env:SLOT_FAKE_DEAD) { ConvertFrom-Json $env:SLOT_FAKE_DEAD | ForEach-Object { $_ } }) }
+  @(Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%' OR Name LIKE '%-Win64-%'" | ForEach-Object {
+    $g = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+    if ($g -and $g.HasExited) { @{ pid = [int]$_.ProcessId; started = $_.CreationDate.ToUniversalTime().ToString('o'); gb = [math]::Round($g.PrivateMemorySize64 / 1GB, 1) } } })
+}
+# Every background Unreal on this PC, whoever started it (never an editor window): closed when it has gone stale.
+# What has ended and still holds memory is written to state\dead-procs.json for Claude Hub to tell the user.
+function Update-Stale {
+  $file = Join-Path $SlotState 'stale.json'; $old = Read-Json $file; $now = Get-Now
+  $runs = @{}; $seen = @{}
+  foreach ($u in @(Get-UeProcs | Where-Object { -not $_.gui })) {
+    $key = "$($u.pid)|$($u.started)"; $was = if ($old -and $old.runs) { $old.runs.$key }
+    $quietSince = $now
+    # Under half a percent of one core since the last look counts as doing nothing.
+    if ($was -and ([double]$u.cpu - [double]$was.cpu) -le (0.3 * (Get-AgeMin $was.at))) { $quietSince = $was.quietSince }
+    $quiet = Get-AgeMin $quietSince; $age = Get-AgeMin $u.started
+    $render = "$($u.cmd)" -match '(?i)MoviePipeline|MovieRenderPipeline|MovieSceneCapture|-run=(Cook|DerivedDataCache|ResavePackages)|BuildCookRun'
+    $why = ''
+    if ($quiet -ge $SlotStaleQuietMin) { $why = "idle for $([int]$quiet) min" }
+    elseif ($u.orphan -and $quiet -ge $SlotOrphanQuietMin) { $why = "its launcher is gone, idle for $([int]$quiet) min" }
+    elseif ($u.orphan -and -not $render -and $age -ge $SlotRunMaxMin) { $why = "its launcher is gone, running $([int]$age) min" }
+    if ($why) {
+      Write-SlotLog "STALE RUN closed: $($u.pid) $($u.project) ($why)"
+      if (-not $env:SLOT_DRYRUN) { Stop-Process -Id $u.pid -Force -ErrorAction SilentlyContinue }
+    } else { $runs[$key] = @{ cpu = $u.cpu; at = $now; quietSince = $quietSince } }
+  }
+  # Ending takes a moment: only what was already dead at an earlier look, 45 s or more ago, is reported.
+  $dead = @()
+  foreach ($d in @(Get-DeadProcs)) {
+    $key = "$($d.pid)|$($d.started)"; $at = if ($old -and $old.dead) { $old.dead.$key }
+    if (-not $at) { $at = $now }
+    $seen[$key] = $at
+    if ((Get-AgeMin $at) -ge 0.75) { $dead += $d }
+  }
+  Write-Json $file @{ runs = $runs; dead = $seen }
+  $gb = 0.0; foreach ($d in $dead) { $gb += $d.gb }
+  Write-Json (Join-Path $SlotState 'dead-procs.json') @{ count = $dead.Count; gb = [math]::Round($gb, 1); pids = @($dead | ForEach-Object { $_.pid }); at = $now }
 }
 # Closes only the Unreal processes this slot started for its holder.
 function Stop-HolderUnreal($h) {

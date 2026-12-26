@@ -1783,7 +1783,7 @@ app.whenReady().then(async () => {
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_SCHED) scheduler.start(runner);
   slots.startWatch(runner); // live views of chats running elsewhere keep updating
   if (!process.env.CLAUDEHUB_SELFTEST) { try { const n = require('./engine/unrealtools').install(); if (n.length) bootLog('Unreal scripts updated: ' + n.join(', ')); } catch (e) { bootLog('Unreal scripts not updated: ' + e.message); } }
-  if (!process.env.CLAUDEHUB_SELFTEST) { slots.startWatchdog(); slots.startAutopilot(runner); } // keeps the Unreal queue moving
+  if (!process.env.CLAUDEHUB_SELFTEST) { slots.startWatchdog(runner); slots.startAutopilot(runner); } // keeps the Unreal queue moving
   if (process.env.CLAUDEHUB_SELFTEST) return; // the self-test never renews or polls the real accounts
   // Refresh account quotas FIRST (capped at 6s so startup never stalls), THEN auto-resume interrupted sessions.
   const refreshP = runner.refreshAll().catch(() => {});

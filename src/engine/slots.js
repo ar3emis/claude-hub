@@ -538,7 +538,7 @@ async function stateNow(runner, quick) {
   const managed = new Set([h && h.pid, ...more.map((m) => m.pid)].filter(Boolean));
   const holderProj = h ? normProj(h.project) : null;
   return {
-    items, groups, finished, holdMin: Math.round(hold), userHold: s.userHold || null, boardPaused: !!s.paused,
+    items, groups, finished, holdMin: Math.round(hold), userHold: s.userHold || null, boardPaused: !!s.paused, dead: await readDead().then((d) => d && deadText(d)),
     unmanaged: ue.filter((u) => !managed.has(u.pid) && normProj(u.project) !== holderProj && !more.some((m) => normProj(m.project) === normProj(u.project))).map((u) => { const w = wdRow(u.pid); return { pid: u.pid, gui: u.gui, project: u.project, projectName: projLabel(u.project, projs), mb: u.mb, wd: w ? { cpuPct: w.cpuPct, why: w.why, ageMin: w.ageMin } : null }; }),
     wdActions: arr(wd.actions).filter((a) => now - new Date(a.at).getTime() < 3 * 3600e3).slice(-3),
     autopilot: { on: autopilotOn(), log: AP.log.slice(-8) },
@@ -554,16 +554,27 @@ async function readWatchdog() {
 // slot-watchdog.ps1 keeps the Unreal queue moving: a holder with no Unreal for 10 min loses the slot, an abandoned
 // Unreal (idle, its chat quiet, the user away, others waiting) is saved and closed. The Agent Shutdown Monitor runs it
 // at night too; a mutex keeps it to one run at a time.
-let wdT = null;
+let wdT = null, DEAD_TOLD = 0;
+// Unreal processes that have ended but still hold memory (slot-watchdog.ps1 lists them): nothing can close those.
+async function readDead() {
+  try { const d = JSON.parse((await fsp.readFile(path.join(SLOTDIR, 'state', 'dead-procs.json'), 'utf8')).replace(/^\uFEFF/, '')); return d.count ? { count: d.count, gb: d.gb } : null; } catch { return null; }
+}
 // The slot scripts give chats 15 minutes after a restart before a missed call costs them their place.
 function restarted() { try { fs.writeFileSync(path.join(SLOTDIR, 'state', 'hub-restart.json'), JSON.stringify({ at: new Date().toISOString() })); } catch {} }
-function startWatchdog() {
+const deadText = (d) => `${d.count} Unreal process${d.count === 1 ? ' has' : 'es have'} ended but Windows cannot free ${d.count === 1 ? 'it' : 'them'} (${d.gb} GB reserved). Only a restart of the PC does.`;
+function startWatchdog(runner) {
   if (wdT) return;
   restarted();
   let running = false;
   const run = () => {
     if (running) return; running = true;
-    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(SLOTDIR, 'slot-watchdog.ps1')], { windowsHide: true, timeout: 8 * 60e3, killSignal: 'SIGKILL', env: PSENV }, () => { running = false; });
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(SLOTDIR, 'slot-watchdog.ps1')], { windowsHide: true, timeout: 8 * 60e3, killSignal: 'SIGKILL', env: PSENV }, async () => {
+      running = false;
+      const d = await readDead();
+      // Said when it first happens and again only when more have got stuck.
+      if (d && d.count > DEAD_TOLD && runner) runner.emit('hub-notify', { title: 'Restart the PC to free memory', body: deadText(d), kind: 'ask', ms: 20000 });
+      DEAD_TOLD = d ? d.count : 0;
+    });
   };
   setTimeout(run, 15e3);
   wdT = setInterval(run, 60e3);

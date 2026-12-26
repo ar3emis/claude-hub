@@ -33,4 +33,16 @@ const ue = [run(11), run(12, { orphan: true }), run(13), run(14, { orphan: true,
 r = ps('workboard/slot-watchdog.ps1', [], ue);
 const stuck = [...log().matchAll(/STUCK RUN stopped: (\d+)/g)].map((m) => +m[1]);
 assert.deepStrictEqual(stuck, [11, 12], 'old runs of the slot and old abandoned ones only: ' + stuck + r.out);
+// Background runs that have gone stale are closed whoever started them; what ended but stays listed is reported.
+const long = new Date(Date.now() - 3600e3).toISOString();
+const bg = [run(21, { project: B, cpu: 5 }), run(22, { project: B, cpu: 5, orphan: true }), run(23, { project: B, cpu: 900 }), run(24, { project: B, cpu: 5, gui: true })];
+const seenAt = (u, min) => [u.pid + '|' + u.started, { cpu: 5, at: new Date(Date.now() - 60e3).toISOString(), quietSince: new Date(Date.now() - min * 60e3).toISOString() }];
+const stale = path.join(state, 'stale.json');
+fs.writeFileSync(stale, JSON.stringify({ runs: Object.fromEntries([seenAt(bg[0], 40), seenAt(bg[1], 12), seenAt(bg[2], 40), seenAt(bg[3], 40)]), dead: { ['31|' + old]: long } }));
+process.env.SLOT_FAKE_DEAD = JSON.stringify([{ pid: 31, started: old, gb: 8.5 }, { pid: 32, started: old, gb: 2 }]);
+fs.rmSync(path.join(state, 'unreal-slot.log'));
+r = ps('workboard/slot-watchdog.ps1', [], bg);
+assert.deepStrictEqual([...log().matchAll(/STALE RUN closed: (\d+)/g)].map((m) => +m[1]), [21, 22], 'idle background runs only: ' + log() + r.out);
+const dead = JSON.parse(fs.readFileSync(path.join(state, 'dead-procs.json'), 'utf8').replace(/^\uFEFF/, ''));
+assert.deepStrictEqual([dead.count, dead.gb], [1, 8.5], 'one just ended is not reported yet');
 console.log('SLOTTURN OK'); process.exit(0);

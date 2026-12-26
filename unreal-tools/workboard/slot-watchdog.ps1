@@ -1,6 +1,7 @@
 # Keeps the queue moving: a holder that is not using Unreal lends it to whoever waits, and loses it after 20 minutes.
 . (Join-Path $PSScriptRoot 'slot-lib.ps1')
 Invoke-Slot { param($s)
+  try { Update-Stale } catch { Write-SlotLog "STALE CHECK failed: $($_.Exception.Message)" }
   foreach ($h in @(Get-Holders $s)) {
     if (Get-NextOwner $s) {
       foreach ($r in @(Get-StuckRuns $h)) {
