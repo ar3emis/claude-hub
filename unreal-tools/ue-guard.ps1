@@ -1,0 +1,152 @@
+# The only way a chat should start Unreal on this PC.
+#   ue-guard.ps1 editor   <project.uproject> [editor args...] [-Owner name] [-Wait minutes]   opens or reuses the editor, keeps the slot
+#   ue-guard.ps1 headless <project.uproject> [commandlet args...] [-Owner name] [-Wait minutes]  runs UnrealEditor-Cmd, keeps the slot
+#   ue-guard.ps1 stop     <project.uproject> [-Owner name]   closes what it started and gives the slot to the next chat
+#   ue-guard.ps1 status
+#   ue-guard.ps1 parallel <project.uproject> <runs.txt> [-Owner name]   headless runs side by side, one per graphics card;
+#       one argument line per run. Only runs that do not save the same assets: separate shots, frame ranges, checks.
+#   ue-guard.ps1 lean     <project.uproject> [off A,B | on A,B | reset]   what runs of it switch off to save memory
+# Exit 3 = BLOCKED: another chat has Unreal; your place in the queue is kept.
+. (Join-Path $PSScriptRoot 'workboard\slot-lib.ps1')
+. (Join-Path $PSScriptRoot 'workboard\lean-lib.ps1')
+$action = "$($args[0])".ToLower()
+$owner = $env:WORKBOARD_OWNER; $wait = 0; $project = ''; $extra = @()
+for ($i = 1; $i -lt $args.Count; $i++) {
+  $a = "$($args[$i])"
+  if ($a -eq '-Owner') { $owner = "$($args[++$i])" }
+  elseif ($a -eq '-Wait') { $wait = [int]$args[++$i] }
+  elseif (-not $project -and $a -like '*.uproject') { $project = [IO.Path]::GetFullPath($a) }
+  else { $extra += $a }
+}
+if (-not $owner) { $owner = "shell-$PID" }
+
+if ($action -eq 'status') { Get-Content $SlotFile -Raw -ErrorAction SilentlyContinue; "Free RAM: $(Get-FreeGb) GB"; Get-Gpus | ForEach-Object { "GPU $($_.id): $($_.name), $($_.free) of $($_.total) GB free, $($_.temp) C" }; exit 0 }
+if ($action -eq 'lean' -and $project) {
+  $verb = "$($extra | Select-Object -First 1)".ToLower()
+  $names = @(($extra | Select-Object -Skip 1) -join ',' -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\w+$' })
+  $l = Read-Lean $project
+  if ($verb -eq 'off') { $l.off = @(@($l.off) + $names | Select-Object -Unique); $l.keep = @($l.keep | Where-Object { $names -notcontains $_ }); Save-Lean $l }
+  elseif ($verb -eq 'on') { $l.keep = @(@($l.keep) + $names | Select-Object -Unique); $l.off = @($l.off | Where-Object { $names -notcontains $_ }); Save-Lean $l }
+  elseif ($verb -eq 'reset') { $l.off = @(); $l.keep = @(); Save-Lean $l }
+  Show-Lean $project; exit 0
+}
+if ($action -notin 'editor', 'headless', 'stop', 'parallel' -or -not $project) { 'usage: ue-guard.ps1 editor|headless|parallel|stop <project.uproject> [args] [-Owner name] [-Wait minutes]'; exit 2 }
+
+if ($action -eq 'stop') {
+  Invoke-Slot { param($s)
+    $s.queue = @($s.queue | Where-Object { $_.owner -ne $owner })
+    $s.lent = @($s.lent | Where-Object { $_.owner -ne $owner })
+    $mine = Get-Holders $s | Where-Object { $_.owner -eq $owner } | Select-Object -First 1
+    if (-not $mine) { return 'You do not hold the slot; taken out of the queue.' }
+    $n = Stop-HolderUnreal $mine; Remove-Holder $s $owner; Write-SlotLog "STOP $owner"
+    "Stopped $n Unreal process(es). The slot is free."
+  }
+  exit 0
+}
+
+if (-not (Test-Path $project)) { "No such project: $project"; exit 2 }
+$deadline = (Get-Date).AddMinutes($wait)
+while ($true) {
+  $why = Invoke-Slot { param($s)
+    $now = Get-Now
+    $h = Get-Holders $s | Where-Object { $_.owner -eq $owner } | Select-Object -First 1
+    if ($h) {
+      $had = [int]((Get-AgeMin $h.since) + $h.used)
+      $pri = Get-Priority; $first = $pri -and (@($pri.items | ForEach-Object { $_.owner }) -contains $owner)
+      $open = @(Get-UeProcs | Where-Object { (Get-Norm $_.project) -eq (Get-Norm $h.project) })
+      $next = Get-NextOwner $s
+      if ($had -lt $SlotTurnMin -or $first -or $open.Count -or -not $next -or $next.owner -eq $owner) { $h.project = $project; $h.lastUse = $now; return '' }
+      # The turn is over and others wait: to the end of the queue, unfinished work goes on at the next turn.
+      $s.queue = @($s.queue) + @(@{ owner = $owner; project = $project; mode = $action; since = $now; lastPoll = $now }); Remove-Holder $s $owner
+      Write-SlotLog "TURN OVER $owner after $had min"
+      return "your turn of $SlotTurnMin min is over (you had it $had min) and other projects wait; you get Unreal again to finish"
+    }
+    $q = $s.queue | Where-Object { $_.owner -eq $owner } | Select-Object -First 1
+    if ($q) { $q.lastPoll = $now; $q.project = $project }
+    else { $s.queue = @($s.queue) + @(@{ owner = $owner; project = $project; mode = $action; since = $now; lastPoll = $now }) }
+    if ($s.userHold) { return 'you hold Unreal yourself' }
+    $lane = $null
+    if ($s.holder) {
+      $lane = Get-Lane $s $project
+      if (-not $lane) { return "held by $($s.holder.owner) for $([IO.Path]::GetFileNameWithoutExtension($s.holder.project))" }
+    }
+    $next = Get-NextOwner $s
+    if (-not $next -or $next.owner -ne $owner) { return 'other chats are ahead of you' }
+    if ((Get-FreeGb) -lt 8 -and -not $env:SLOT_DRYRUN) { return "only $(Get-FreeGb) GB of RAM is free (8 GB needed)" }
+    Set-Holder $s $owner $project $action $lane
+    ''
+  }
+  if (-not $why) { break }
+  if ((Get-Date) -ge $deadline) { "BLOCKED (Unreal slot): $why. Your place is kept under owner '$owner'."; exit 3 }
+  Start-Sleep -Seconds 15
+}
+
+$ver = (Get-Content $project -Raw | ConvertFrom-Json).EngineAssociation
+$bin = "C:\Program Files\Epic Games\UE_$ver\Engine\Binaries\Win64"
+if (-not (Test-Path $bin)) { "Engine for this project not found ($ver). Installed: $((Get-ChildItem 'C:\Program Files\Epic Games' -Filter 'UE_*').Name -join ', ')"; Invoke-Slot { param($s) Remove-Holder $s $owner }; exit 2 }
+# Quote the value of an argument that holds spaces: -ExecCmds="py script.py"
+$line = @("`"$project`"") + @($extra | ForEach-Object { if ($_ -match '\s' -and $_ -match '^(-[^=]+=)(.*)$') { "$($Matches[1])`"$($Matches[2])`"" } elseif ($_ -match '\s') { "`"$_`"" } else { $_ } })
+
+$runsFile = ''; if ($action -eq 'parallel') { $runsFile = "$($extra | Select-Object -First 1)"; $extra = @(); $line = @("`"$project`"") }
+$lean = @(Get-LeanArgs $project $extra)
+$line += $lean
+# With more than one card, this project stays on the card it was given.
+$gpus = @(Get-Gpus)
+$mine = Invoke-Slot { param($s) Get-Holders $s | Where-Object { $_.owner -eq $owner } | Select-Object -First 1 }
+if ($gpus.Count -gt 1 -and $action -ne 'parallel' -and "$extra" -notmatch '(?i)graphicsadapter=') {
+  $card = $gpus | Where-Object { $_.id -eq $mine.gpu } | Select-Object -First 1
+  if ($card -and $null -ne (Get-AdapterIndex $card $gpus)) { $line += "-graphicsadapter=$(Get-AdapterIndex $card $gpus)" }
+}
+
+function Add-Started($id) { Invoke-Slot { param($s) foreach ($h in (Get-Holders $s)) { if ($h.owner -eq $owner) { $h.pid = $id; $h.started = @($h.started) + @($id); $h.lastUse = Get-Now } } } | Out-Null }
+function Set-Used { Invoke-Slot { param($s) foreach ($h in (Get-Holders $s)) { if ($h.owner -eq $owner) { $h.lastUse = Get-Now; $h.pid = 0 } } } | Out-Null }
+
+if ($action -eq 'parallel') {
+  if (-not (Test-Path $runsFile)) { "No such file: $runsFile (one line of Unreal arguments per run)"; exit 2 }
+  $runs = @(Get-Content $runsFile | Where-Object { $_.Trim() })
+  # Cards nobody else's Unreal is on.
+  $others = Invoke-Slot { param($s) Get-Holders $s | Where-Object { $_.owner -ne $owner } | ForEach-Object { $_.gpu } }
+  $cards = @($gpus | Where-Object { @($others) -notcontains $_.id -and ($gpus.Count -eq 1 -or $null -ne (Get-AdapterIndex $_ $gpus)) })
+  if (-not $cards.Count) { $cards = @($null) }
+  $busy = @{}; $next = 0; $failed = 0
+  while ($next -lt $runs.Count -or $busy.Count) {
+    for ($c = 0; $c -lt $cards.Count -and $next -lt $runs.Count; $c++) {
+      if ($busy.ContainsKey($c) -or ($busy.Count -and -not $env:SLOT_DRYRUN -and (Get-FreeGb) -lt 12)) { continue }
+      $adapter = ''; if ($gpus.Count -gt 1 -and $cards[$c]) { $adapter = "-graphicsadapter=$(Get-AdapterIndex $cards[$c] $gpus)" }
+      $log = Join-Path (Split-Path $project) "Saved\Logs\parallel-$($next + 1).log"
+      $cmd = "$($line -join ' ') $($runs[$next]) $adapter -abslog=`"$log`""
+      if ($env:SLOT_DRYRUN) { "RUN $($next + 1) (dry run) $($runs[$next]) $adapter"; $next++; continue }
+      $p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $cmd -PassThru -WindowStyle Hidden
+      $null = $p.Handle; Add-Started $p.Id
+      $busy[$c] = @{ p = $p; n = $next + 1; log = $log }; $next++
+    }
+    Start-Sleep -Seconds 2
+    foreach ($c in @($busy.Keys)) { $b = $busy[$c]; if ($b.p.HasExited) { "RUN $($b.n): exit $($b.p.ExitCode), log $($b.log)"; if ($b.p.ExitCode -ne 0) { $failed++ }; $busy.Remove($c) } }
+  }
+  Set-Used
+  "$($runs.Count) run(s) done, $failed failed. ue-guard.ps1 stop when your Unreal work is done."
+  exit ([int]($failed -gt 0))
+}
+
+if ($action -eq 'editor') {
+  $open = Get-UeProcs | Where-Object { $_.gui -and (Get-Norm $_.project) -eq (Get-Norm $project) } | Select-Object -First 1
+  if ($open) { "REUSE: the editor is already open (pid $($open.pid)). You hold the slot."; exit 0 }
+  if ($env:SLOT_DRYRUN) { "STARTED GUI editor (dry run) $($line | Select-Object -Skip 1)"; exit 0 }
+  $p = Start-Process "$bin\UnrealEditor.exe" -ArgumentList $line -PassThru
+  Add-Started $p.Id
+  "STARTED GUI editor (pid $($p.Id)). Run ue-guard.ps1 stop when your Unreal work is done."
+  exit 0
+}
+if ($env:SLOT_DRYRUN) { "EXIT 0 (dry run) $($line | Select-Object -Skip 1)"; exit 0 }
+$p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $line -PassThru -NoNewWindow
+$null = $p.Handle
+Add-Started $p.Id
+$peak = 0
+while (-not $p.WaitForExit(2000)) { try { $p.Refresh(); $peak = [math]::Max($peak, [int]($p.PeakWorkingSet64 / 1MB)) } catch {} }
+$p.WaitForExit()
+try { Add-LeanRun $project $peak $p.ExitCode ([bool]$lean.Count) } catch { "LEAN: not recorded: $($_.Exception.Message)" }
+if ($peak) { 'Peak memory {0:n1} GB. ue-guard.ps1 lean <project> shows what else can be switched off.' -f ($peak / 1024) }
+Set-Used
+try { Update-Adapters $project } catch {}
+"EXIT $($p.ExitCode). Run your next Unreal step now, or ue-guard.ps1 stop when your Unreal work is done. After $SlotIdleMin min without Unreal the slot goes to waiting projects; call ue-guard.ps1 again and you are first in line."
+exit $p.ExitCode

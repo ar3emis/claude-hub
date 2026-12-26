@@ -2297,6 +2297,7 @@ function slNow(g, d) {
   const busy = g.chats.some((x) => x.working) || (g.wd && g.wd.progress);
   const waitingOthers = (d.groups || []).some((x) => !x.now && x.state === 'waiting');
   const facts = [g.mode === 'headless' && !(g.procs || []).some((p) => p.gui) ? 'Headless' : 'Editor', g.state === 'starting' ? 'opening…' : slMin(mins)];
+  if (g.gpu) facts.push(g.gpu.replace(/^(NVIDIA GeForce|NVIDIA|AMD Radeon) /, ''));
   const gb = (g.procs || []).reduce((a, p) => a + (p.mb || 0), 0) / 1024; if (gb >= 0.1) facts.push(gb.toFixed(1) + ' GB');
   if ((g.procs || []).length > 1) facts.push((g.procs || []).length + ' processes');
   if (g.wd && g.wd.rendering) facts.push('rendering');
@@ -2356,7 +2357,7 @@ function slotRender() {
   const stopped = items.filter((x) => x.state === 'interrupted');
   const done = fin.filter((x) => !(x.chat && x.chat.status === 'needs-you'));
   let h = '';
-  h += `<div class="sl-sec">Now</div>` + (nowG ? slNow(nowG, d) : `<div class="sl-free">${waitG.length ? 'Unreal is free · ' + esc(waitG[0].name) + ' starts within seconds' : 'Unreal is free'}</div>`);
+  h += `<div class="sl-sec">Now</div>` + (nowG ? groups.filter((g) => g.now).map((g) => slNow(g, d)).join('') : `<div class="sl-free">${waitG.length ? 'Unreal is free · ' + esc(waitG[0].name) + ' starts within seconds' : 'Unreal is free'}</div>`);
   h += `<div class="sl-sec">Up next${waitG.length > 1 ? '<span class="sl-hint">drag to reorder</span>' : ''}</div>` + (waitG.length ? waitG.map((g, i) => slWait(g, i + 1)).join('') : '<div class="sl-free">Nobody is waiting</div>');
   if (needYou.length) h += `<div class="sl-sec need">Needs you</div>` + needYou.map((x) => `<div class="slr d-need" data-o="${esc(x.owner)}"><i></i><span class="slr-t">${esc(x.title)}</span><span class="slr-s">${esc(x.chat.label || '')}</span></div>`).join('');
   const pname = (x) => esc(String(x || '').split(/[\\/]/).pop().replace(/\.uproject$/i, ''));

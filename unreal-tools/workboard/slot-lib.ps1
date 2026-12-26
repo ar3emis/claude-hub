@@ -1,0 +1,124 @@
+# One Unreal slot for the whole PC: who holds it and who waits. Used by ue-guard.ps1 (chats),
+# slot-admin.ps1 (Claude Hub) and slot-watchdog.ps1. Rebuilt 2026-12-23 from what Claude Hub expects.
+$ErrorActionPreference = 'Stop'
+$SlotState = Join-Path $PSScriptRoot 'state'
+$SlotFile = Join-Path $SlotState 'unreal-slot.json'
+$SlotLog = Join-Path $SlotState 'unreal-slot.log'
+if (-not (Test-Path $SlotState)) { New-Item -ItemType Directory -Force $SlotState | Out-Null }
+
+# A turn is this long when other projects wait. It ends only between Unreal runs: nothing is closed or cut off for it.
+$SlotTurnMin = 60
+# Held only while used: with nothing of its project running for this long while others wait, the slot is lent to them
+# (2026-12-25). The lender comes back first in line and goes on with what is left of its turn.
+$SlotIdleMin = 3
+# With a second graphics card a second project may run beside the first, when this much RAM is free for it.
+$SlotLaneRam = 20
+. (Join-Path $PSScriptRoot 'gpu-lib.ps1')
+# The one holder, and on a PC with more cards the further ones ('more').
+function Get-Holders($s) { @(@($s.holder) + @($s.more) | Where-Object { $_ }) }
+function Remove-Holder($s, $owner) {
+  if ($s.holder -and $s.holder.owner -eq $owner) { $s.holder = $null }
+  $s.more = @($s.more | Where-Object { $_ -and $_.owner -ne $owner })
+}
+# The card a further project could run on now, or $null: a free card Unreal can be pointed at, RAM, another project.
+function Get-Lane($s, $project) {
+  $held = @(Get-Holders $s); if (-not $held.Count) { return $null }
+  $gpus = @(Get-Gpus); if ($gpus.Count -le $held.Count) { return $null }
+  if (@($held | Where-Object { (Get-Norm $_.project) -eq (Get-Norm $project) -or -not $_.gpu }).Count) { return $null }
+  if (-not $env:SLOT_DRYRUN -and (Get-FreeGb) -lt $SlotLaneRam) { return $null }
+  $used = @($held | ForEach-Object { $_.gpu }); $jobs = @(Get-GpuJobs)
+  $free = @($gpus | Where-Object { $used -notcontains $_.id -and $null -ne (Get-AdapterIndex $_ $gpus) })
+  Select-Gpu 6 $free $jobs @()
+}
+function Get-Unique($list) { $seen = @{}; @($list | Where-Object { $_ } | Where-Object { if ($seen[$_.owner]) { $false } else { $seen[$_.owner] = $true; $true } }) }
+function Get-Now { (Get-Date).ToUniversalTime().ToString('o') }
+function Get-AgeMin($iso) { if (-not $iso) { return 9999 } ((Get-Date).ToUniversalTime() - ([datetime]::Parse($iso, $null, 'RoundtripKind')).ToUniversalTime()).TotalMinutes }
+function Write-SlotLog($m) { Add-Content -Path $SlotLog -Value "$(Get-Now) $m" -Encoding UTF8 }
+
+function Read-Slot {
+  $s = @{ holder = $null; more = @(); queue = @(); dropped = @(); lent = @(); pausedOwners = @(); userHold = $null; paused = $false }
+  if (Test-Path $SlotFile) {
+    $j = Get-Content $SlotFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $s.holder = $j.holder; $s.more = @($j.more | Where-Object { $_ }); $s.userHold = $j.userHold; $s.paused = [bool]$j.paused
+    $s.queue = @(Get-Unique $j.queue); $s.dropped = @(Get-Unique $j.dropped); $s.pausedOwners = @($j.pausedOwners | Where-Object { $_ })
+    $s.lent = @(Get-Unique $j.lent | Where-Object { (Get-AgeMin $_.at) -lt 180 })
+  }
+  $s
+}
+function Save-Slot($s) {
+  if (-not $s.holder -and @($s.more).Count) { $s.holder = @($s.more)[0]; $s.more = @(@($s.more) | Select-Object -Skip 1) }
+  $tmp = "$SlotFile.tmp"
+  [IO.File]::WriteAllText($tmp, (ConvertTo-Json $s -Depth 6), (New-Object Text.UTF8Encoding $false))
+  # Another process may be reading the file at this moment: try again for up to about 5 s before giving up.
+  for ($i = 1; ; $i++) { try { Move-Item -Force $tmp $SlotFile; break } catch { if ($i -ge 25) { throw }; Start-Sleep -Milliseconds 200 } }
+}
+# Runs a change while holding the machine-wide mutex, so two chats never take the slot together.
+function Invoke-Slot([scriptblock]$Body) {
+  $m = New-Object Threading.Mutex($false, "Global\ClaudeUnrealSlot$(if ($env:SLOT_DRYRUN) { 'Test' })")
+  try { try { $got = $m.WaitOne(60000) } catch [Threading.AbandonedMutexException] { $got = $true }
+    if (-not $got) { throw 'the slot is locked by another process' }
+    $s = Read-Slot; $r = & $Body $s; Save-Slot $s; $r
+  } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }
+}
+function Get-UeProcs {
+  @(Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%'" | ForEach-Object {
+    $p = ''; if ($_.CommandLine -match '([A-Za-z]:[^"]*?\.uproject)') { $p = $Matches[1] }
+    @{ pid = [int]$_.ProcessId; gui = ($_.Name -notmatch 'Cmd'); project = $p; mb = [int]($_.WorkingSetSize / 1MB)
+       cpu = [math]::Round(($_.KernelModeTime + $_.UserModeTime) / 1e7, 1); started = $_.CreationDate.ToUniversalTime().ToString('o') } })
+}
+function Get-Norm($p) { ("$p" -replace '/', '\').ToLower() }
+function Get-FreeGb { [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1) }
+function Get-Priority {
+  $f = Join-Path $SlotState 'slot-priority.json'
+  if (Test-Path $f) { try { return Get-Content $f -Raw | ConvertFrom-Json } catch {} }
+  $null
+}
+function Test-Allowed($owner) {
+  $p = Get-Priority
+  if (-not $p -or -not $p.only -or $p.onlyUntil -lt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) { return $true }
+  [bool](@($p.only) | Where-Object { $_.owner -eq $owner })
+}
+# The queue in the order it is served: priority chats first.
+function Get-Ordered($s) {
+  $p = Get-Priority; $pri = @(); if ($p) { $pri = @($p.items | ForEach-Object { $_.owner } | Where-Object { $_ }) }
+  $back = @($s.lent | ForEach-Object { $_.owner })
+  @($s.queue | Where-Object { $pri -contains $_.owner }) + @($s.queue | Where-Object { $pri -notcontains $_.owner -and $back -contains $_.owner }) +
+    @($s.queue | Where-Object { $pri -notcontains $_.owner -and $back -notcontains $_.owner })
+}
+function Get-NextOwner($s) {
+  $held = @($s.pausedOwners | ForEach-Object { $_.owner })
+  Get-Ordered $s | Where-Object { $held -notcontains $_.owner -and (Test-Allowed $_.owner) } | Select-Object -First 1
+}
+function Set-Holder($s, $owner, $project, $mode, $gpu) {
+  $now = Get-Now
+  if (-not $gpu) { $all = @(Get-Gpus); $gpu = Select-Gpu 0 $all @(Get-GpuJobs) @(); if (-not $gpu -and $all.Count) { $gpu = $all[0] } }
+  $h = @{ owner = $owner; project = $project; mode = $mode; since = $now; lastUse = $now; pid = 0; started = @(); turnMin = $SlotTurnMin; idleMin = $SlotIdleMin
+                 members = @(@{ owner = $owner; mode = $mode; since = $now }); gpu = $gpu.id; gpuName = $gpu.name }
+  $l = $s.lent | Where-Object { $_.owner -eq $owner } | Select-Object -First 1
+  if ($l) { $h.used = $l.used }
+  if ($s.holder) { $s.more = @($s.more) + @($h) } else { $s.holder = $h }
+  $s.lent = @($s.lent | Where-Object { $_.owner -ne $owner })
+  $s.queue = @($s.queue | Where-Object { $_.owner -ne $owner })
+  $s.dropped = @($s.dropped | Where-Object { $_.owner -ne $owner })
+  Write-SlotLog "GRANTED $owner $project"
+}
+# Unreal itself, or a build, cook or packaged run of the project (those have no UnrealEditor process).
+function Test-ProjectBusy($project) {
+  if (@(Get-UeProcs | Where-Object { (Get-Norm $_.project) -eq (Get-Norm $project) }).Count) { return $true }
+  $dir = (Get-Norm (Split-Path $project)) + '\'
+  [bool]@(Get-CimInstance Win32_Process | Where-Object {
+    ((Get-Norm $_.ExecutablePath).StartsWith($dir)) -or
+    ($_.Name -match '^(AutomationTool|UnrealBuildTool|dotnet|cl|link|ShaderCompileWorker)\.exe$' -and (Get-Norm $_.CommandLine).Contains($dir)) }).Count
+}
+# Closes only the Unreal processes this slot started for its holder.
+function Stop-HolderUnreal($h) {
+  $mine = @($h.started | Where-Object { $_ })
+  $live = @(Get-UeProcs | Where-Object { $mine -contains $_.pid })
+  if ($env:SLOT_DRYRUN) { return $live.Count }
+  foreach ($u in $live) {
+    $p = Get-Process -Id $u.pid -ErrorAction SilentlyContinue; if (-not $p) { continue }
+    if ($u.gui -and $p.CloseMainWindow()) { if ($p.WaitForExit(90000)) { continue } }
+    Stop-Process -Id $u.pid -Force -ErrorAction SilentlyContinue
+  }
+  $live.Count
+}

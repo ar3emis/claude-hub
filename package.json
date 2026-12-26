@@ -26,6 +26,7 @@
     "files": [
       "src/**/*",
       "assets/**/*",
+      "unreal-tools/**/*",
       "package.json"
     ],
     "asarUnpack": [

@@ -4,6 +4,7 @@
 !/.gitattributes
 !/.githooks/
 !/src/
+!/unreal-tools/
 !/test/
 !/assets/
 !/scripts/

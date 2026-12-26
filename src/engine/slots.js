@@ -425,10 +425,11 @@ async function stateNow(runner, quick) {
   const queue = [...arr(s.queue).filter(isPrio), ...rest.filter((q) => lent.has(q.owner)), ...rest.filter((q) => !lent.has(q.owner))];
   const paused = new Set(arr(s.pausedOwners).map((p) => p.owner));
   const h = s.holder || null;
+  const more = arr(s.more); // further projects, each on a graphics card of its own
   // The chats on the project that has Unreal (a holder written by older code counts its owner as the one member).
   const members = h ? (Array.isArray(h.members) ? h.members : h.members ? [h.members] : (h.external && h.owner === 'outside the slot' ? [] : [{ owner: h.owner, mode: h.mode, since: h.since, sid: h.sid, cpid: h.cpid }])) : [];
-  const all = [...members.map((m) => m.owner), ...queue.map((q) => q.owner), ...arr(s.dropped).map((d) => d.owner)].filter(Boolean);
-  const ent = new Map([...arr(s.dropped), ...queue, ...members].filter(Boolean).map((x) => [x.owner, x]));
+  const all = [...more.map((m) => m.owner), ...members.map((m) => m.owner), ...queue.map((q) => q.owner), ...arr(s.dropped).map((d) => d.owner)].filter(Boolean);
+  const ent = new Map([...arr(s.dropped), ...queue, ...more, ...members].filter(Boolean).map((x) => [x.owner, x]));
   const named = all.filter((o) => !/^(hub-|wb-|claude-\d|chat-[0-9a-f]{8}$|shell-\d|user$)/.test(o)).map((o) => ({ o, p: (ent.get(o) || {}).project || (h && h.project), since: (ent.get(o) || {}).since }));
   resolveNamed(named).catch(() => {}); // fills in over the next polls
   await desktopIndex();
@@ -444,7 +445,7 @@ async function stateNow(runner, quick) {
     const u = ue.find((x) => x.pid === h.pid);
     const elapsed = (now - new Date(h.since).getTime()) / 60e3;
     eta = Math.max(2, hold - elapsed);
-    unreal = { project: h.project, since: h.since, turnMin: h.turnMin || null, idleMin: h.idleMin || null, uePid: h.pid || null, ueMb: u ? u.mb : null, mode: h.mode, state: h.pid ? 'active' : 'starting', procs: ue.filter((x) => normProj(x.project) === normProj(h.project)).map((x) => ({ pid: x.pid, gui: x.gui, mb: x.mb })) };
+    unreal = { project: h.project, since: h.since, turnMin: h.turnMin || null, idleMin: h.idleMin || null, gpu: more.length ? h.gpuName || '' : '', uePid: h.pid || null, ueMb: u ? u.mb : null, mode: h.mode, state: h.pid ? 'active' : 'starting', procs: ue.filter((x) => normProj(x.project) === normProj(h.project)).map((x) => ({ pid: x.pid, gui: x.gui, mb: x.mb })) };
     if (u) {
       unreal.ueBoot = u.boot || ''; unreal.ueStarted = u.started || h.since;
       const prev = CPU.get(u.pid); CPU.set(u.pid, { cpu: u.cpu, t: now });
@@ -476,6 +477,11 @@ async function stateNow(runner, quick) {
       items.push(it);
     }
     if (!members.length) items.push({ owner: h.owner, kind: 'unknown', title: readableName(h.owner, null), ...unreal, state: unreal.state, mode: h.mode, since: h.since, lead: true, member: true, nobody: true });
+  }
+  for (const m of more) {
+    const i = await owner(m.owner, raw, runner, m);
+    const u = ue.find((x) => x.pid === m.pid);
+    items.push({ ...i, state: m.pid ? 'active' : 'starting', project: m.project, mode: m.mode, since: m.since, joined: m.since, lead: true, member: true, lane: m.owner, ueMb: u ? u.mb : null, working: !!(u || (i.lastActive && now - i.lastActive < 10 * 60e3)) });
   }
   let k = 0;
   for (const q of queue) {
@@ -514,7 +520,8 @@ async function stateNow(runner, quick) {
   for (const x of [...items, ...finished]) x.projectName = projLabel(x.project, projs);
   // Groups for the pane: the project that has Unreal, then one entry per waiting project in queue order.
   const groups = [];
-  if (h) groups.push({ project: h.project, name: projLabel(h.project, projs), now: true, ...unreal, chats: items.filter((x) => x.member) });
+  if (h) groups.push({ project: h.project, name: projLabel(h.project, projs), now: true, ...unreal, chats: items.filter((x) => x.member && !x.lane) });
+  for (const m of more) groups.push({ project: m.project, name: projLabel(m.project, projs), now: true, since: m.since, mode: m.mode, gpu: m.gpuName || '', state: m.pid ? 'active' : 'starting', procs: ue.filter((x) => normProj(x.project) === normProj(m.project)), ueOpen: ue.some((x) => normProj(x.project) === normProj(m.project)), idleMin: m.idleMin || null, turnMin: m.turnMin || null, chats: items.filter((x) => x.lane === m.owner) });
   let g = 0;
   for (const it of items.filter((x) => !x.member && x.state !== 'interrupted')) {
     let grp = groups.find((x) => !x.now && normProj(x.project) === normProj(it.project));
@@ -527,11 +534,11 @@ async function stateNow(runner, quick) {
     grp.prio = grp.chats.some((x) => x.prio);
     grp.since = grp.chats.map((x) => x.since).sort()[0];
   }
-  const managed = new Set([h && h.pid].filter(Boolean));
+  const managed = new Set([h && h.pid, ...more.map((m) => m.pid)].filter(Boolean));
   const holderProj = h ? normProj(h.project) : null;
   return {
     items, groups, finished, holdMin: Math.round(hold), userHold: s.userHold || null, boardPaused: !!s.paused,
-    unmanaged: ue.filter((u) => !managed.has(u.pid) && normProj(u.project) !== holderProj).map((u) => { const w = wdRow(u.pid); return { pid: u.pid, gui: u.gui, project: u.project, projectName: projLabel(u.project, projs), mb: u.mb, wd: w ? { cpuPct: w.cpuPct, why: w.why, ageMin: w.ageMin } : null }; }),
+    unmanaged: ue.filter((u) => !managed.has(u.pid) && normProj(u.project) !== holderProj && !more.some((m) => normProj(m.project) === normProj(u.project))).map((u) => { const w = wdRow(u.pid); return { pid: u.pid, gui: u.gui, project: u.project, projectName: projLabel(u.project, projs), mb: u.mb, wd: w ? { cpuPct: w.cpuPct, why: w.why, ageMin: w.ageMin } : null }; }),
     wdActions: arr(wd.actions).filter((a) => now - new Date(a.at).getTime() < 3 * 3600e3).slice(-3),
     autopilot: { on: autopilotOn(), log: AP.log.slice(-8) },
     only: onlyList().map((s) => ({ sid: s.id, title: s.title })),
@@ -1038,7 +1045,7 @@ async function act(op, o, runner, extra) {
 // A deleted chat leaves Unreal and the queue by itself (2026-12-24: its entries stayed, and the one holding Unreal could
 // not be removed at all). Remembered for two days: a script it left running may ask again.
 const goneList = () => arr(store.state.slotGone).filter((g) => Date.now() - g.at < 48 * 3600e3);
-const entries = (f) => ({ on: f.holder ? [f.holder, ...arr(f.holder.members)].filter(Boolean) : [], off: [...arr(f.queue), ...arr(f.pausedOwners), ...arr(f.dropped)].filter(Boolean) });
+const entries = (f) => ({ on: [...(f.holder ? [f.holder, ...arr(f.holder.members)] : []), ...arr(f.more)].filter(Boolean), off: [...arr(f.queue), ...arr(f.pausedOwners), ...arr(f.dropped)].filter(Boolean) });
 // Which entries belong to chats that no longer exist. An entry with a chat id goes by that id alone.
 function gonePlan(f, gone = goneList(), sessions = store.state.sessions) {
   const none = { release: [], remove: [] }; if (!f) return none;
