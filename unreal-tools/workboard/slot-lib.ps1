@@ -66,7 +66,8 @@ function Invoke-Slot([scriptblock]$Body) {
 }
 function Get-UeProcs {
   if ($env:SLOT_DRYRUN -and $env:SLOT_FAKE_UE) { return @(ConvertFrom-Json $env:SLOT_FAKE_UE | ForEach-Object { $_ }) }
-  @(Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%'" | ForEach-Object {
+  # A process that has ended can stay listed (a thread stuck in a driver until the PC restarts): it is not running.
+  @(Get-CimInstance Win32_Process -Filter "Name LIKE 'UnrealEditor%'" | Where-Object { $g = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; $g -and -not $g.HasExited } | ForEach-Object {
     $p = ''; if ($_.CommandLine -match '([A-Za-z]:[^"]*?\.uproject)') { $p = $Matches[1] }
     $born = $_.CreationDate
     @{ pid = [int]$_.ProcessId; gui = ($_.Name -notmatch 'Cmd'); project = $p; mb = [int]($_.WorkingSetSize / 1MB)
