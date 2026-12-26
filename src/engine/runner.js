@@ -445,6 +445,10 @@ class Runner extends EventEmitter {
     p.state = () => ({ gotResult, resultText, lastResultError: s.lastResultError });
     if (gotResult) p.rest = true;
     const calls = new Set(); // the chat's own tool calls that have no result yet
+    // One move is not always enough: with two commands asked for at once, the second starts when the first is moved aside
+    // (2026-12-26: a message waited 10 minutes behind it). Ask again for as long as your message is unread and a call runs.
+    const recut = setInterval(() => { if (calls.size && (s.queue || []).some((x) => x.cut && x.sent)) this.cut(s); }, this.recutMs || 5000);
+    recut.unref(); p.on('close', () => clearInterval(recut));
     const handle = (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
       if (p.spent && m.type === 'result') return; // background tasks reporting back to a turn that is over

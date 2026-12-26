@@ -13,9 +13,10 @@ fs.writeFileSync(FAKE, `const fs=require('fs');let q=[],busy=false,ended=false,b
 const replay=(m)=>{out({type:'user',isReplay:true,uuid:m.uuid,message:m.message});fs.appendFileSync(${JSON.stringify(GOT)},JSON.stringify({pid:process.pid,x:m.message.content})+'\\n')};
 const end=(o)=>{clearInterval(t);out(Object.assign({type:'result'},o));busy=false;run()};
 const bg=(tasks)=>out({type:'system',subtype:'background_tasks_changed',tasks});
-const run=()=>{if(busy)return;if(!q.length){if(ended)process.exit(0);return}const w=q[0].message.content;if(/AGENTS|FINISH/.test(w)){q.splice(0).forEach(replay);bg(/AGENTS/.test(w)?[{task_id:'a',task_type:'local_agent'}]:[]);out({type:'result',result:'ok'});return run()}busy=true;q.splice(0).forEach(replay);out({type:'assistant',message:{content:[{type:'tool_use',id:'t1',name:'Bash',input:{command:'long'}}]}});
+let two=0;const call=(id)=>({type:'tool_use',id,name:'Bash',input:{command:'sleep 580'}});const res=(id)=>out({type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:'moved'}]}});
+const run=()=>{if(busy)return;if(!q.length){if(ended)process.exit(0);return}const w=q[0].message.content;if(w==='TWO'){replay(q.shift());busy=true;two=1;out({type:'assistant',message:{content:[call('t1'),call('t2')]}});return}if(/AGENTS|FINISH/.test(w)){q.splice(0).forEach(replay);bg(/AGENTS/.test(w)?[{task_id:'a',task_type:'local_agent'}]:[]);out({type:'result',result:'ok'});return run()}busy=true;q.splice(0).forEach(replay);out({type:'assistant',message:{content:[{type:'tool_use',id:'t1',name:'Bash',input:{command:'long'}}]}});
 t=setInterval(()=>{if(!fs.existsSync(${JSON.stringify(GO)}))return;q.splice(0).forEach(replay);end({result:'done'})},50)};
-process.stdin.on('data',(d)=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.type==='control_request'){if(m.request.subtype==='interrupt')process.exit(3);if(m.request.subtype==='background_tasks')setTimeout(()=>q.splice(0).forEach(replay),30);}else{q.push(m);setTimeout(run,20)}}}).on('end',()=>{ended=true;run()});`);
+process.stdin.on('data',(d)=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.type==='control_request'){if(m.request.subtype==='interrupt')process.exit(3);if(m.request.subtype==='background_tasks'&&two){if(two++===1)res('t1');else{two=0;res('t2');q.splice(0).forEach(replay);end({result:'done'})}continue}if(m.request.subtype==='background_tasks')setTimeout(()=>q.splice(0).forEach(replay),30);}else{q.push(m);setTimeout(run,20)}}}).on('end',()=>{ended=true;run()});`);
 const got = () => { try { return fs.readFileSync(GOT, 'utf8').trim().split('\n').map(JSON.parse); } catch { return []; } };
 (async () => {
   assert.ok(hosted.install()); runner.hosting = true; runner.hostCmd = () => [process.execPath, [FAKE]];
@@ -37,5 +38,11 @@ const got = () => { try { return fs.readFileSync(GOT, 'utf8').trim().split('\n')
   await until(() => got().some((g) => g.x.startsWith('ASIDE')), 'read while the subagents work');
   assert.strictEqual(got().find((g) => g.x.startsWith('ASIDE')).pid, got().find((g) => g.x === 'AGENTS').pid, 'same process');
   fs.writeFileSync(GO, '1'); await wait(500); runner.send(c.id, 'FINISH', { now: true }); await until(() => !runner.procs.has(c.id), 'ends when nothing is left');
+  // Two long commands asked for at once: moving the first starts the second, which is moved too, and the message is read.
+  runner.recutMs = 300; const d = runner.createSession({}); d.titleManual = true; fs.rmSync(GO);
+  runner.send(d.id, 'TWO'); await until(() => got().some((g) => g.x === 'TWO'), 'two commands running'); await wait(500);
+  await runner.send(d.id, 'BEHIND TWO', { now: true });
+  await until(() => got().some((g) => g.x.startsWith('BEHIND TWO')), 'read although a second command started', 20000);
+  await until(() => !runner.procs.has(d.id), 'turn over');
   console.log('CUT OK'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e, got(), store.state.sessions[0] && store.readEvents(store.state.sessions[0].id)); process.exit(1); });
