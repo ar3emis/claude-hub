@@ -912,8 +912,8 @@ function pkRows(sel) {
   const out = [], opt = (o) => {
     const r = { v: o.value, name: o.textContent, off: o.disabled };
     if (id === 'selModel') {
-      const x = o.value.startsWith('ext:') && EXTP.find((p) => 'ext:' + p.id === o.value); r.icon = o.value === 'auto' ? 'spark' : ''; r.desc = PK_MODEL[o.value] || '';
-      if (o.value.startsWith('ext:')) { r.dot = x && x.color; r.desc = !x ? PK_VIA[o.value.slice(4)] : !x.installed ? 'Not installed' : !x.signedIn ? 'Not signed in' : x.cooldown ? 'At its limit until ' + stamp(x.cooldown.until) : PK_VIA[x.id]; r.dim = !!x && (!x.installed || !x.signedIn || !!x.cooldown); }
+      const x = o.value.startsWith('ext:') && EXTP.find((p) => p.id === o.value.split(':')[1]); r.icon = o.value === 'auto' ? 'spark' : ''; r.desc = PK_MODEL[o.value] || '';
+      if (o.value.startsWith('ext:')) { r.dot = x && x.color; r.desc = !x ? PK_VIA[o.value.split(':')[1]] : !x.installed ? 'Not installed' : !x.signedIn ? 'Not signed in' : x.cooldown ? 'At its limit until ' + stamp(x.cooldown.until) : PK_VIA[x.id]; r.dim = !!x && (!x.installed || !x.signedIn || !!x.cooldown); }
     } else if (id === 'selAcct') {
       const a = acct(o.value), w = a && a.usage && a.usage.week;
       if (!a) { r.icon = 'spark'; r.desc = 'Uses first what would expire first'; }

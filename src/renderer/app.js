@@ -1045,7 +1045,7 @@ let effWant = 'medium', ultraWant = false, EXTP = [];
 function effInfo() {
   const m = $('selModel').value || 'auto';
   if (!m.startsWith('ext:')) return { claude: true, name: 'Claude', levels: ['low', 'medium', 'high', 'xhigh', 'max'].map((id) => ({ id })) };
-  const p = EXTP.find((x) => 'ext:' + x.id === m); return { claude: false, name: p ? p.name : '', levels: (p && p.efforts) || [] };
+  const p = EXTP.find((x) => x.id === m.split(':')[1]); return { claude: false, name: p ? p.name : '', levels: (p && p.efforts) || [] };
 }
 function effFit(levels) { // the same rule as engine/efforts.js: the level itself, or the nearest lower one this AI has
   const ids = levels.map((l) => l.id); if (ids.includes(effWant)) return effWant;
@@ -1072,7 +1072,22 @@ $('effList').onclick = (e) => { const b = e.target.closest('[data-eff]'); if (!b
 $('btnUltra').onclick = () => { setUltra(!ultraWant); const s = sess(cur); if (s) { s.ultracode = ultraWant; hub.sessionSet(cur, { ultracode: ultraWant }); } drawEffort(); };
 document.addEventListener('click', (e) => { if (!e.target.closest('#effWrap')) effOpen(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('effMenu').hidden) { e.stopPropagation(); effOpen(false); $('btnEffort').focus(); } }, true);
-async function loadExtLevels() { const r = await hub.extStatus().catch(() => null); if (r && Array.isArray(r.providers)) { EXTP = r.providers; drawEffort(); } }
+async function loadExtLevels() { const r = await hub.extStatus().catch(() => null); if (r && Array.isArray(r.providers)) { EXTP = r.providers; extModelOptions(); drawEffort(); } }
+// Each AI's own models in the model box, under its "default" entry (GPT: the models the Codex app lists).
+function extModelOptions() {
+  const sel = $('selModel'), group = sel.querySelector('optgroup[label="Other AIs"]'); if (!group) return;
+  const cur = sel.value;
+  group.querySelectorAll('option[data-sub]').forEach((o) => o.remove());
+  for (const p of EXTP) {
+    let after = group.querySelector('option[value="ext:' + p.id + '"]');
+    for (const m of (p.signedIn ? p.models || [] : []).filter((x) => x.id)) {
+      const o = document.createElement('option'); o.value = 'ext:' + p.id + ':' + m.id; o.textContent = m.name; o.dataset.sub = '1';
+      after.after(o); after = o;
+    }
+  }
+  const s = cur && sess(cur), want = (s && s.modelMode) || sel.value; // the chat's choice, which may have just appeared
+  sel.value = [...sel.options].some((o) => o.value === want) ? want : cur;
+}
 loadExtLevels();
 $('selPerm').onchange = () => { if (cur) hub.sessionSet(cur, { permission: $('selPerm').value }); syncControls(); };
 

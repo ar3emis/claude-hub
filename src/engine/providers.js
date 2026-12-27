@@ -94,7 +94,7 @@ const cool = {}; // id -> { until, why }
 
 const modelOf = (id) => { const m = cfg().models[id] || ''; return P[id].family ? P[id].family(m) : m; };
 // The chat's effort in this AI's own levels ('' = it has none to choose).
-const effortFor = (id, want) => (P[id].efforts ? require('./efforts').fit(want, P[id].efforts(modelOf(id)).map((x) => x.id)) : '');
+const effortFor = (id, want, model = modelOf(id)) => (P[id].efforts ? require('./efforts').fit(want, P[id].efforts(model).map((x) => x.id)) : '');
 function info(id) {
   const p = P[id]; const f = p.find(); const accts = ext.ofProvider(id); const signed = accts.filter((a) => a.enabled !== false && ext.signedIn(a));
   const allCool = signed.length && signed.every((a) => ext.cooling(a)) ? { until: Math.min(...signed.map((a) => ext.cooling(a))), why: signed[0].cooldownWhy || 'usage limit' } : null;
@@ -111,8 +111,9 @@ function set(patch) {
   return status();
 }
 
-// Model box values: 'ext:gemini', 'ext:codex', 'ext:cursor'.
-const isExt = (mode) => typeof mode === 'string' && mode.startsWith('ext:') && IDS.includes(mode.slice(4));
+// Model box values: 'ext:gemini', 'ext:codex', 'ext:cursor', or with one of its models: 'ext:codex:<model>'.
+const idOf = (mode) => String(mode).slice(4).split(':')[0];
+const isExt = (mode) => typeof mode === 'string' && mode.startsWith('ext:') && IDS.includes(idOf(mode));
 const ACCOUNTS = {}; // id -> a pseudo account the chat UI can show (label + color), never counted as a Claude account
 function account(id) { return ACCOUNTS[id] || (ACCOUNTS[id] = { id: 'ext-' + id, label: P[id].name, color: P[id].color, enabled: true, signedIn: true, external: id, configDir: '' }); }
 function route(id, reasons, skip = []) {
@@ -135,7 +136,7 @@ function pick(r, cls) {
   }
   return null;
 }
-const forced = (mode) => { const id = mode.slice(4); const i = info(id); if (!i.installed) return { error: `${i.name} is not installed on this PC.` }; if (!i.signedIn) return { error: `${i.name} has no signed-in account. ${i.help}` }; if (i.cooldown) return { error: `Every ${i.name} account is at its limit (${i.cooldown.why}).` }; return route(id, [`${i.name} chosen in the model box`]); };
+const forced = (mode) => { const id = idOf(mode), picked = mode.split(':').slice(2).join(':'); const i = info(id); if (!i.installed) return { error: `${i.name} is not installed on this PC.` }; if (!i.signedIn) return { error: `${i.name} has no signed-in account. ${i.help}` }; if (i.cooldown) return { error: `Every ${i.name} account is at its limit (${i.cooldown.why}).` }; const r = route(id, [`${i.name} chosen in the model box`]); if (picked) r.model = r.picked = picked; return r; };
 
 const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
 function seed(s, prompt, name, temp) {
@@ -410,7 +411,7 @@ function run(runner, s, r, prompt, opts = {}) {
   if (!f) { runner.emitEv(sid, { k: 'error', text: `${p.name} is not installed on this PC.` }); return Promise.resolve({ ok: false }); }
   const proj = store.project(s.projectId);
   const cwd = s.cwd || (proj && proj.path) || store.SCRATCH;
-  const model = modelOf(id), effort = effortFor(id, s.effort);
+  const model = r.picked || modelOf(id), effort = effortFor(id, s.effort, model);
   let temp = null; try { temp = require('./tempstore').forChat(sid); if (temp) s.disposable = true; } catch {}
   const text = seed(s, prompt, p.name, temp);
   const acct = r.extAcct ? ext.get(r.extAcct) : ext.pickFor(id);
@@ -569,7 +570,7 @@ function run(runner, s, r, prompt, opts = {}) {
           runner.emitEv(sid, { k: 'notice', text: `${p.name}${acct ? ' (' + acct.label + ')' : ''} ${signOut ? 'is not signed in' : 'is out of quota'} (${clip(err, 160)}).` });
           // The next account of the same AI first, then (Auto only) the next other AI that is ready.
           const tried = (opts.extTried || []).concat(acct ? [acct.id] : []);
-          if ((opts.extTries || 0) < 4 && ext.pickFor(id, tried)) { const r2 = route(id, [`trying another ${p.name} account`], tried); runner.emitEv(sid, { k: 'route', tier: 'ext', model: r2.model, account: r2.account.label, accountId: r2.account.id, color: r2.account.color, reasons: r2.reasons }); resolve(await run(runner, s, r2, prompt, Object.assign({}, opts, { extTries: (opts.extTries || 0) + 1, extTried: tried }))); return; }
+          if ((opts.extTries || 0) < 4 && ext.pickFor(id, tried)) { const r2 = route(id, [`trying another ${p.name} account`], tried); if (r.picked) r2.model = r2.picked = r.picked; runner.emitEv(sid, { k: 'route', tier: 'ext', model: r2.model, account: r2.account.label, accountId: r2.account.id, color: r2.account.color, reasons: r2.reasons }); resolve(await run(runner, s, r2, prompt, Object.assign({}, opts, { extTries: (opts.extTries || 0) + 1, extTried: tried }))); return; }
           if ((!s.modelMode || s.modelMode === 'auto') && (opts.extTries || 0) < 4) {
             const next = cfg().order.concat(IDS).find((x) => x !== id && ready(x));
             if (next) { const r2 = route(next, [`${p.name} is out of quota: trying ${P[next].name}`]); runner.emitEv(sid, { k: 'route', tier: 'ext', model: r2.model, account: r2.account.label, accountId: r2.account.id, color: r2.account.color, reasons: r2.reasons }); resolve(await run(runner, s, r2, prompt, Object.assign({}, opts, { extTries: (opts.extTries || 0) + 1 }))); return; }
