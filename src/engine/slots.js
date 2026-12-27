@@ -908,7 +908,7 @@ function grantPlan(f, asked, busy, now) {
     const at = new Date(since).getTime(), s = m && chatOf(m.owner, m.sid);
     if (!s || !chatWants(s) || paused.has(m.owner) || !(now - at < 15 * 60e3)) continue;
     if (busy(s) || (s.queue || []).length || (s.turnStartAt || 0) > at + 1000) continue; // it is at work, or had a turn since
-    if (pid || m.job || arr(m.jobs).length || new Date(m.seen).getTime() > at + 2000) continue; // it is being used
+    if (pid || m.job || m.graceAt || arr(m.jobs).length || new Date(m.seen).getTime() > at + 2000) continue; // it is being used
     if (stillAsks(asked.get(m.owner), s, at)) continue; // a script it left running asked for it and goes on by itself
     out.push({ owner: m.owner, project, since, sid: s.id, key: grantKey(m.owner, since) });
   }
