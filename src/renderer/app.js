@@ -1080,7 +1080,7 @@ function extModelOptions() {
   group.querySelectorAll('option[data-sub]').forEach((o) => o.remove());
   for (const p of EXTP) {
     let after = group.querySelector('option[value="ext:' + p.id + '"]');
-    for (const m of (p.signedIn ? p.models || [] : []).filter((x) => x.id)) {
+    for (const m of (p.accounts ? p.models || [] : []).filter((x) => x.id)) {
       const o = document.createElement('option'); o.value = 'ext:' + p.id + ':' + m.id; o.textContent = m.name; o.dataset.sub = '1';
       after.after(o); after = o;
     }

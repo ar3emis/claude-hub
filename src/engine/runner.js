@@ -334,8 +334,12 @@ class Runner extends EventEmitter {
       if (hasLocal) args.push('--resume', s.localCli);
       else { s.localCli = store.uid(); args.push('--session-id', s.localCli); stdinText = loc.seed(s, prompt); }
     }
-    else if (s.started) { args.push('--resume', s.cliSessionId); if (s.forkNext) { args.push('--fork-session'); s.forkNext = false; } }
-    else { s.cliSessionId = s.cliSessionId || store.uid(); args.push('--session-id', s.cliSessionId); }
+    else if (s.started && s.cliSessionId) { args.push('--resume', s.cliSessionId); if (s.forkNext) { args.push('--fork-session'); s.forkNext = false; } }
+    else {
+      // A chat that so far ran on another AI has no Claude conversation yet: Claude starts one and is told what happened.
+      if (s.started) stdinText = `[Claude Hub: another AI worked on this chat so far. What happened:\n${loc.digest(s, 30).asText()}]\n\n` + stdinText;
+      s.cliSessionId = s.cliSessionId || store.uid(); args.push('--session-id', s.cliSessionId);
+    }
     for (const d of s.addDirs || []) args.push('--add-dir', d);
     args.push('--add-dir', path.join(store.DIR, 'pastes')); // screenshots pasted into the prompt box
     { const im = path.join(store.DIR, 'images'); try { fs.mkdirSync(im, { recursive: true }); } catch {} args.push('--add-dir', im); } // pictures made by mcp__hub__generate_image
@@ -1419,7 +1423,7 @@ class Runner extends EventEmitter {
   async moveTo(sid, accountId, why, quiet) {
     const s = store.session(sid); const dst = store.account(accountId); const src = store.account(s.accountId);
     if (!dst) throw new Error('no such account');
-    if (src && src.id !== dst.id && s.started) {
+    if (src && src.id !== dst.id && s.started && s.cliSessionId) {
       const ok = this.copyTranscript(src, dst, s.cliSessionId, null);
       if (!ok) { this.emitEv(sid, { k: 'notice', text: 'Could not find the transcript to move; continuing with a fresh context.' }); s.started = false; s.cliSessionId = null; }
     }
