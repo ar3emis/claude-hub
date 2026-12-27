@@ -726,6 +726,7 @@ async function holder(h, st, runner, note) {
     warn('quiet', 'Unreal has logged no new work for ' + quiet + ' minutes. Other projects are waiting. Check the job and its output.');
   }
   if (runner.procs.has(s.id) || s.status === 'running' || s.archived || (s.queue || []).length) return true;
+  if (now - (AP.done[grantKey(h.owner, h.since)] || 0) < 2 * 60e3) return true; // just woken for this grant; its turn is starting
   const live = life.workers(pt, s.id);
   const p = holderPlan(h, s, st, now, runner.hasRoom(s));
   if (p.do === 'release') {
@@ -889,6 +890,47 @@ async function autopilot(runner) {
     }
   } catch {} finally { apBusy = false; }
 }
+// Every chat that was just granted Unreal while no turn of it runs gets its turn at once, each of a group, one time per
+// grant. The autopilot below looks once a minute, skips a chat with a leftover process and only ever woke the first of a
+// group (2026-12-27: granted chats sat idle until someone wrote to them).
+const grantKey = (owner, since) => 'grant1|' + owner + '|' + since;
+function chatOf(owner, sid) {
+  const all = store.state.sessions;
+  return (SURE.has(owner) && store.session(OWN.get(owner))) || all.find((s) => /^hub-[0-9a-f]{8}$/.test(owner) && owner === 'hub-' + s.id.slice(0, 8)) || (sid && all.find((s) => s.cliSessionId === sid)) || null;
+}
+// f: the slot file; asked: each owner's last queue entry; busy(s): a turn of it runs.
+function grantPlan(f, asked, busy, now) {
+  if (!f || f.userHold) return [];
+  const h = f.holder, paused = new Set(arr(f.pausedOwners).map((p) => p.owner)), out = [];
+  const list = h && !h.external ? arr(h.members).map((m) => ({ m, project: h.project, pid: m.owner === h.owner ? h.pid : 0, since: m.since })) : [];
+  for (const m of arr(f.more)) list.push({ m, project: m.project, pid: m.pid, since: m.since });
+  for (const { m, project, pid, since } of list) {
+    const at = new Date(since).getTime(), s = m && chatOf(m.owner, m.sid);
+    if (!s || !chatWants(s) || paused.has(m.owner) || !(now - at < 15 * 60e3)) continue;
+    if (busy(s) || (s.queue || []).length || (s.turnStartAt || 0) > at + 1000) continue; // it is at work, or had a turn since
+    if (pid || m.job || arr(m.jobs).length || new Date(m.seen).getTime() > at + 2000) continue; // it is being used
+    if (stillAsks(asked.get(m.owner), s, at)) continue; // a script it left running asked for it and goes on by itself
+    out.push({ owner: m.owner, project, since, sid: s.id, key: grantKey(m.owner, since) });
+  }
+  return out;
+}
+const ASKED = new Map();
+async function grantTick(runner, doWake = wake) {
+  if (!autopilotOn() || runner.quitting || require('./nighthold').imminent()) return;
+  const f = slotFile(); if (!f) return;
+  for (const q of arr(f.queue)) if (q) ASKED.set(q.owner, q);
+  for (const g of grantPlan(f, ASKED, (s) => s.recovering || runner.procs.has(s.id) || s.status === 'running', Date.now())) {
+    const s = store.session(g.sid);
+    if (AP.done[g.key] || !runner.hasRoom(s)) continue; // no account has quota: looked at again in a moment
+    AP.done[g.key] = Date.now();
+    s.autoWoke = true; s.bgPending = false; s.turnEndAt = Date.now(); delete s.wakeStop; store.save();
+    const it = { owner: g.owner, title: s.title, hubSid: s.id, kind: 'chat' };
+    let what = 'Unreal is its turn: woken to do its Unreal work';
+    try { await doWake(it, GRANTED(g.owner, g.project, 'no turn of yours was running'), runner, true); }
+    catch (e) { what = `Has Unreal but could not be woken (${e.message})`; }
+    AP.log.push({ at: new Date().toISOString(), owner: g.owner, title: s.title, what, sid: s.id }); apSave(); runner.emit('state');
+  }
+}
 let apT = null;
 // The "only these chats" rule is renewed every minute, at night too (autopilot itself rests then).
 function startAutopilot(runner) {
@@ -897,6 +939,7 @@ function startAutopilot(runner) {
   apT = setInterval(() => { try { writePrio(); } catch {} autopilot(runner).catch(() => {}); }, 60e3);
   setInterval(() => { if (!runner.quitting && !TEST && goneList().length) purge(runner); }, 60e3); // also with the autopilot off
   setTimeout(() => autopilot(runner).catch(() => {}), 45e3);
+  setInterval(() => grantTick(runner).catch(() => {}), 3000);
   const sweep = () => {
     if (TEST || runner.quitting) return;
     const snapshot = slotFile();
@@ -1149,4 +1192,4 @@ async function actNow(op, o, runner, extra) {
   throw new Error('unknown op ' + op);
 }
 
-module.exports = { grantedSince, gonePlan, purge, forget, owner, own, named: NAMED, stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
+module.exports = { grantPlan, grantTick, grantedSince, gonePlan, purge, forget, owner, own, named: NAMED, stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
