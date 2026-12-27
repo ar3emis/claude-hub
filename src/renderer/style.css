@@ -1215,3 +1215,10 @@ body.dense #btnEffort{font-size:12px}
 
 .sub-back{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub-back:hover{color:var(--fg);text-decoration:underline}
+/* GPT and Gemini limits sit in the columns of the Claude rows */
+#extAccts .xa .r1.q{display:grid;grid-template-columns:minmax(0,1fr) 46px 52px 52px 134px 128px;align-items:center;column-gap:12px;height:50px;padding:0}
+#extAccts .xa .r1.q .rp-pct:not(.na){display:block;position:relative;line-height:16px}
+#extAccts .xa .r1.q .rp-pct .bar{position:absolute;left:0;top:100%;margin-top:3px}
+#extAccts .xa .r1.q .rp-five{display:block;position:relative}
+#extAccts .xa .r1.q .rp-till{margin-top:8px}
+#extAccts .xa .r1.q .xst{justify-self:center;margin:0}

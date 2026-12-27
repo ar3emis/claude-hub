@@ -31,6 +31,50 @@ const list = () => { const s = store.state.settings; if (!Array.isArray(s.extAcc
 const get = (id) => list().find((a) => a.id === id);
 const ofProvider = (p) => list().filter((a) => a.provider === p);
 
+// ---- how much of its plan an account has used (shown like the Claude accounts) -------------------------------------
+// GPT: the Codex app's own server answers it (it uses its sign-in itself; no token is read here). Gemini: `agy usage`.
+const win = (used, at) => ({ pct: Math.max(0, Math.min(100, Math.round(used))), resetsAt: at || 0 });
+function codexUsage(r) {
+  const l = r && r.rateLimits; if (!l) return null;
+  const u = { plan: l.planType || '' };
+  for (const w of [l.primary, l.secondary]) if (w) u[w.windowDurationMins <= 600 ? 'five' : 'week'] = win(w.usedPercent, w.resetsAt * 1000);
+  return u.five || u.week ? u : null;
+}
+function agyUsage(text) {
+  const rows = [...String(text).matchAll(/^(.*?)[ \t]+(Weekly|Five Hour) Limit Remaining[ \t]+(\d+)%[ \t]+(\S+)/gim)];
+  if (!rows.length) return null;
+  const mine = rows.filter((m) => /gemini/i.test(m[1])); const u = {};
+  for (const m of mine.length ? mine : rows) u[/week/i.test(m[2]) ? 'week' : 'five'] = win(100 - +m[3], Date.parse(m[4]) || 0);
+  return u;
+}
+const quotas = new Map(); // account id -> { at, usage }
+function codexQuota(a) {
+  const c = quotas.get(a.id) || { at: 0, usage: null };
+  const exe = codexExe();
+  if (Date.now() - c.at < 5 * 60e3 || !exe || process.env.CLAUDEHUB_SELFTEST) return c.usage;
+  c.at = Date.now(); quotas.set(a.id, c);
+  const e = Object.assign({}, process.env, env(a));
+  for (const k of Object.keys(e)) if (/^(CLAUDECODE|CLAUDE_CODE_|ANTHROPIC_)/.test(k)) delete e[k];
+  let p; try { p = spawn(exe, ['app-server'], { env: e, windowsHide: true, cwd: os.tmpdir() }); } catch { return c.usage; }
+  const send = (o) => { try { p.stdin.write(JSON.stringify(o) + '\n'); } catch {} };
+  const done = () => { clearTimeout(timer); try { p.kill(); } catch {} };
+  const timer = setTimeout(done, 60000);
+  let buf = '';
+  p.on('error', done); p.stdin.on('error', () => {});
+  p.stdout.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\n')) >= 0;) {
+      let m; try { m = JSON.parse(buf.slice(0, i)); } catch {} buf = buf.slice(i + 1);
+      if (!m) continue;
+      if (m.id === 1) { send({ method: 'initialized' }); send({ id: 2, method: 'account/rateLimits/read' }); }
+      if (m.id === 2) { const u = codexUsage(m.result); if (u) { c.usage = u; emit(); } done(); }
+    }
+  });
+  send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-hub', title: 'Claude Hub', version: '1' } } });
+  return c.usage;
+}
+function usageOf(a) { return !signedIn(a) ? null : a.provider === 'codex' ? codexQuota(a) : a.provider === 'gemini' ? agyProbe().usage || null : null; }
+
 // ---- is this account signed in? (cheap, cached for the CLIs that need a process to answer) ----
 const cache = { gemini: { at: 0, ok: false, resets: 0, limited: false }, cursor: { at: 0, ok: false } };
 function agyProbe() {
@@ -39,6 +83,7 @@ function agyProbe() {
   execFile(AGY, ['usage'], { windowsHide: true, timeout: 40000, cwd: os.tmpdir() }, (e, out, errOut) => {
     const t = String(out || '') + String(errOut || '');
     c.ok = /Limit Remaining|Weekly Limit/i.test(t);
+    c.usage = agyUsage(t);
     // Weekly and five-hour limits: out when any is at 0%; it is back when the last of those resets
     const out0 = [...t.matchAll(/Limit Remaining\s+(\d+)%\s+(\S+)/gi)].filter((m) => +m[1] <= 0);
     c.limited = out0.length > 0; c.resets = c.limited ? Math.max(0, ...out0.map((m) => Date.parse(m[2]) || 0)) : 0;
@@ -110,7 +155,7 @@ function view() {
     providers: PROVIDERS.map((p) => ({
       id: p, name: META[p].name, color: META[p].color, via: META[p].via, images: META[p].images,
       installed: p === 'gemini' ? isFile(AGY) : !!prov[p].find(),
-      accounts: ofProvider(p).map((a) => ({ id: a.id, label: a.label, mode: a.mode, enabled: a.enabled !== false, signedIn: signedIn(a), cooldownUntil: cooling(a), cooldownWhy: a.cooldownWhy || (p === 'gemini' && cooling(a) ? 'Antigravity limit' : ''), lastTest: a.lastTest || null })),
+      accounts: ofProvider(p).map((a) => ({ id: a.id, label: a.label, mode: a.mode, enabled: a.enabled !== false, signedIn: signedIn(a), cooldownUntil: cooling(a), cooldownWhy: a.cooldownWhy || (p === 'gemini' && cooling(a) ? 'Antigravity limit' : ''), lastTest: a.lastTest || null, usage: usageOf(a) })),
     })),
   };
 }
@@ -197,4 +242,4 @@ function cool(id, until, why) { const a = get(id); if (!a) return; if (a.provide
 function noteTest(id, r) { const a = get(id); if (!a) return; a.lastTest = { at: Date.now(), ok: !!r.ok, text: String(r.ok ? r.text : r.error || '').slice(0, 200) }; store.save(); emit(); }
 function setEmitter(fn) { emit = fn; }
 
-module.exports = { cooling, META, PROVIDERS, list, get, ofProvider, signedIn, env, usable, pickFor, view, add, login, cancel, update, remove, cool, noteTest, setEmitter, detect, codexExe, resetFrom, AGY };
+module.exports = { codexUsage, agyUsage, cooling, META, PROVIDERS, list, get, ofProvider, signedIn, env, usable, pickFor, view, add, login, cancel, update, remove, cool, noteTest, setEmitter, detect, codexExe, resetFrom, AGY };

@@ -292,6 +292,12 @@ function resetLabel(t) {
   const tom = new Date(now); tom.setDate(now.getDate() + 1);
   return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + time;
 }
+// One "% used" cell with its bar, as in the account rows.
+function pctCell(w) {
+  if (!w) return '<span class="rp-pct na">—</span>';
+  const p = Math.round(liveUsed(w));
+  return '<span class="rp-pct ' + barCls(p) + '"><em>' + p + '%</em><span class="bar"><i class="' + barCls(p) + '" style="width:' + Math.min(100, p) + '%"></i></span></span>';
+}
 function meter(w, label) {
   if (!w) return `<div class="mt na" title="${label}: no limit reported">–</div>`;
   const p = Math.round(liveUsed(w));
@@ -380,7 +386,14 @@ function xaRender() {
     const st = !a.enabled ? ['off', ''] : !a.signedIn ? ['not signed in', 'bad'] : a.cooldownUntil ? ['back ' + resetLabel(a.cooldownUntil), 'bad'] : ['ready', 'ok'];
     const open = XA.open === a.id;
     const btns = !open ? '' : `<div class="btns">${p.id === 'gemini' && !a.signedIn ? '<button class="btn primary" data-xa="login">Open Antigravity</button>' : ''}<button class="btn" data-xa="test"${p.installed ? '' : ' disabled'}>Test</button><button class="btn" data-xa="toggle">${a.enabled ? 'Disable' : 'Enable'}</button><button class="btn" data-xa="rename">Rename</button>${a.cooldownUntil ? '<button class="btn" data-xa="uncool">Try again now</button>' : ''}<button class="btn danger" data-xa="remove">Remove</button></div>`;
-    return `<div class="xa${a.enabled ? '' : ' off'}${open ? ' open' : ''}" data-aid="${esc(a.id)}"><div class="r1"><span class="dotc" style="background:${esc(p.color)}"></span><b>${esc(a.label)}</b><span class="tag">${esc(p.name)}</span><span class="xst ${st[1]}">${esc(st[0])}</span></div>${btns}</div>`;
+    const name = `<span class="dotc" style="background:${esc(p.color)}"></span><b title="${esc(a.label)}">${esc(a.label.split('@')[0])}</b><span class="tag">${esc(p.name)}</span>`;
+    // with its limits: the same columns as the Claude rows (5-hour, week, Fable, resets by)
+    const u = a.enabled && a.signedIn && a.usage;
+    const at = (w) => (w && w.resetsAt > Date.now() ? resetLabel(w.resetsAt) : '');
+    const head = u
+      ? `<div class="r1 q"><span class="rp-name">${name}</span><span class="rp-five">${pctCell(u.five)}${at(u.five) ? `<small class="rp-till">↻ ${esc(at(u.five))}</small>` : ''}</span>${pctCell(u.week)}${pctCell()}<span class="rp-when">${esc(at(u.week) || '—')}</span><span class="xst ${st[1]}">${esc(st[0])}</span></div>`
+      : `<div class="r1">${name}<span class="xst ${st[1]}">${esc(st[0])}</span></div>`;
+    return `<div class="xa${a.enabled ? '' : ' off'}${open ? ' open' : ''}" data-aid="${esc(a.id)}">${head}${btns}</div>`;
   }).join('');
 }
 // The + in the Accounts header: which kind of account to add.
