@@ -538,7 +538,7 @@ async function stateNow(runner, quick) {
   const managed = new Set([h && h.pid, ...more.map((m) => m.pid)].filter(Boolean));
   const holderProj = h ? normProj(h.project) : null;
   return {
-    items, groups, finished, holdMin: Math.round(hold), userHold: s.userHold || null, boardPaused: !!s.paused, dead: await readDead().then((d) => d && deadText(d)),
+    items, groups, finished, holdMin: Math.round(hold), userHold: s.userHold || null, boardPaused: !!s.paused, dead: await readDead().then((d) => d && deadText(d)), blocked: blockedText(s, os.freemem() / 2 ** 30, await readDead()),
     unmanaged: ue.filter((u) => !managed.has(u.pid) && normProj(u.project) !== holderProj && !more.some((m) => normProj(m.project) === normProj(u.project))).map((u) => { const w = wdRow(u.pid); return { pid: u.pid, gui: u.gui, project: u.project, projectName: projLabel(u.project, projs), mb: u.mb, wd: w ? { cpuPct: w.cpuPct, why: w.why, ageMin: w.ageMin } : null }; }),
     wdActions: arr(wd.actions).filter((a) => now - new Date(a.at).getTime() < 3 * 3600e3).slice(-3),
     autopilot: { on: autopilotOn(), log: AP.log.slice(-8) },
@@ -554,7 +554,12 @@ async function readWatchdog() {
 // slot-watchdog.ps1 keeps the Unreal queue moving: a holder with no Unreal for 10 min loses the slot, an abandoned
 // Unreal (idle, its chat quiet, the user away, others waiting) is saved and closed. The Agent Shutdown Monitor runs it
 // at night too; a mutex keeps it to one run at a time.
-let wdT = null, DEAD_TOLD = 0;
+let wdT = null, DEAD_TOLD = 0, BLOCKED_SINCE = 0, BLOCKED_TOLD = false;
+// Unreal is free and projects wait, yet none can start: the queue hands it out only with 8 GB of RAM free.
+function blockedText(slot, freeGb, dead) {
+  if (!slot || slot.holder || slot.userHold || !arr(slot.queue).length || freeGb >= 8) return null;
+  return `Unreal is free but nothing can start: only ${freeGb.toFixed(1)} GB of RAM is free and 8 GB is needed. ${dead ? deadText(dead) : 'Close programs you do not need.'}`;
+}
 // Unreal processes that have ended but still hold memory (slot-watchdog.ps1 lists them): nothing can close those.
 async function readDead() {
   try { const d = JSON.parse((await fsp.readFile(path.join(SLOTDIR, 'state', 'dead-procs.json'), 'utf8')).replace(/^\uFEFF/, '')); return d.count ? { count: d.count, gb: d.gb } : null; } catch { return null; }
@@ -574,6 +579,11 @@ function startWatchdog(runner) {
       // Said when it first happens and again only when more have got stuck.
       if (d && d.count > DEAD_TOLD && runner) runner.emit('hub-notify', { title: 'Restart the PC to free memory', body: deadText(d), kind: 'ask', ms: 20000 });
       DEAD_TOLD = d ? d.count : 0;
+      // Memory comes and goes: only a shortage that has lasted 10 minutes is said, once.
+      const why = blockedText(slotFile(), os.freemem() / 2 ** 30, d);
+      if (!why) { BLOCKED_SINCE = 0; BLOCKED_TOLD = false; return; }
+      BLOCKED_SINCE = BLOCKED_SINCE || Date.now();
+      if (!BLOCKED_TOLD && runner && Date.now() - BLOCKED_SINCE >= 10 * 60e3) { BLOCKED_TOLD = true; runner.emit('hub-notify', { title: 'Unreal is waiting for memory', body: why, kind: 'ask', ms: 20000 }); }
     });
   };
   setTimeout(run, 15e3);

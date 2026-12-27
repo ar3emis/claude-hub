@@ -2348,7 +2348,7 @@ function slotRender() {
   const ban = [];
   if (SL.err) ban.push('Could not read the queue: ' + esc(SL.err));
   if (d && d.userHold) ban.push(`You are using Unreal (${esc(String(d.userHold.project).split(/[\\/]/).pop().replace(/\.uproject$/i, ''))}). Chats wait until you have closed it or left it alone for 20 min.`);
-  if (d && d.dead) ban.push(esc(d.dead));
+  if (d && d.dead && !d.blocked) ban.push(esc(d.dead));
   if (d && d.boardPaused) ban.push('The workboard is paused: it starts no new tasks.');
   if (d) for (const u of d.unmanaged || []) ban.push(`${esc(u.projectName || 'An Unreal')} is open outside the queue (${(u.mb / 1024).toFixed(1)} GB); everyone waits until it closes.`);
   if (d && (d.only || []).length) ban.push(`Until they are finished, Unreal goes only to: ${d.only.map((x) => `<b>${esc(x.title)}</b>`).join(', ')}. <button class="sl-only">Let everyone in</button>`);
@@ -2358,7 +2358,7 @@ function slotRender() {
   const stopped = items.filter((x) => x.state === 'interrupted');
   const done = fin.filter((x) => !(x.chat && x.chat.status === 'needs-you'));
   let h = '';
-  h += `<div class="sl-sec">Now</div>` + (nowG ? groups.filter((g) => g.now).map((g) => slNow(g, d)).join('') : `<div class="sl-free">${waitG.length ? 'Unreal is free · ' + esc(waitG[0].name) + ' starts within seconds' : 'Unreal is free'}</div>`);
+  h += `<div class="sl-sec">Now</div>` + (nowG ? groups.filter((g) => g.now).map((g) => slNow(g, d)).join('') : `<div class="sl-free">${d && d.blocked ? esc(d.blocked) : waitG.length ? 'Unreal is free · ' + esc(waitG[0].name) + ' starts within seconds' : 'Unreal is free'}</div>`);
   h += `<div class="sl-sec">Up next${waitG.length > 1 ? '<span class="sl-hint">drag to reorder</span>' : ''}</div>` + (waitG.length ? waitG.map((g, i) => slWait(g, i + 1)).join('') : '<div class="sl-free">Nobody is waiting</div>');
   if (needYou.length) h += `<div class="sl-sec need">Needs you</div>` + needYou.map((x) => `<div class="slr d-need" data-o="${esc(x.owner)}"><i></i><span class="slr-t">${esc(x.title)}</span><span class="slr-s">${esc(x.chat.label || '')}</span></div>`).join('');
   const pname = (x) => esc(String(x || '').split(/[\\/]/).pop().replace(/\.uproject$/i, ''));
