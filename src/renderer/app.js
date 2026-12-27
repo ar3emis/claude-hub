@@ -1076,7 +1076,7 @@ async function loadExtLevels() { const r = await hub.extStatus().catch(() => nul
 // Each AI's own models in the model box, under its "default" entry (GPT: the models the Codex app lists).
 function extModelOptions() {
   const sel = $('selModel'), group = sel.querySelector('optgroup[label="Other AIs"]'); if (!group) return;
-  const cur = sel.value;
+  const was = sel.value; // read before the rebuild: removing the chosen option puts the box back on its first entry
   group.querySelectorAll('option[data-sub]').forEach((o) => o.remove());
   for (const p of EXTP) {
     let after = group.querySelector('option[value="ext:' + p.id + '"]');
@@ -1085,8 +1085,9 @@ function extModelOptions() {
       after.after(o); after = o;
     }
   }
-  const s = cur && sess(cur), want = (s && s.modelMode) || sel.value; // the chat's choice, which may have just appeared
-  sel.value = [...sel.options].some((o) => o.value === want) ? want : cur;
+  const s = cur && sess(cur), want = was || (s && s.modelMode) || 'auto'; // an empty box: the chat's choice, which may have just appeared
+  sel.value = [want, want.split(':').slice(0, 2).join(':'), 'auto'].find((v) => [...sel.options].some((o) => o.value === v));
+  if (sel.value !== was) syncControls();
 }
 loadExtLevels();
 $('selPerm').onchange = () => { if (cur) hub.sessionSet(cur, { permission: $('selPerm').value }); syncControls(); };
