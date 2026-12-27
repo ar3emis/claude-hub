@@ -619,6 +619,17 @@ async function guardState(i) {
   }
   return 'unknown';
 }
+// Did this owner get Unreal after its entry was made? Its transcript alone cannot say: the "STARTED" of an earlier job is
+// still in it when it queues again for new work (2026-12-27: chats that had just queued were taken off the list).
+function grantedSince(owner, since, logText) {
+  const from = new Date(since).getTime(); if (!owner || !from) return false;
+  let t = logText;
+  if (t === undefined) { try { t = fs.readFileSync(path.join(SLOTDIR, 'state', 'unreal-slot.log'), 'utf8').slice(-400000); } catch { return false; } }
+  return t.split('\n').some((l) => {
+    const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\s+(?:granted|joined): (\S+)/.exec(l);
+    return !!m && m[3] === owner && new Date(m[1] + 'T' + m[2]).getTime() >= from;
+  });
+}
 const autopilotOn = () => !(store.state.settings && store.state.settings.unrealAutopilot === false);
 let apBusy = false, apLast = 0;
 const GRANTED = (o, proj, why) => `Claude Hub autopilot: the Unreal slot is yours now (owner "${o}"${proj ? `, project ${proj}` : ''}), but ${why}. Continue the task from where it stopped and do the Unreal work now.
@@ -835,7 +846,7 @@ async function autopilot(runner) {
     let cleared = 0;
     for (const x of st.items.filter((y) => (y.state === 'stalled' || y.state === 'interrupted') && y.kind !== 'user' && !y.byName)) {
       if (cleared >= 6) break;
-      if ((await guardState(x)) !== 'done') continue;
+      if (!grantedSince(x.owner, x.since) || (await guardState(x)) !== 'done') continue;
       const act = await chatActivity(x); if (act.status === 'working') continue;
       await ps(['remove', x.owner]).catch(() => {}); cleared++;
       note(x, 'Taken off the Unreal list: it had already got Unreal and finished with it');
@@ -1138,4 +1149,4 @@ async function actNow(op, o, runner, extra) {
   throw new Error('unknown op ' + op);
 }
 
-module.exports = { gonePlan, purge, forget, owner, own, named: NAMED, stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
+module.exports = { grantedSince, gonePlan, purge, forget, owner, own, named: NAMED, stillAsks, slotFile, holderPlan, endedPlan, slotOf, parked, setOnly, onlyList, state, act, startWatch, startWatchdog, restarted, startAutopilot, writePrio, guardState, raw: () => LAST, userHeld };
