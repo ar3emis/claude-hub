@@ -55,7 +55,7 @@ function rule(dir, before) {
   const r = root();
   return `\nEverything temporary goes in ${r ? `one folder: ${r}` : 'CLAUDEHUB_TEMP'}. CLAUDEHUB_TEMP (${dir}) is this chat's own part of it, and TEMP and TMP already point there. Put every script, draft, test render, frame, export draft, cache, download, build output and work copy there, CueTwin and Remotion scratch too.` +
     ' Never create tmp, work, scratch, check, docs or render folders in the root of a drive, and put nothing temporary on another drive, also not when space is short: delete your own old files instead.' +
-    ' Working images and videos go in its media subfolder for manual review. Finished deliverables, source, checkpoints, recovery files and only copies go in their project folder, because old files here are removed. Delete what you no longer need when the task is done.' +
+    ' Working images and videos go in its media subfolder for manual review. Finished deliverables, source, checkpoints, recovery files and only copies go in their project folder, because old files here are removed. Cleaning up is your job: before you end a finished task, delete the useless and intermediate files you made, wherever they are, project folders too (test renders, frames, stills, drafts, superseded images and videos, caches, work copies). Keep the finished deliverables, source, project files and anything you did not make or are unsure about, and say how much space you freed. The Hub empties this chat\'s folder after it ends with ALL DONE (media a day later).' +
     (before ? ` Files this chat made earlier are still in ${before}.` : '');
 }
 

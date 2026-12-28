@@ -931,7 +931,7 @@ async function grantTick(runner, doWake = wake) {
     AP.log.push({ at: new Date().toISOString(), owner: g.owner, title: s.title, what, sid: s.id }); apSave(); runner.emit('state');
   }
 }
-let apT = null;
+let apT = null, cleaning = false;
 // The "only these chats" rule is renewed every minute, at night too (autopilot itself rests then).
 function startAutopilot(runner) {
   runner.slotOf = slotOf;
@@ -941,24 +941,19 @@ function startAutopilot(runner) {
   setTimeout(() => autopilot(runner).catch(() => {}), 45e3);
   setInterval(() => grantTick(runner).catch(() => {}), 3000);
   const sweep = () => {
-    if (TEST || runner.quitting) return;
+    if (TEST || runner.quitting || cleaning) return;
     const snapshot = slotFile();
     if (!snapshot) return;
-    for (const s of store.state.sessions) {
-      if (!s.disposable || !s.autoDone || s.recovering || runner.procs.has(s.id)) continue;
-      try {
-        if (life.cleanup(tempstore.bases(), s, life.workers(pt, s.id), slotOf(s, snapshot))) {
-          delete s.disposable;
-          store.save();
-        }
-      } catch (e) { if (e.code !== 'ENOENT') console.warn('Deferred cleanup', s.id, e.message); }
-    }
+    const busy = (s) => { const live = life.workers(pt, s.id); return runner.procs.has(s.id) || !live || live.length > 0 || !!slotOf(s, snapshot); };
+    cleaning = true;
+    require('./autoclean').sweep(tempstore.bases(), busy, { notify: (s, text) => runner.emitEv(s.id, { k: 'notice', text }) })
+      .catch((e) => console.warn('Cleanup', e.message)).finally(() => { cleaning = false; });
   };
   const inUse = (sid) => { const s = store.session(sid); return !!s && (runner.procs.has(sid) || s.status === 'running' || !!s.recovering || !!s.interrupted || !!s.bgPending || !!s.quotaWait || (s.queue || []).length > 0 || pt.has('hub:' + sid)); };
   const trim = () => { if (!TEST && !runner.quitting) tempstore.trim(inUse).catch(() => {}); };
   setTimeout(trim, 10 * 60e3); setInterval(trim, 3 * 3600e3);
   setTimeout(sweep, 120000);
-  setInterval(sweep, 3600000);
+  setInterval(sweep, 10 * 60e3);
 }
 
 // What a chat is doing now, from its transcript: working, waiting for the user's reply, finished, or closed.
