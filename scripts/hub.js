@@ -93,7 +93,7 @@ function build() {
   const asar = require(path.join(ROOT, 'node_modules', '@electron', 'asar')); const f = path.join(dir, 'resources', 'app.asar');
   (function same(d) { // the build holds exactly this source
     for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
-      const r = path.join(d, e.name); if (e.isDirectory()) { same(r); continue; }
+      const r = path.join(d, e.name); if (e.name === '__pycache__') continue; if (e.isDirectory()) { same(r); continue; }
       if (!asar.extractFile(f, r).equals(fs.readFileSync(path.join(ROOT, r)))) throw new Error('the build differs from the source: ' + r);
     }
   })('src');

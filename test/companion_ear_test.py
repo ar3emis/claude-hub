@@ -4,6 +4,7 @@ import sys
 
 import numpy as np
 
+sys.dont_write_bytecode = True  # nothing extra in src: the build is compared with it
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "voice"))
 import companion_ear as ce  # noqa: E402
 
