@@ -47,13 +47,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const m1 = mouth.pop(); c.voiced({ id: m1.id, pcm: 'AAAA', rate: 24000 }); let h = hushes; c.heard({ ev: 'voice', sim: 0.02, secs: 0.6 }); assert.strictEqual(hushes, h); c.heard({ ev: 'voice', sim: 0.5, secs: 0.6 }); assert.strictEqual(hushes, h + 1);
   c.reply({ type: 'system', subtype: 'init' }); const k = sent.length; c.hear('Stop.'); assert.strictEqual(sent.length, k, 'stop needs no answer'); assert.strictEqual(ctl.length, 2); c.reply({ type: 'result', subtype: 'error_during_execution', is_error: true, usage: {} }); assert.strictEqual(c.state(), 'listening');
 
+  // work begins without a word: she says at once that she heard you
+  mouth.length = 0; c.hear('Open the calculator'); c.reply({ type: 'system', subtype: 'init' }); ev({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'mcp__windows-mcp__App' } }); ev({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'mcp__windows-mcp__App' } }); await wait(220);
+  assert.strictEqual(mouth.length, 1); assert.ok(/^(On it|Sure|One moment|Okay)\.$/.test(mouth[0].text)); block('It is open.'); done(); assert.strictEqual(mouth.length, 2); c.hush();
+
   // dictation comes first
-  mouth.length = 0; voice.emit('begin'); assert.strictEqual(c.state(), 'dictating'); ear.length = 0; c.chunk(Buffer.alloc(4)); pause(); await wait(400); assert.strictEqual(ear.length, 0); assert.strictEqual(sent.length, k); c.speak('x'); assert.strictEqual(mouth.length, 0);
+  mouth.length = 0; voice.emit('begin'); assert.strictEqual(c.state(), 'dictating'); ear.length = 0; c.chunk(Buffer.alloc(4)); pause(); await wait(400); assert.strictEqual(ear.length, 0); assert.strictEqual(sent.length, k + 1); c.speak('x'); assert.strictEqual(mouth.length, 0);
   voice.emit('end', 'my.wav'); assert.deepStrictEqual(ear.pop(), { learn: 'my.wav' }); await wait(450); assert.strictEqual(c.state(), 'listening');
 
   // her tools
   assert.ok((await c.op('wrong', 'hub_send', { chat: 'aaaaaaaa', text: 'x' })).error); let r = await c.op(c.key, 'hub_send', { chat: 'aaaaaaaa', text: 'Make the intro shorter' }); assert.ok(r.ok && got['aaaaaaaa-1'] === 'Make the intro shorter' && got.opts.now, JSON.stringify(r));
-  runner.emit('turn-done', 'bbbbbbbb-2', { ok: true, text: 'x' }); assert.strictEqual(sent.length, k, 'only chats she wrote to'); runner.emit('turn-done', 'aaaaaaaa-1', { ok: true, text: 'Intro is 4 s now' }); assert.ok(/^\[event\][\s\S]*Intro is 4 s now/.test(sent[k])); done();
+  runner.emit('turn-done', 'bbbbbbbb-2', { ok: true, text: 'x' }); assert.strictEqual(sent.length, k + 1, 'only chats she wrote to'); runner.emit('turn-done', 'aaaaaaaa-1', { ok: true, text: 'Intro is 4 s now' }); assert.ok(/^\[event\][\s\S]*Intro is 4 s now/.test(sent[k + 1])); done();
   assert.ok((await c.op(c.key, 'hub_send', { chat: 'nothing', text: 'x' })).error); r = await c.op(c.key, 'hub_new', { text: 'Make a poster', title: 'Poster', like: 'aaaaaaaa' }); assert.ok(r.ok && store.state.sessions[2].sectionId === 's1'); assert.strictEqual((await c.op(c.key, 'hub_find', { search: 'post' })).chats[0].title, 'Poster');
   await c.op(c.key, 'remember', { note: 'Likes short answers' }); assert.ok(/Likes short answers/.test(c.prompt())); let opened; c.on('open', (x) => { opened = x; }); await c.op(c.key, 'hub_open', { chat: 'bbbbbbbb' }); assert.strictEqual(opened, 'bbbbbbbb-2');
 

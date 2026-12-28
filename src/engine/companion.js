@@ -132,7 +132,7 @@ class Companion extends EventEmitter {
   isMe(m) { return !this.cfg.onlyMe || m.sim == null || m.sim >= SAFE_SIM(m.secs); }
   hear(text, m = {}) {
     text = String(text || '').trim(); if (!text || NOISE.test(text)) return this.ui();
-    this.note('you', text); this.t0 = Date.now();
+    this.note('you', text); this.t0 = Date.now(); clearTimeout(this.acking); this.acking = null;
     if (HUSH.test(text) && (this.turn || this.playing || this.queue.length || Date.now() - (this.hushed || 0) < 3000)) { this.hush(); this.interrupt(); this.pending = null; this.thinking = false; this.told = 'The user told you to stop.'; return this.ui({ you: text }); }
     this.ui({ you: text });
     if (this.turn && !this.acted) this.interrupt(); // still only thinking: answer the newer words instead
@@ -164,7 +164,7 @@ FIRST decide whether it was meant for you.
 - Not for you: talking to another person or on a call, narrating or rehearsing a recording, reading aloud, thinking aloud, singing, reactions, fragments.
 If it is not for you, reply with exactly - and nothing else, and use no tool. If you cannot tell, also reply -. The user may correct you ("I meant you").
 
-HOW YOU SPEAK. Your words are read aloud, so talk like a quick, friendly colleague: one short sentence, more only when asked to explain. Stop when the answer is said: no offers, no "anything else?", no question unless you cannot go on without the answer. No markdown, lists, ids, paths or links. Never describe your steps. When something needs more than one tool call, first say two or three words ("On it."), then work silently, then say the outcome. Say plainly when something failed.
+HOW YOU SPEAK. Your words are read aloud, so talk like a quick, friendly colleague: one short sentence, more only when asked to explain. Stop when the answer is said: no offers, no "anything else?", no question unless you cannot go on without the answer. No markdown, lists, ids, paths or links. Never describe your steps. When you use tools, do not announce it: a short "On it" is spoken for you. Work silently, then say the outcome. Say plainly when something failed.
 
 SPEED matters most. Use the fewest tool calls that do the job and answer from what you know when you can.
 
@@ -210,7 +210,7 @@ CARE. Before anything that cannot be taken back or that others will see (sending
   reply(m) {
     if (m.type === 'stream_event') {
       const e = m.event;
-      if (e.type === 'content_block_start') { this.block = e.content_block.type === 'text' ? { buf: '', all: '', gen: this.gen, quiet: null } : null; if (e.content_block.type === 'tool_use') { this.acted = true; this.thinking = true; this.ui({ doing: e.content_block.name.replace(/^mcp__[^_]+(?:-[^_]+)*__/, '') }); } }
+      if (e.type === 'content_block_start') { this.block = e.content_block.type === 'text' ? { buf: '', all: '', gen: this.gen, quiet: null } : null; if (e.content_block.type === 'tool_use') { this.acted = true; this.thinking = true; this.ack(e.content_block.name); this.ui({ doing: e.content_block.name.replace(/^mcp__[^_]+(?:-[^_]+)*__/, '') }); } }
       else if (e.type === 'content_block_delta' && e.delta.text && this.block) {
         const b = this.block; b.buf += e.delta.text; b.all += e.delta.text;
         if (b.quiet == null && b.all.trim()) { b.quiet = /^-\s*$/.test(b.all.trim()) ? null : /^-/.test(b.all.trim()); if (b.quiet === false) this.crash = 0; }
@@ -231,16 +231,22 @@ CARE. Before anything that cannot be taken back or that others will see (sending
       this.tries = 0; this.error = 'Claude did not answer: ' + String(m.result || m.subtype).slice(0, 160); this.ui(); setTimeout(() => { this.error = ''; this.ui(); }, 30e3).unref(); return;
     }
     this.turn = false; this.acted = false; // what was written meanwhile starts a turn of its own: its "init" sets this again
-    if (m.subtype !== 'error_during_execution') { this.tries = 0; this.pending = null; }
+    if (m.subtype !== 'error_during_execution') { this.tries = 0; this.pending = null; if (!this.queue.length && !this.playing) this.t0 = 0; }
     if (!this.pending) this.thinking = false;
     if (this.tokens > KEEP_TOKENS) { clearTimeout(this.rotate); this.rotate = setTimeout(() => { if (this.cfg.on && !this.turn) this.fresh(); }, 20e3); }
     this.ui();
   }
 
+  // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.
+  ack(tool) {
+    if (!this.t0 || this.acking || /__sleep$/.test(tool)) return;
+    this.acking = setTimeout(() => { this.acking = null; if (this.t0 && this.turn) { this.n = (this.n || 0) + 1; this.speak(['On it.', 'Sure.', 'One moment.', 'Okay.'][this.n % 4]); } }, 150);
+  }
+
   // ---------- speaking ----------
   speak(text) {
     if (!this.live() || this.held || !this.mouth) return;
-    if (this.t0) { log(`first words after ${Date.now() - this.t0} ms`); this.t0 = 0; }
+    if (this.t0) { log(`first words after ${Date.now() - this.t0} ms${this.acted ? ' (work begun)' : ''}`); this.t0 = 0; }
     const id = `${this.gen}:${this.sid = (this.sid || 0) + 1}`, v = VOICES.find((x) => x[0] === this.cfg.voice) || VOICES[0];
     this.queue.push({ id, text }); this.mouth.send({ id, text, sid: v[1], speed: this.cfg.speed }); this.ui();
   }
