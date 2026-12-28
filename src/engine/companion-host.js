@@ -64,7 +64,7 @@ function firstPiece(buf) { const m = /^\s*(\S+(?:\s+\S+){2,}?[,;:—])\s+(?=\S)/
 // link: { hub(message), window(message) }; o: { dir, python, voice (folder of the .py files), env }
 class Engine {
   constructor(link, o) {
-    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, held: false, playing: false, queue: [], gen: 0, fine: 0 });
+    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, playing: false, queue: [], gen: 0, fine: 0 });
     this.reset();
   }
   log(l) { this.link.hub({ t: 'log', line: l, at: new Date().toISOString() }); }
@@ -77,7 +77,11 @@ class Engine {
     if (m.t === 'chats') { this.chats = m.rows; this.place = m.place; return; }
     if (m.t === 'brains') { this.brains = m.list; if (this.cfg.on && !this.p) { if (/quota/.test(this.error)) this.error = ''; const w = this.waiting; this.waiting = null; if (w) this.say2(w, true); else this.brain(); } return; }
     if (m.t === 'hold') { this.held = m.on; if (m.on) { this.hush(); this.ear && this.ear.send({ reset: 1 }); } else if (m.learn && this.ear && this.cfg.onlyMe) this.ear.send({ learn: m.learn }); return this.ui(); }
-    if (m.t === 'event') { if (this.live()) this.say2(m.text); return; }
+    if (m.t === 'event') { // news from a chat: a progress note is left out when you or she are busy, an outcome waits for its moment
+      if (!this.live() || (m.soft && (this.held || this.turn || this.hearing || this.playing || this.queue.length))) return;
+      if (this.held || this.hearing) { this.news.push(m.text); return; }
+      this.log(m.soft ? 'progress from a chat' : 'news from a chat'); return this.say2(m.text);
+    }
     if (m.t === 'test') return this.speak(`Hi, I'm ${this.cfg.name}. Just talk, I'm listening.`, true);
     if (m.t === 'forget') { this.learned = 0; if (this.ear) this.ear.send({ forget: 1 }); }
   }
@@ -103,6 +107,7 @@ class Engine {
   check(now = Date.now()) {
     if (!this.cfg.on) return; const late = now - (this.checked || now) - T.ping; this.checked = now; if (late > 3000) { this.log(`the PC held her up for ${Math.round(late / 1000)} s`); return; }
     this.boost();
+    if (this.news.length && !this.held && !this.hearing && !this.turn) this.hub({ t: 'event', text: this.news.shift() });
     for (const h of [this.ear, this.mouth]) if (h) h.check(now);
     if (this.live() && !this.held && this.ear && this.ear.ready && now - (this.chunkAt || this.last) > T.mic && now - (this.micAt || 0) > 40e3) { this.micAt = now; this.log('no sound from the microphone: opened again'); this.link.window({ k: 'mic' }); }
     if ((!this.turn && !this.pending) || !this.p) return;
@@ -168,7 +173,9 @@ HOW YOU SPEAK. Your words are read aloud, so talk like a quick, friendly colleag
 
 SPEED matters most. Use the fewest tool calls that do the job and answer from what you know when you can.
 
-CLAUDE HUB. You are given the list of chats and the changes. Work of any size (code, files, Unreal, Blender, videos, research, websites) belongs in a chat, not in your own hands: hub_send to the chat it concerns, or hub_new when there is none. Work out which chat is meant from its title, what is open, what was said before; names may be misheard, so match by sound too. If two fit equally well, ask which in a few words. hub_read answers "how is it going". You are told when a chat you wrote to is done.
+CLAUDE HUB. You are given the list of chats and the changes. Work of any size (code, files, Unreal, Blender, videos, research, websites) belongs in a chat, not in your own hands: hub_send to the chat it concerns, or hub_new when there is none. Work out which chat is meant from its title, what is open, what was said before; names may be misheard, so match by sound too. If two fit equally well, ask which in a few words. hub_read answers "how is it going". After handing work to a chat, say in one sentence which chat has it and that you will tell them what it finds. You are told what it finds on the way and when it is done.
+
+WHY IS THE PC SLOW, what is using it: call pc_status yourself, never a chat, and say at once the main cause in plain words, naming the program (its job says which work it is) and what would help. Background work the user started, like renders, is a cause, not a fault: do not stop it. Only when they then want it fixed and it takes more than a click, hand it to a chat with what you found.
 
 THE PC. The windows-mcp tools are the user's real mouse, keyboard and screen. The user has given you standing permission to use them, for things they ask you to do on the PC, right away. App opens and switches apps, Shortcut presses keys; Screenshot shows the screen when you need to see where to click, Snapshot lists controls when a click by sight is not enough. Check with one Screenshot at the end when it could have gone wrong. Never touch mouse or keyboard for anything the user did not ask for. For the web use the wisp tools (the user's own browser, signed in, works in the background) unless the user wants to watch it happen on the screen.
 
@@ -246,8 +253,8 @@ CARE. Before anything that cannot be taken back or that others will see (sending
 
   // ---------- speaking ----------
   speak(text, small) {
-    if (!this.live() || this.held || !this.mouth) return; if (!small) this.words++;
-    const at = this.t0; if (at) { if (!small) this.log(`answer begins after ${Date.now() - at} ms (${this.meta})`); this.t0 = 0; }
+    if (!this.live() || this.held || !this.mouth) return; const at = this.t0; if (!small && !this.words++ && !at) this.log(this.acted ? 'outcome spoken' : 'news spoken');
+    if (at) { if (!small) this.log(`answer begins after ${Date.now() - at} ms (${this.meta})`); this.t0 = 0; }
     const id = `${this.gen}:${this.sid = (this.sid || 0) + 1}`, v = VOICES.find((x) => x[0] === this.cfg.voice) || VOICES[0];
     this.queue.push({ id, text, at }); this.mouth.send({ id, text, sid: v[1], speed: this.cfg.speed }); this.ui();
   }

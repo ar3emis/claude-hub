@@ -8,6 +8,7 @@ const store = require('./store');
 const { VOICES } = require('./companion-host');
 
 const FILE = path.join(store.DIR, 'companion.json'), NOTES = path.join(store.DIR, 'companion-notes.md'), PROFILE = path.join(store.DIR, 'companion-voice.json');
+const WATCH = path.join(store.DIR, 'companion-watch.json'); // chats she wrote to and has not reported on yet; survives a restart
 const LOG = path.join(store.DIR, 'companion.log');
 const unpacked = (...p) => path.join(__dirname, '..', ...p).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'af_heart', speed: 1.1, model: 'sonnet', onlyMe: true, hotkey: 'Ctrl+Alt+V' };
@@ -22,14 +23,16 @@ class Companion extends EventEmitter {
     super();
     let c = {}; try { c = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
     this.cfg = Object.assign({}, DEFAULTS, c); this.key = crypto.randomBytes(24).toString('hex');
-    this.recent = []; this.watch = new Set(); this.problem = ''; this.host = null; this.at = { state: 'off', error: '', learned: 0 }; this.chats = '';
+    this.recent = []; this.watch = new Map(); this.problem = ''; this.host = null; this.at = { state: 'off', error: '', learned: 0 }; this.chats = '';
   }
   init(runner) {
     this.runner = runner; const voice = require('./voice');
+    try { for (const [id, at] of JSON.parse(fs.readFileSync(WATCH, 'utf8'))) if (Date.now() - at < 24 * 3600e3) this.watch.set(id, { at, told: Date.now(), n: 0 }); } catch {}
+    runner.on('ev', (sid, e) => { if (e.k === 'text' && !e.parent && this.watch.has(sid)) this.progress(sid, String(e.text || '')); });
     voice.on('begin', () => { clearTimeout(this.release); this.tell({ t: 'hold', on: true }); });
     voice.on('end', (file) => { clearTimeout(this.release); this.release = setTimeout(() => this.tell({ t: 'hold', on: false, learn: file || undefined }), 400); });
     runner.on('turn-done', (sid, r) => {
-      if (!this.watch.delete(sid)) return;
+      if (!this.unwatch(sid)) return;
       const s = store.session(sid); if (!s) return;
       this.tell({ t: 'event', text: `[event] The chat "${s.title}" that you wrote to has ${r.ok ? 'finished its turn' : 'stopped with an error'}. The end of its answer:\n${String(r.text || '').slice(-900)}\n\nTell the user the outcome in one short sentence.` });
     });
@@ -60,7 +63,7 @@ class Companion extends EventEmitter {
     h.on('message', (m) => { if (this.host === h) this.from(m); });
     h.on('exit', (code) => { if (this.host !== h) return; this.host = null; log(`her process ended (${code})`); this.at.state = 'loading'; this.ui(); this.again = setTimeout(() => { if (this.cfg.on) this.start(); }, 1500); });
     this.context(); this.brains(); this.tell({ t: 'cfg', cfg: this.cfg }); this.emit('host');
-    clearInterval(this.tick); let n = 0; this.tick = setInterval(() => { this.context(); if (++n % 200 === 0) this.brains(); }, 1500); if (this.tick.unref) this.tick.unref();
+    clearInterval(this.tick); let n = 0; this.tick = setInterval(() => { this.context(); this.asks(); if (++n % 200 === 0) this.brains(); }, 1500); if (this.tick.unref) this.tick.unref();
     this.emit('cfg', this.cfg); this.ui();
   }
   stop() { clearInterval(this.tick); clearTimeout(this.wake); clearTimeout(this.again); const h = this.host; this.host = null; if (h) { try { h.postMessage({ t: 'quit' }); } catch {} setTimeout(() => { try { h.kill(); } catch {} }, 3000).unref(); } this.problem = ''; this.at = { state: 'off', error: '', learned: this.at.learned }; this.ui(); }
@@ -74,6 +77,18 @@ class Companion extends EventEmitter {
   state() { return !this.cfg.on ? 'off' : this.problem ? 'error' : this.cfg.muted ? 'muted' : this.host ? (this.at.state === 'off' ? 'loading' : this.at.state) : 'loading'; }
   info() { return { cfg: this.cfg, state: this.state(), error: this.problem || this.at.error, learned: this.at.learned, voices: VOICES.map(([id, , n]) => [id, n]), installed: !!modelsDir(), recent: this.recent.slice(-30) }; }
   ui() { this.emit('ui', { state: this.state(), name: this.cfg.name, error: this.problem || this.at.error }); }
+
+  // ---------- chats she wrote to ----------
+  watched(id) { this.watch.set(id, { at: Date.now(), told: Date.now(), n: 0 }); this.keepWatch(); }
+  unwatch(id) { const had = this.watch.delete(id); if (had) this.keepWatch(); return had; }
+  keepWatch() { try { fs.writeFileSync(WATCH, JSON.stringify([...this.watch].map(([id, w]) => [id, w.at]))); } catch {} }
+  // While a chat works on what you asked her, you hear what it found so far, not silence (2026-12-28: a check took minutes
+  // and nothing was said). The first news after 12 s, then at most every 45 s, five times.
+  progress(sid, text) {
+    const w = this.watch.get(sid), s = store.session(sid); if (!w || !s || text.trim().length < 20 || w.n >= 5 || Date.now() - w.told < (w.n ? 45e3 : 12e3)) return;
+    w.told = Date.now(); w.n++; this.tell({ t: 'event', soft: true, text: `[event] The chat "${s.title}" is still working on what the user asked. What it wrote just now:\n${text.slice(-700)}\n\nTell the user what it found or does now in one short sentence, or reply - if that is nothing new.` });
+  }
+  asks() { for (const [id, w] of this.watch) { const s = store.session(id); if (!s) { this.unwatch(id); continue; } if (s.asking && w.asked !== s.asking.id) { w.asked = s.asking.id; this.tell({ t: 'event', text: `[event] The chat "${s.title}" that you wrote to waits for an answer from the user: ${String(s.asking.text || '').slice(0, 600)}\n\nAsk the user in one short sentence.` }); } } }
 
   // ---------- what she has to know ----------
   context() { // the chats, newest first, and the one that is open; sent when something changed
@@ -128,7 +143,7 @@ class Companion extends EventEmitter {
     }
     const s = find(a.chat); if (!s) return { error: 'no single chat matches that: use the id from the list, or hub_find' };
     if (name === 'hub_open') { this.emit('open', s.id); return { ok: true }; }
-    if (name === 'hub_stop') { this.watch.delete(s.id); await runner.stop(s.id, { by: 'you' }); return { ok: true }; }
+    if (name === 'hub_stop') { this.unwatch(s.id); await runner.stop(s.id, { by: 'you' }); return { ok: true }; }
     if (name === 'hub_read') {
       const evs = store.readEvents(s.id, 2000).filter((e) => !e.parent && ['user', 'text', 'result', 'error', 'tool', 'notice'].includes(e.k)).slice(-Math.min(60, Math.max(1, +a.events || 12)));
       return Object.assign(row(s), { asking: s.asking ? s.asking.text : undefined, events: evs.map((e) => (e.k === 'tool' ? `tool ${e.name} ${String((e.input && e.input.description) || '').slice(0, 120)}` : `${e.k}: ${String(e.text || '').slice(-700)}`)) });
@@ -138,7 +153,7 @@ class Companion extends EventEmitter {
   }
   async pass(s, text) {
     const r = await this.runner.sendNoWait(s.id, text, { now: true }); if (r.error) return { error: `not delivered: ${r.error}` };
-    this.watch.add(s.id); return { ok: true, chat: s.title, id: s.id.slice(0, 8), delivery: r.queued ? 'after its current step' : 'now' };
+    this.watched(s.id); return { ok: true, chat: s.title, id: s.id.slice(0, 8), delivery: r.queued ? 'after its current step' : 'now' };
   }
 }
 module.exports = Object.assign(new Companion(), { modelsDir, Companion, VOICES });
