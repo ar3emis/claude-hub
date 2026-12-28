@@ -1,8 +1,8 @@
 # Voice companion, the listening half: finds speech in the open microphone, tells whether it is the owner's voice, writes it
 # down and says when a sentence is over. All in this one process: no sound leaves it, only the finished text.
 # Nothing is written to disk here except the voice profile (a list of numbers, not a recording).
-# stdin, one JSON per line: {"pcm": base64 16 kHz int16} {"only": bool} {"reset": 1} {"learn": wav path} {"forget": 1} {"ping": n}
-# stdout: {"ready"} {"ev": "me", "sim"} {"ev": "said", "text", "secs", "sim", "front", "ms"} {"ev": "other", "sim", "secs"} {"pong"}
+# stdin, one JSON per line: {"pcm": base64 16 kHz int16} {"only": bool} {"reset": 1} {"learn": wav path} {"forget": 1} {"adapt": 1} {"ping": n}
+# stdout: {"ready"} {"ev": "me", "sim"} {"ev": "words", "text"} (so far, while you talk) {"ev": "said", "text", "secs", "sim", "front", "ms"} {"ev": "other", "sim", "secs"} {"pong"}
 #
 # A room is not quiet: a video, music with singing or a call can go on for minutes. So the voice is judged on the last
 # 1.6 s, not on everything since the last silence: the owner's sentence begins when that turns into the owner's voice and
@@ -30,6 +30,9 @@ KEEP = int(2.4 * RATE)  # kept while it is not (yet) the owner: the beginning of
 FULL = 25 * RATE  # a sentence this long is handed over as it is
 READ = int(0.16 * RATE)  # silence after which the text is read, before it is known whether the sentence is over
 ENDS, OPEN, PLAIN = int(0.45 * RATE), int(1.1 * RATE), int(0.6 * RATE)  # silence that ends "…done." / "…and" / anything else
+SURE, LIKELY, THINKING = int(0.24 * RATE), int(0.42 * RATE), int(1.3 * RATE)  # the same when the voice itself tells (turn_end.py)
+LIVE = int(0.7 * RATE)  # while you talk, what was said so far is read this often
+LONG = 8 * RATE  # a stop after this much: what was read stays as it is, only the rest is read again
 DANGLING = re.compile(r"\b(and|or|but|so|because|then|the|a|an|to|of|in|on|for|with|from|that|which|if|when|my|your|is|are|was|like|um+|uh+|i|we|you|it's|can you|please)\W*$", re.I)
 
 
@@ -37,15 +40,20 @@ def needs(secs):  # how alike the voice has to be: the owner scores 0.31-0.74, a
     return 0.2 if secs < 1 else 0.24 if secs < 2 else 0.28
 
 
-def silence(text):
+def silence(text, done=None):
+    """How long to wait before the sentence counts as finished. done: 0..1 from the melody of the voice."""
+    if done is not None:
+        if DANGLING.search(text):
+            return THINKING if done < 0.5 else OPEN
+        return SURE if done > 0.8 else LIKELY if done > 0.5 else OPEN if done > 0.12 else THINKING
     return OPEN if DANGLING.search(text) else ENDS if re.search(r"[.?!]\W*$", text) else PLAIN
 
 
 class Ear:
     """Fed with sound. speech(window) -> bool, alike(samples) -> float or None (no profile), write(samples) -> text."""
 
-    def __init__(self, speech, alike, write, out, front=lambda: "", direct=False):
-        self.speech, self.alike, self.write, self.out, self.front, self.direct = speech, alike, write, out, front, direct
+    def __init__(self, speech, alike, write, out, front=lambda: "", direct=False, over=None):
+        self.speech, self.alike, self.write, self.out, self.front, self.direct, self.over = speech, alike, write, out, front, direct, over
         self.only, self.gen, self.rest = True, 0, np.zeros(0, np.float32)
         self.mem = np.zeros(FULL + 8 * RATE, np.float32)
         self.jobs = queue.Queue()
@@ -57,7 +65,8 @@ class Ear:
         self.len, self.on, self.mine, self.quiet, self.voiced, self.seen, self.doubt = 0, False, False, 0, 0, 0, 0
         self.last, self.good, self.bg = None, 0, False
         self.gen += 1
-        self.text, self.asked, self.ms = None, False, None
+        self.text, self.asked, self.ms, self.melody = None, False, None, None
+        self.base, self.before, self.shown, self.reading = 0, "", 0, False
 
     def reset(self):
         self.rest = np.zeros(0, np.float32)
@@ -83,6 +92,14 @@ class Ear:
             self.jobs.put(job)
 
     def take(self, gen, x):
+        if gen is None:  # so far, while you are still talking
+            if self.mine and self.quiet < READ and self.jobs.empty():
+                now = self.gen
+                text = self.write(x)
+                if now == self.gen and self.mine and text:
+                    self.out({"ev": "words", "text": self.before + text})
+            self.reading = False
+            return
         if gen != self.gen:
             return
         t = time.perf_counter()
@@ -97,7 +114,12 @@ class Ear:
 
     def reader(self):
         while True:
-            self.take(*self.jobs.get())
+            job = self.jobs.get()
+            try:
+                self.take(*job)
+            except Exception as e:  # noqa: BLE001 - the reader must go on
+                self.reading = False
+                self.out({"error": repr(e)})
 
     # ---- listening ----
     def feed(self, x):
@@ -118,10 +140,15 @@ class Ear:
             return
         if speech:
             if self.quiet >= READ:  # going on after a short stop: read again later
+                if self.text is not None and self.text[1] and self.len - self.base >= LONG:
+                    self.before, self.base = self.before + self.text[1] + " ", self.len - int(0.1 * RATE)
                 self.gen += 1
                 self.text = None
             self.quiet = 0
             self.voiced += WIN
+            if self.mine and self.voiced - self.shown >= LIVE and not self.reading and not self.direct:
+                self.shown, self.reading = self.voiced, True
+                self.jobs.put((None, self.mem[max(self.base, self.len - LONG):self.len].copy()))
             if self.voiced - self.seen >= STEP:
                 self.seen = self.voiced
                 self.judge()
@@ -141,11 +168,12 @@ class Ear:
             return self.finish(self.len, True)
         if self.quiet >= READ and self.text is None and not self.asked:
             self.asked = True
-            self.read(self.buf)
+            self.melody = self.over(self.buf) if self.over else None
+            self.read(self.buf[self.base:])
         if self.quiet < READ:
             self.asked = False
-        elif self.text is not None and self.quiet >= silence(self.text[1]):
-            self.done(self.text[1])
+        elif self.text is not None and self.quiet >= silence(self.text[1], self.melody):
+            self.done(self.before + self.text[1])
         elif self.quiet >= 8 * RATE:  # no text after so long: it is lost, but listening goes on
             self.drop()
 
@@ -184,26 +212,26 @@ class Ear:
 
     def finish(self, end, full):
         """The sentence is cut here although sound goes on: read what there is of it now."""
-        x, sim, secs = self.mem[:end].copy(), self.last, self.voiced / RATE
+        x, sim, secs, before = self.mem[min(self.base, end):end].copy(), self.last, self.voiced / RATE, self.before
         self.clear()
         self.on, self.bg = True, not full
         if full:
             self.mine, self.asked = True, False
-        job = (x, sim, secs)
+        job = (x, sim, secs, before)
         if self.direct:
             self.cut(*job)
         else:
             threading.Thread(target=self.cut, args=job, daemon=True).start()
 
-    def cut(self, x, sim, secs):
+    def cut(self, x, sim, secs, before=""):
         try:
-            text = self.write(x)
+            text = before + self.write(x)
         except Exception as e:  # noqa: BLE001
             return self.out({"error": repr(e)})
         self.out({"ev": "said", "text": text, "secs": round(secs, 2), "sim": sim, "front": self.front(), "cut": True})
 
     def done(self, text):
-        self.out({"ev": "said", "text": text, "secs": round(self.voiced / RATE, 2), "sim": self.last, "front": self.front(), "ms": self.ms})
+        self.out({"ev": "said", "text": text, "secs": round(self.voiced / RATE, 2), "sim": self.last, "front": self.front(), "ms": self.ms, "wait": round(self.quiet / 16), "over": None if self.melody is None else round(self.melody, 2)})
         self.fresh()
 
     def drop(self):
@@ -233,12 +261,13 @@ def main():
     from companion_common import pin, say
     os.environ["HUB_WORDS_FILE"] = "names-companion.txt"
     import parakeet_worker as pk
+    from turn_end import TurnEnd
     folder, profile = os.environ["HUB_COMPANION_DIR"], os.environ["HUB_COMPANION_PROFILE"]
     vad = so.VoiceActivityDetector(
         so.VadModelConfig(silero_vad=so.SileroVadModelConfig(model=os.path.join(folder, "silero_vad.onnx"), threshold=0.5, min_silence_duration=0.1, min_speech_duration=0.1, window_size=WIN, max_speech_duration=60), sample_rate=RATE, num_threads=1),
         buffer_size_in_seconds=90)
     spk = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(model=os.path.join(folder, "speaker.onnx"), num_threads=2))
-    who = {"v": None, "n": 0}
+    who = {"v": None, "n": 0, "heard": None}
     reading = threading.Lock()
 
     def embed(x):
@@ -251,7 +280,24 @@ def main():
     def alike(x):
         if who["v"] is None or len(x) < 0.3 * RATE:
             return None
-        return round(float(who["v"] @ embed(x)) / (np.linalg.norm(who["v"]) or 1), 3)
+        e = embed(x)
+        s = round(float(who["v"] @ e) / (np.linalg.norm(who["v"]) or 1), 3)
+        if len(x) >= LOOK:
+            who["heard"] = (s, e)
+        return s
+
+    def keep():
+        with open(profile + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"v": who["v"].tolist(), "n": who["n"]}, f)
+        os.replace(profile + ".tmp", profile)
+
+    def adapt():  # an order that was clearly the owner's: the profile learns how they sound from where they sit now
+        s, e = who["heard"] or (0, None)
+        who["heard"] = None
+        if who["v"] is not None and s >= 0.42:
+            v = who["v"] / (np.linalg.norm(who["v"]) or 1)
+            who["v"] = v * 0.96 + e * 0.04
+            keep()
 
     def speech(w):
         vad.accept_waveform(w)
@@ -279,9 +325,7 @@ def main():
         n = min(count, 60)
         who["v"] = m if me is None else (me * n + m * len(parts)) / (n + len(parts))
         who["n"] = n + len(parts)
-        with open(profile + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"v": who["v"].tolist(), "n": who["n"]}, f)
-        os.replace(profile + ".tmp", profile)
+        keep()
         return True
 
     try:
@@ -290,7 +334,11 @@ def main():
         who.update(v=np.array(j["v"]), n=int(j["n"]))
     except (OSError, ValueError, KeyError):
         pass
-    ear = Ear(speech, alike, write, say, front)
+    over = os.path.join(folder, "smart-turn.onnx")
+    over = TurnEnd(over) if os.path.exists(over) else None
+    if over:
+        over(np.zeros(RATE, np.float32))
+    ear = Ear(speech, alike, write, say, front, over=over)
     embed(np.zeros(2 * RATE, np.float32))
     write(np.zeros(3 * RATE, np.float32))
     pinned = pin()
@@ -309,6 +357,8 @@ def main():
                 vad.reset()
             elif "learn" in m:
                 say({"ev": "learned", "ok": learn(m["learn"]), "learned": who["n"]})
+            elif "adapt" in m:
+                adapt()
             elif "forget" in m:
                 who.update(v=None, n=0)
                 if os.path.exists(profile):

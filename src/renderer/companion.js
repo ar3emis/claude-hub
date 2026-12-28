@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id), orb = $('orb'), bub = $('say');
-let state = '', name = '', stream = null,  opening = false, out = null, next = 0, live = new Set(), hide = null, over = false, drag = null;
+let state = '', name = '', stream = null, opening = false, out = null, next = 0, live = new Set(), hide = null, over = false, drag = null;
 const LISTEN = ['listening', 'hearing', 'thinking', 'speaking', 'loading', 'dictating'];
 
 function bubble(text, cls, ms) { clearTimeout(hide); bub.textContent = text; bub.className = 'on ' + (cls || ''); hide = setTimeout(() => { bub.className = cls || ''; }, ms || Math.max(3500, text.length * 70)); }
@@ -8,7 +8,7 @@ comp.on('ui', show); comp.onUi((m) => { if (['off', 'muted', 'loading', 'error']
 function show(m) {
   const was = state; state = m.state; name = m.name; document.body.dataset.s = state;
   orb.title = `${name}: ${state === 'muted' ? 'not listening. Click to let ' + name + ' listen' : 'click to switch the microphone off'}`;
-  if (m.you) bubble(m.you, 'you'); if (m.her) bubble(m.her);
+  if (m.you) bubble(m.you, m.live ? 'you live' : 'you'); if (m.her) bubble(m.her);
   if (m.error && was !== 'error') bubble(m.error, '', 9000);
   if (state === 'muted' && was !== 'muted') bubble('Microphone off', 'you', 1800); else if (was === 'muted' && state !== 'muted') bubble('Listening', 'you', 1800);
   LISTEN.includes(state) || /^Microphone/.test(m.error || '') ? mic() : close();
@@ -59,13 +59,16 @@ navigator.mediaDevices.addEventListener('devicechange', () => { clearTimeout(aga
 window.addEventListener('storage', (e) => { if (e.key === 'micId') again(); });
 
 // ---------- her voice ----------
-let guard = null; const ended = () => { clearTimeout(guard); live.clear(); next = 0; comp.played(); };
+let guard = null, more = false; // more: the sentence is still being spoken
+const ended = () => { clearTimeout(guard); live.clear(); next = 0; comp.played(); };
 comp.on('play', (m) => {
-  if (!out || out.state === 'closed') { const o = out = new AudioContext({ latencyHint: 'interactive' }); o.onerror = () => { if (out === o) { out = null; ended(); } }; } if (out.state === 'suspended') out.resume();
+  more = m.more; if (!m.pcm) { if (!live.size) ended(); return; }
+  if (!out || out.state === 'closed') { const o = out = new AudioContext({ latencyHint: 'interactive', sampleRate: m.rate }); o.onerror = () => { if (out === o) { out = null; ended(); } }; } if (out.state === 'suspended') out.resume();
   const raw = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)), pcm = new Int16Array(raw.buffer), b = out.createBuffer(1, pcm.length, m.rate), d = b.getChannelData(0);
   for (let i = 0; i < pcm.length; i++) d[i] = pcm[i] / 32768;
-  const s = out.createBufferSource(); s.buffer = b; s.connect(out.destination); next = Math.max(next, out.currentTime + 0.02); s.start(next); next += b.duration;
-  live.add(s); s.onended = () => { if (live.delete(s) && !live.size) ended(); };
+  const s = out.createBufferSource(); s.buffer = b; s.connect(out.destination); next = Math.round(Math.max(next, out.currentTime + (live.size ? 0.02 : 0.05)) * m.rate) / m.rate; s.start(next); // whole samples: no click where two pieces meet
+  next += b.duration;
+  live.add(s); s.onended = () => { if (live.delete(s) && !live.size && !more) ended(); };
   clearTimeout(guard); guard = setTimeout(ended, (next - out.currentTime) * 1000 + 2500); // a loudspeaker that vanished never says it is done
 });
 comp.on('hush', () => { clearTimeout(guard); for (const s of live) { s.onended = null; try { s.stop(); } catch {} } live.clear(); next = 0; });

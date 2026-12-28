@@ -9,7 +9,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // cutting text into pieces for the loudspeaker
   let s = H.sentences('On it. I sent it to Dr. Smith today. And no', false); assert.deepStrictEqual(s.out, ['On it.', 'I sent it to Dr. Smith today.']); assert.strictEqual(s.rest, 'And no');
   assert.deepStrictEqual(H.sentences('**Done**, see https://example.com/x', true).out, ['Done, see the link']);
-  assert.deepStrictEqual(H.firstPiece('It is still running, about'), { out: ['It is still running,'], rest: 'about' }); assert.strictEqual(H.firstPiece('Yes, it is'), null); assert.strictEqual(H.firstPiece('It is still running, '), null);
+  assert.deepStrictEqual(H.firstPiece('The render you started this morning is still running, about'), { out: ['The render you started this morning is still running,'], rest: 'about' }); assert.strictEqual(H.firstPiece('It is still running, about'), null, 'a short sentence is spoken in one go');
 
   // ---- her process, with played parts
   const ear = [], mouth = [], sent = [], ctl = [], plays = [], up = [], win = []; let hushes = 0, brains = 0, killed = 0;
@@ -17,13 +17,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const part = (l) => ({ ready: true, send: (m) => l.push(m), stop() {}, check() {} });
   e.start = function () { this.ear = part(ear); this.mouth = part(mouth); this.brain(true); this.last = Date.now(); };
   e.brain = function () { if (!this.p) { brains++; this.p = { acc: 'a' + brains, born: 0, stdin: { end() {}, write: (l) => { const m = JSON.parse(l); (m.type === 'user' ? sent : ctl).push(m.type === 'user' ? m.message.content : m.request.subtype); } }, kill() { killed++; } }; } return this.p; };
-  const cfg = (o) => e.hub({ t: 'cfg', cfg: Object.assign({ on: true, muted: false, name: 'Iris', voice: 'af_heart', speed: 1.1, model: 'sonnet', onlyMe: true }, o) });
+  const cfg = (o) => e.hub({ t: 'cfg', cfg: Object.assign({ on: true, muted: false, name: 'Iris', voice: 'delia', speed: 1, model: 'sonnet', onlyMe: true }, o) });
   const rows = (x) => e.hub({ t: 'chats', rows: [['a', 'aaaaaaaa | Radar tutorial | Films | idle'], ['b', 'bbbbbbbb | Trailer | - | ' + x]], place: '"Trailer" (bbbbbbbb)' });
   const said = (text, o) => e.heard(Object.assign({ ev: 'said', text, secs: 2, sim: 0.6, front: 'Editor', ms: 60 }, o));
   const ev = (event) => e.reply({ type: 'stream_event', event }), block = (t) => { ev({ type: 'content_block_start', content_block: { type: 'text' } }); for (const x of t.match(/[\s\S]{1,3}/g)) ev({ type: 'content_block_delta', delta: { text: x } }); ev({ type: 'content_block_stop' }); };
   const tool = (name) => ev({ type: 'content_block_start', content_block: { type: 'tool_use', name } }), init = () => e.reply({ type: 'system', subtype: 'init' });
   const done = (o) => e.reply(Object.assign({ type: 'result', subtype: 'success', usage: { input_tokens: 10 }, num_turns: 1 }, o)), cut = () => done({ subtype: 'error_during_execution', is_error: true, usage: {} });
-  const texts = () => mouth.splice(0).filter((m) => !m.keep).map((m) => m.text);
+  const texts = () => mouth.splice(0).filter((m) => m.text).map((m) => m.text);
 
   e.chunk(Buffer.alloc(4)); assert.strictEqual(ear.length, 0, 'off until switched on'); rows('working'); cfg(); mouth.length = 0; assert.strictEqual(e.state(), 'listening');
   e.chunk(new Uint8Array([1, 2, 3, 4])); assert.deepStrictEqual(ear.pop(), { pcm: 'AQIDBA==' });
@@ -31,8 +31,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // a sentence goes to Claude at once with the list of chats; the next one only with what changed
   said('How is the trailer going?'); assert.strictEqual(sent.length, 1); assert.ok(/aaaaaaaa \| Radar tutorial \| Films/.test(sent[0]) && /"Editor"/.test(sent[0]) && /open in the Hub: "Trailer"/.test(sent[0]) && sent[0].endsWith('The user said: How is the trailer going?'), sent[0]);
   assert.strictEqual(e.state(), 'thinking'); init(); block('It is still running, nothing to do yet. Fine'); done();
-  const q = mouth.splice(0); assert.deepStrictEqual(q.map((m) => m.text), ['It is still running,', 'nothing to do yet.', 'Fine']); assert.strictEqual(e.state(), 'speaking');
-  for (const m of q) e.voiced({ id: m.id, pcm: 'AAAA', rate: 24000 }); assert.strictEqual(plays.length, 3); e.played(); assert.strictEqual(e.state(), 'listening');
+  const q = mouth.splice(0); assert.deepStrictEqual(q.map((m) => m.text), ['It is still running, nothing to do yet.', 'Fine']); assert.strictEqual(e.state(), 'speaking');
+  assert.strictEqual(q[0].voice, 'delia'); for (const m of q) { e.voiced({ id: m.id, pcm: 'AAAA', rate: 24000 }); e.voiced({ id: m.id, pcm: 'AAAA', rate: 24000 }); assert.strictEqual(e.state(), 'speaking'); e.voiced({ id: m.id, end: 1 }); }
+  assert.strictEqual(plays.length, 5, 'four pieces and the end'); assert.strictEqual(win.filter((m) => m.her).length, 2, 'the text shows once per sentence'); e.played(); assert.strictEqual(e.state(), 'listening');
   rows('idle'); said('Thanks'); assert.ok(/bbbbbbbb \| Trailer \| - \| idle/.test(sent[1]) && !/Radar/.test(sent[1]), sent[1]); init();
   block('-'); done(); assert.strictEqual(texts().length, 0, 'not meant for her: silent'); assert.strictEqual(e.state(), 'listening'); assert.ok(up.some((m) => m.t === 'log' && /not meant for her/.test(m.line)) && win.some((m) => m.k === 'skip'));
   let n = sent.length; said('Hmm.'); said(''); e.heard({ ev: 'other', secs: 3, sim: 0.1 }); assert.strictEqual(sent.length, n);
@@ -40,18 +41,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // newer words while she still thinks replace the older question; while she works they are added
   said('Open the trailer'); init(); said('No, the other one'); assert.deepStrictEqual(ctl, ['interrupt']); assert.ok(/Open the trailer[\s\S]*No, the other one/.test(e.pending)); cut(); assert.strictEqual(e.state(), 'thinking'); init();
   tool('mcp__windows-mcp__App'); said('And make it bigger'); assert.strictEqual(ctl.length, 1, 'work is not cut off'); block('Opened.'); done(); init(); block('Bigger.'); done(); assert.deepStrictEqual(texts().slice(-2), ['Opened.', 'Bigger.']);
+  // while you talk, what she understood so far shows; her laugh is heard and not written; she makes a sound while thinking only when you two are talking
+  e.hearing = true; win.length = 0; e.heard({ ev: 'words', text: 'Open the' }); assert.ok(win[0].live && win[0].you === 'Open the'); e.hearing = false; e.speak('[laugh] That was fun!'); e.voiced({ id: mouth.pop().id, pcm: 'AAAA', rate: 24000 }); assert.strictEqual(win.pop().her, 'That was fun!'); e.hush(); mouth.length = 0;
+  const rnd = Math.random; Math.random = () => 0.9; e.spokeAt = Date.now(); said('Do you like it?'); await wait(520); assert.ok(/^(Hmm|Mm|Mhm|Oh)/.test(texts()[0] || ''), 'a sound at once'); assert.ok(e.t0, 'the answer is still to come'); init(); block('I do.'); done(); assert.ok(ear.some((m) => m.adapt), 'learns your voice from an order');
+  texts(); e.queue = []; e.spokeAt = Date.now() - 60e3; said('Nice weather outside'); await wait(520); assert.strictEqual(texts().length, 0, 'silent when you were not talking with her'); init(); block('-'); done(); Math.random = rnd;
   // you talk: she stops talking, and what was still coming is dropped
-  e.speak('Long story'); const m1 = mouth.pop(); e.voiced({ id: m1.id, pcm: 'AAAA', rate: 24000 }); let h = hushes; e.heard({ ev: 'me', sim: 0.5 }); assert.strictEqual(hushes, h + 1); assert.strictEqual(e.state(), 'hearing');
+  e.speak('Long story'); const m1 = mouth.filter((m) => m.text).pop(); e.voiced({ id: m1.id, pcm: 'AAAA', rate: 24000 }); let h = hushes; e.heard({ ev: 'me', sim: 0.5 }); assert.strictEqual(hushes, h + 1); assert.strictEqual(e.state(), 'hearing');
   said('Tell me more'); init(); n = sent.length; said('Stop.'); assert.strictEqual(sent.length, n, 'stop needs no answer'); assert.strictEqual(ctl.length, 2); cut(); assert.strictEqual(e.state(), 'listening');
 
   // work begins without a word: she says at once that she heard you; when she forgets the outcome, it is said
-  texts(); said('Open the calculator'); init(); tool('mcp__windows-mcp__App'); tool('mcp__windows-mcp__App'); await wait(120); let t = texts(); assert.strictEqual(t.length, 1); assert.ok(/^(On it|Sure|One moment|Okay)\.$/.test(t[0])); block('It is open.'); done(); assert.deepStrictEqual(texts(), ['It is open.']);
-  said('Close it'); init(); tool('mcp__windows-mcp__App'); e.reply({ type: 'user', message: { content: [{ type: 'tool_result', content: 'no window', is_error: true }] } }); done(); assert.deepStrictEqual(texts().slice(-1), ["Sorry, that didn't work."]); assert.ok(up.some((m) => m.t === 'log' && /tool windows-mcp App: .*failed: no window/.test(m.line)));
+  texts(); said('Open the calculator'); init(); tool('mcp__windows-mcp__App'); tool('mcp__windows-mcp__App'); await wait(120); let t = texts(); assert.strictEqual(t.length, 1); assert.ok(/^(On it|Sure|Okay|Got it|Yep|Alright)/.test(t[0])); block('It is open.'); done(); assert.deepStrictEqual(texts(), ['It is open.']);
+  said('Close it'); init(); tool('mcp__windows-mcp__App'); e.reply({ type: 'user', message: { content: [{ type: 'tool_result', content: 'no window', is_error: true }] } }); done(); assert.deepStrictEqual(texts().slice(-1), ["Hmm, sorry, that didn't work."]); assert.ok(up.some((m) => m.t === 'log' && /tool windows-mcp App: .*failed: no window/.test(m.line)));
   assert.ok(!up.some((m) => m.t === 'log' && /calculator|trailer/i.test(m.line)), 'what was said is never logged');
 
   // Claude hangs: another process gets the same words; twice in vain: she says so
   e.hush(); e.queue = []; let b = brains; n = sent.length; said('What time is it'); e.checked = 0; e.check(Date.now()); assert.strictEqual(brains, b); e.checked = 0; e.check(Date.now() + 26e3); assert.strictEqual(brains, b + 1); assert.ok(sent.length === n + 2 && /What time is it/.test(sent[n + 1]));
-  e.checked = 0; e.check(Date.now() + 26e3); assert.ok(brains >= b + 2); e.checked = 0; e.check(Date.now() + 26e3); assert.ok(texts().some((x) => /say it again/.test(x)), 'says that it failed'); assert.strictEqual(e.pending, null);
+  e.checked = 0; e.check(Date.now() + 26e3); assert.ok(brains >= b + 2); e.checked = 0; e.check(Date.now() + 26e3); assert.ok(texts().some((x) => /Say it again/.test(x)), 'says that it failed'); assert.strictEqual(e.pending, null);
   // the microphone sends nothing any more: opened again
   e.chunkAt = Date.now() - 12e3; e.micAt = 0; win.length = 0; e.checked = 0; e.check(); assert.ok(win.some((m) => m.k === 'mic')); e.chunkAt = Date.now();
   // out of quota: the next account hears the same words
@@ -67,7 +72,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // ---- a helper that hangs or dies comes back
   const log = [], py = path.join(process.env.CLAUDEHUB_DATA, 'part.js'); fs.writeFileSync(py, 'console.log(JSON.stringify({ready:true}));process.stdin.on("data",()=>{});');
   const spawnless = Object.assign(Object.create(H.Helper.prototype), {}); assert.ok(spawnless.check); const hp = new H.Helper({ python: process.execPath, file: py, env: {}, log: (l) => log.push(l) }); hp.start = ((o) => function () { this.starts = (this.starts || 0) + 1; return o.call(this); })(hp.start);
-  hp.p.kill(); await wait(100); hp.over = true; assert.ok(log.length && hp.fails === 1, log.join());
+  hp.p.kill(); for (let i = 0; i < 100 && !log.length; i++) await wait(50); hp.over = true; assert.ok(log.length && hp.fails === 1, log.join());
   hp.over = false; hp.p = { kill() { log.push('killed'); }, stdin: { writable: true, write() {} } }; hp.ready = true; hp.asked = 0; hp.check(1000); assert.strictEqual(hp.asked, 1000); hp.check(10000); hp.check(30000); assert.strictEqual(log.pop(), 'killed'); hp.over = true;
 
   // ---- the Hub's side
@@ -77,7 +82,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   store.state.sections = [{ id: 's1', name: 'Films' }];
   store.state.sessions.push({ id: 'aaaaaaaa-1', title: 'Radar tutorial', kind: 'chat', status: 'idle', sectionId: 's1', updatedAt: 2 }, { id: 'bbbbbbbb-2', title: 'Trailer', kind: 'chat', status: 'running', updatedAt: 1 });
   const mk = (d, l) => { for (const f of l) { const x = path.join(process.env.CLAUDEHUB_DATA, 'models', d, f); fs.mkdirSync(path.dirname(x), { recursive: true }); fs.writeFileSync(x, ''); } }; process.env.HUB_MODELS_DIR = path.join(process.env.CLAUDEHUB_DATA, 'models'); process.env.HUB_PYTHON = 'python';
-  mk('companion', ['silero_vad.onnx', 'speaker.onnx', 'kokoro/model.onnx', 'kokoro/voices.bin', 'kokoro/lexicon-us-en.txt']); mk('parakeet-v3', ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt', 'bpe.vocab']);
+  mk('companion', ['silero_vad.onnx', 'speaker.onnx', 'smart-turn.onnx', 'phonon/model.q8.gguf', 'phonon/voices/delia.safetensors']); mk('parakeet-v3', ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt', 'bpe.vocab']);
   c.brains = () => {}; c.init(runner); assert.strictEqual(c.state(), 'off'); c.set({ on: true }); assert.ok(proc); assert.strictEqual(c.state(), 'loading');
   assert.ok(/aaaaaaaa \| Radar tutorial \| Films \| idle/.test(JSON.stringify(told[0].rows))); assert.strictEqual(told[1].t, 'cfg'); proc.emit('message', { t: 'state', state: 'listening', error: '', learned: 3 }); assert.strictEqual(c.state(), 'listening');
   voice.emit('begin'); assert.deepStrictEqual(told.pop(), { t: 'hold', on: true }); voice.emit('end', 'my.wav'); await wait(450); assert.deepStrictEqual(told.pop(), { t: 'hold', on: false, learn: 'my.wav' });

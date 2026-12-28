@@ -689,7 +689,7 @@ function settingsRender() {
       ${row('Always listening', 'Just talk, there is no wake word: Claude works out whether you meant the companion. It answers aloud, writes to your chats and can use your mouse and keyboard. While it is on, the text of what you say near the microphone goes to Claude; the sound stays on this PC. The mic button for dictation always comes first.<div class="set-st" id="setComp"></div>', chk('on', false, 'cmp'))}
       ${row('Name', '', '<input data-set="name" data-w="cmp" maxlength="24" style="width:140px">')}
       ${row('Voice', '', '<span class="set-zoom"><select data-set="voice" data-w="cmp" id="setCompVoice"></select><button class="btn" id="setCompTest">Hear it</button></span>')}
-      ${row('Speaking speed', '', sel('speed', '1.1', [['0.9', 'Slow'], ['1', 'Normal'], ['1.1', 'Brisk'], ['1.25', 'Fast']], 'cmp'))}
+      ${row('Speaking speed', '', sel('speed', '1', [['0.9', 'Slow'], ['1', 'Natural'], ['1.1', 'Brisk'], ['1.25', 'Fast']], 'cmp'))}
       ${row('Model', 'Sonnet judges best what is meant for it. Haiku answers a little sooner but reacts to things you did not say to it.', sel('model', 'sonnet', [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']], 'cmp'))}
       ${row('Only my voice', 'Other people, videos and calls are ignored. <span id="setCompMe"></span>', `<span class="set-zoom">${chk('onlyMe', true, 'cmp')}<button class="btn ghost" id="setCompForget">Forget my voice</button></span>`)}
       ${row('Shortcut for microphone on and off', 'Works in every app, for example Ctrl+Alt+V. Clicking the orb does the same.', '<input data-set="hotkey" data-w="cmp" maxlength="40" style="width:140px">')}

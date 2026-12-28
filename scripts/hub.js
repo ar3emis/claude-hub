@@ -212,7 +212,7 @@ async function install() {
 }
 function voice() {
   const o = { stdio: 'inherit' };
-  run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', 'sherpa-onnx', 'onnxruntime', 'espeakng-loader', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
+  run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', 'sherpa-onnx', 'onnxruntime', 'ptts', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
   const dir = path.join(PROGRAMS, 'speech-models');
   for (const m of ['large-v3-turbo', 'small.en']) if (!fs.existsSync(path.join(dir, m, 'model.bin'))) run('python', ['-c', 'import sys;from faster_whisper.utils import download_model;download_model(sys.argv[1],output_dir=sys.argv[2])', m, path.join(dir, m)], o);
   const fast = path.join(dir, 'parakeet-v3'); // reads everything; the two above only step in when it cannot
@@ -220,13 +220,13 @@ function voice() {
     'import sys,tarfile,urllib.request,os,shutil', 'n="sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"; d=sys.argv[1]; t=d+".part"', 'shutil.rmtree(t,ignore_errors=True); os.makedirs(t)',
     'r=urllib.request.urlopen("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"+n+".tar.bz2")', 'a=tarfile.open(fileobj=r,mode="r|bz2")',
     'for m in a:', '    if m.isfile() and "/test_wavs/" not in m.name: open(os.path.join(t,os.path.basename(m.name)),"wb").write(a.extractfile(m).read())', 'shutil.rmtree(d,ignore_errors=True); os.rename(t,d)'].join('\n'), fast], o);
-  const comp = path.join(dir, 'companion'); // the voice companion: finding speech, telling voices apart, speaking (Kokoro)
-  if (!fs.existsSync(path.join(comp, 'kokoro', 'lexicon-us-en.txt'))) run('python', ['-c', [
-    'import sys,tarfile,urllib.request,os,shutil', 'd=sys.argv[1]; t=d+".part"; b="https://github.com/k2-fsa/sherpa-onnx/releases/download/"', 'shutil.rmtree(t,ignore_errors=True); os.makedirs(os.path.join(t,"kokoro"))',
-    'for u,n in (("asr-models/silero_vad.onnx","silero_vad.onnx"),("speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx","speaker.onnx")): urllib.request.urlretrieve(b+u,os.path.join(t,n))',
-    'keep=("model.onnx","voices.bin","tokens.txt","lexicon-us-en.txt","LICENSE")', 'a=tarfile.open(fileobj=urllib.request.urlopen(b+"tts-models/kokoro-multi-lang-v1_0.tar.bz2"),mode="r|bz2")',
-    'for m in a:', '    r=m.name.split("/",1)[-1]', '    if m.isfile() and ".." not in r and (r in keep or r.startswith("espeak-ng-data/")):', '        f=os.path.join(t,"kokoro",r); os.makedirs(os.path.dirname(f),exist_ok=True); open(f,"wb").write(a.extractfile(m).read())',
-    'shutil.rmtree(d,ignore_errors=True); os.rename(t,d)'].join('\n'), comp], o);
+  const comp = path.join(dir, 'companion'); // the voice companion: finding speech, telling voices apart, hearing that you have finished, speaking (Phonon)
+  run('python', ['-c', [
+    'import sys,urllib.request,os', 'd=sys.argv[1]; g="https://github.com/k2-fsa/sherpa-onnx/releases/download/"; h="https://huggingface.co/"', 'm=h+"gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f/"; v=h+"gradium/phonon-voices/resolve/48cc4f312168a83651a71485b58640f09ad4bc36/voices/"',
+    'f={"silero_vad.onnx":g+"asr-models/silero_vad.onnx","speaker.onnx":g+"speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx","smart-turn.onnx":h+"pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx"}',
+    'f.update({"phonon/"+n:m+n for n in ("config.json","model.q8.gguf","tokenizer.json","default-voice.safetensors")})',
+    'f.update({"phonon/voices/"+n+".safetensors":v+i+".safetensors" for n,i in (("delia","nGzMHMPAWGaJFHOo"),("hadley","bXwrkHhURL1VFJdG"),("zoey","NbpkqMVS3CJeq2j8"),("everly","vjFyp2BcCyTlUmYb"),("maeve","6PWnV0Nq4wu7RVBT"),("lottie","m9MxpY6IUGXtWp76"))})',
+    'for n,u in f.items():', '    p=os.path.join(d,*n.split("/"))', '    if not os.path.exists(p): os.makedirs(os.path.dirname(p),exist_ok=True); urllib.request.urlretrieve(u,p+".part"); os.replace(p+".part",p)'].join('\n'), comp], o);
   say('Speech is ready. Restart Claude Hub.');
 }
 

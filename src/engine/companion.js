@@ -11,18 +11,19 @@ const FILE = path.join(store.DIR, 'companion.json'), NOTES = path.join(store.DIR
 const WATCH = path.join(store.DIR, 'companion-watch.json'); // chats she wrote to and has not reported on yet; survives a restart
 const LOG = path.join(store.DIR, 'companion.log');
 const unpacked = (...p) => path.join(__dirname, '..', ...p).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'af_heart', speed: 1.1, model: 'sonnet', onlyMe: true, hotkey: 'Ctrl+Alt+V' };
+const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'delia', speed: 1, model: 'sonnet', onlyMe: true, hotkey: 'Ctrl+Alt+V' };
 const log = (l, at) => { try { if (fs.existsSync(LOG) && fs.statSync(LOG).size > 1e6) fs.renameSync(LOG, LOG + '.old'); fs.appendFileSync(LOG, `${at || new Date().toISOString()} ${l}\n`); } catch {} };
 const speech = () => [process.env.HUB_MODELS_DIR, process.resourcesPath ? path.join(process.resourcesPath, '..', '..', 'speech-models') : '', path.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude-hub', 'speech-models')].filter(Boolean);
 const having = (dir, files) => speech().map((d) => path.join(d, dir)).find((d) => files.every((n) => fs.existsSync(path.join(d, n)))) || '';
-const modelsDir = () => having('companion', ['silero_vad.onnx', 'speaker.onnx', 'kokoro/model.onnx', 'kokoro/voices.bin', 'kokoro/lexicon-us-en.txt']);
+const modelsDir = () => having('companion', ['silero_vad.onnx', 'speaker.onnx', 'smart-turn.onnx', 'phonon/model.q8.gguf', 'phonon/voices/delia.safetensors']);
 const parakeet = () => having('parakeet-v3', ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt', 'bpe.vocab']);
 
 class Companion extends EventEmitter {
   constructor() {
     super();
     let c = {}; try { c = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
-    this.cfg = Object.assign({}, DEFAULTS, c); this.key = crypto.randomBytes(24).toString('hex');
+    this.cfg = Object.assign({}, DEFAULTS, c); if (!VOICES.some((v) => v[0] === this.cfg.voice)) { this.cfg.voice = DEFAULTS.voice; this.cfg.speed = DEFAULTS.speed; } // a voice of the earlier speech model
+    this.key = crypto.randomBytes(24).toString('hex');
     this.recent = []; this.watch = new Map(); this.problem = ''; this.host = null; this.at = { state: 'off', error: '', learned: 0 }; this.chats = '';
   }
   init(runner) {
@@ -41,7 +42,7 @@ class Companion extends EventEmitter {
   set(patch) {
     const was = Object.assign({}, this.cfg);
     for (const k of Object.keys(DEFAULTS)) if (k in patch && typeof patch[k] === typeof DEFAULTS[k]) this.cfg[k] = patch[k];
-    this.cfg.name = String(this.cfg.name).replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 24) || DEFAULTS.name; this.cfg.speed = Math.min(1.6, Math.max(0.7, +this.cfg.speed || 1.1));
+    this.cfg.name = String(this.cfg.name).replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 24) || DEFAULTS.name; this.cfg.speed = Math.min(1.6, Math.max(0.7, +this.cfg.speed || 1));
     if (Array.isArray(patch.pos)) this.cfg.pos = patch.pos.slice(0, 2).map(Number);
     try { fs.writeFileSync(FILE + '.tmp', JSON.stringify(this.cfg, null, 1)); fs.renameSync(FILE + '.tmp', FILE); } catch (e) { log('settings not saved: ' + e.message); }
     if (this.cfg.muted !== was.muted) clearTimeout(this.wake);
@@ -75,7 +76,7 @@ class Companion extends EventEmitter {
     if (m.t === 'need') return this.brains();
   }
   state() { return !this.cfg.on ? 'off' : this.problem ? 'error' : this.cfg.muted ? 'muted' : this.host ? (this.at.state === 'off' ? 'loading' : this.at.state) : 'loading'; }
-  info() { return { cfg: this.cfg, state: this.state(), error: this.problem || this.at.error, learned: this.at.learned, voices: VOICES.map(([id, , n]) => [id, n]), installed: !!modelsDir(), recent: this.recent.slice(-30) }; }
+  info() { return { cfg: this.cfg, state: this.state(), error: this.problem || this.at.error, learned: this.at.learned, voices: VOICES, installed: !!modelsDir(), recent: this.recent.slice(-30) }; }
   ui() { this.emit('ui', { state: this.state(), name: this.cfg.name, error: this.problem || this.at.error }); }
 
   // ---------- chats she wrote to ----------
