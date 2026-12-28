@@ -35,7 +35,9 @@ Claude Hub starts and is in the Start menu. Add your accounts with **Accounts > 
 
 `gh auth login` is only needed to publish changes. Without it, use `git clone https://github.com/ar3emis/claude-hub.git`.
 
-Dictation (optional, needs Python 3.10 to 3.13 and about 3 GB): `node scripts/hub.js voice`
+Dictation and the voice companion (optional, needs Python 3.10 to 3.13 and about 3.5 GB): `node scripts/hub.js voice`
+
+The voice companion (Settings > Voice companion, off until you switch it on) listens without a wake word, answers aloud, writes to your chats and can use the mouse and keyboard. Speech is turned into text on your PC; the text of what is said near the microphone goes to Claude while it is on.
 
 ## Updates
 

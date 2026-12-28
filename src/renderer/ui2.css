@@ -540,3 +540,4 @@ body.embed #side,body.embed #sideResizer{display:none}
 .cm-hint{display:block;color:var(--dim);margin:2px 0 6px}
 #tree.far [data-addsec],#tree.far .sec-act,#tree.far [data-uact],#tree.far .proj button{display:none}
 #tree.far [data-pin]{visibility:hidden}
+.set-row input[data-w="cmp"]:not([type=checkbox]){background:rgb(var(--ov)/.04);border:1px solid var(--line2);border-radius:8px;color:var(--fg);padding:6px 10px;font:inherit;font-size:13px}

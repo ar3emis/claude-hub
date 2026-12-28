@@ -6,6 +6,7 @@ const store = require('./engine/store');
 const runner = require('./engine/runner');
 const swarm = require('./engine/swarm');
 const voice = require('./engine/voice');
+const companion = require('./engine/companion');
 const sync = require('./engine/sync');
 const claude = require('./engine/claude');
 const review = require('./engine/review');
@@ -132,6 +133,7 @@ voice.on('final', (t) => send('hub:voice', { final: t }));
 voice.on('error', (t) => send('hub:voice', { error: t }));
 voice.on('status', (s) => send('hub:voice', { status: s }));
 ipcMain.on('voice:chunk', (_e, ab) => voice.push(Buffer.from(ab)));
+require('./companion-window').register({ win: () => win, send: (...a) => send(...a), bootLog: (t) => bootLog(t) });
 const HANDLERS = {};
 
 const H = (name, fn) => (HANDLERS[name] = fn, ipcMain.handle(name, async (_e, ...a) => { try { return await fn(...a); } catch (e) { return { error: String(e.message || e) }; } }));
@@ -333,6 +335,10 @@ H('session:set', (sid, patch) => { const s = store.session(sid); if (s) { Object
 H('swarm:start', (o) => swarm.start(o).then((s) => s.id));
 
 H('voice:start', () => voice.start());
+H('companion:info', () => companion.info());
+H('companion:set', (patch) => companion.set(patch || {}));
+H('companion:test', () => companion.test());
+H('companion:forget', () => companion.forget());
 H('voice:stop', () => voice.stop());
 H('voice:cancel', () => voice.cancel());
 H('voice:finish', () => voice.finishNow());
@@ -1756,7 +1762,7 @@ app.whenReady().then(async () => {
   protocol.handle('hubmedia', (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })));
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_REMOTE || process.env.CLAUDEHUB_SELFTEST_SERVE) remote.init({
     map: require('./api-map'), handlers: HANDLERS,
-    hostOnly: new Set(['chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'project:open']),
+    hostOnly: new Set(['companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'project:open']),
     pair: pairFrom,
     senders: { 'voice:chunk': (ab) => voice.push(Buffer.from(ab)) },
     media: (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })),
@@ -1776,6 +1782,7 @@ app.whenReady().then(async () => {
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_PINMEM) { setTimeout(pinMemory, 8000); setInterval(pinMemory, 10 * 60e3); }
   watchLag();
   if (!process.env.CLAUDEHUB_SELFTEST) setTimeout(() => voice.prewarm(), 5000); // speech models load now, not when you press the mic
+  if (!process.env.CLAUDEHUB_SELFTEST) setTimeout(() => companion.init(runner), 6000); // the voice companion, when it is switched on
   slots.writePrio();
   if (!process.env.CLAUDEHUB_SELFTEST) runner.startAutoContinue();
   if (!process.env.CLAUDEHUB_SELFTEST) { manager.start(runner); localBrain.start(runner); }
@@ -1804,5 +1811,5 @@ app.whenReady().then(async () => {
 });
 // You clicked the Start menu / desktop icon while it already runs (e.g. started at sign-in): bring that window up.
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
-app.on('before-quit', () => { runner.shutdown(); if (!process.env.CLAUDEHUB_SELFTEST) slots.restarted(); try { require('./engine/proctrack').stopHelper(); } catch {} voice.cancel(); voice.unload(); store.save(true); });
+app.on('before-quit', () => { runner.shutdown(); if (!process.env.CLAUDEHUB_SELFTEST) slots.restarted(); try { require('./engine/proctrack').stopHelper(); } catch {} try { companion.stop(); } catch {} voice.cancel(); voice.unload(); store.save(true); });
 app.on('window-all-closed', () => app.quit());

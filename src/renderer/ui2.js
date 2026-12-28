@@ -685,6 +685,16 @@ function settingsRender() {
       ${row('Unreal autopilot', 'Starts the next chat in the Unreal queue when the editor is free.', chk('unrealAutopilot', s.unrealAutopilot !== false))}
       ${row('Chats per account in a split', 'How many workers one account runs at the same time.', sel('maxPerAccount', s.maxPerAccount || 3, [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']]))}
     </div>
+    ${REMOTE ? '' : `<h3>Voice companion</h3><div class="set-card">
+      ${row('Always listening', 'Just talk, there is no wake word: Claude works out whether you meant the companion. It answers aloud, writes to your chats and can use your mouse and keyboard. While it is on, the text of what you say near the microphone goes to Claude; the sound stays on this PC. The mic button for dictation always comes first.<div class="set-st" id="setComp"></div>', chk('on', false, 'cmp'))}
+      ${row('Name', '', '<input data-set="name" data-w="cmp" maxlength="24" style="width:140px">')}
+      ${row('Voice', '', '<span class="set-zoom"><select data-set="voice" data-w="cmp" id="setCompVoice"></select><button class="btn" id="setCompTest">Hear it</button></span>')}
+      ${row('Speaking speed', '', sel('speed', '1.1', [['0.9', 'Slow'], ['1', 'Normal'], ['1.1', 'Brisk'], ['1.25', 'Fast']], 'cmp'))}
+      ${row('Model', 'Sonnet judges best what is meant for it. Haiku answers a little sooner but reacts to things you did not say to it.', sel('model', 'sonnet', [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']], 'cmp'))}
+      ${row('Only my voice', 'Other people, videos and calls are ignored. <span id="setCompMe"></span>', `<span class="set-zoom">${chk('onlyMe', true, 'cmp')}<button class="btn ghost" id="setCompForget">Forget my voice</button></span>`)}
+      ${row('Shortcut for microphone on and off', 'Works in every app, for example Ctrl+Alt+V. Clicking the orb does the same.', '<input data-set="hotkey" data-w="cmp" maxlength="40" style="width:140px">')}
+      ${row('Last things heard', 'Kept in memory only, gone when the Hub restarts.<div class="set-st" id="setCompLog" style="white-space:pre-wrap"></div>', '')}
+    </div>`}
     <h3>Local brain</h3><div class="set-card">
       ${row('Use a model on this PC', 'A small language model that runs here through Ollama (nothing is downloaded or sent anywhere). It only starts when something needs it and unloads a few minutes later, so the graphics card goes back to Unreal.<div class="set-st" id="setLoc">Checking…</div>', chk('on', false, 'loc'))}
       ${row('Oversee chats', 'Every 5 minutes it reads the end of each stopped chat and continues it with a concrete message when the work is clearly unfinished. At most twice per chat in 12 hours; it never touches chats you stopped.', chk('overseer', true, 'loc'))}
@@ -736,7 +746,7 @@ function settingsRender() {
     e.textContent = (i.route === 'web' ? wb : i.route === 'codex' ? cx : cx + ' ' + wb) + lastTxt;
     e.classList.toggle('bad', !!bad || !!(i.last && !i.last.ok));
   }).catch(() => {});
-  sourceRow();
+  sourceRow(); compRefresh();
   hub.appInfo().then((i) => { if (!i) return; const d = document.getElementById('setData'); if (d) d.textContent = i.dataDir; U.dataDir = i.dataDir; const tm = document.getElementById('setTemp'); if (tm && i.temp) { U.tempDir = i.temp.dir; tm.textContent = i.temp.dir + (i.temp.own ? ` · ${i.temp.gb == null ? '' : i.temp.gb + ' GB of '}${i.temp.limit} GB${i.temp.gb == null ? ' at most' : ''}, the oldest go first` : ''); } const ve = document.getElementById('setVer'); if (ve) ve.textContent = 'Claude Hub ' + i.version + (i.hotkey ? ' · shortcut ' + i.hotkey.replace(/\+/g, ' ').replace('Control', 'Ctrl') + ' is active' : ''); }).catch(() => {});
 }
 function sourceRow() { // only for an installation made from the source on GitHub
@@ -790,11 +800,13 @@ $('view-settings').addEventListener('change', (e) => {
     applyLook();
   } else if (w === 'mgr') hub.managerSet({ [key]: val });
   else if (w === 'loc') hub.localSet({ [key]: val }).then(() => setTimeout(() => locRefresh(), 400));
+  else if (w === 'cmp') hub.companionSet({ [key]: key === 'speed' ? +val : val }).then(() => setTimeout(compRefresh, 400));
   else if (w === 'ext') hub.extSet(key === 'order' ? { order: String(val).split(',') } : { [key]: val }).then(() => extRefresh());
   else if (w === 'hub') { if (key === 'maxPerAccount') val = +val; hub.settingsSet({ [key]: val }).then(() => { if (key === 'hotkey' || key === 'tray') setTimeout(settingsRender, 300); }); }
 });
 $('view-settings').addEventListener('click', async (e) => {
   const t = e.target, s = st();
+  if (t.id === 'setCompTest') return void hub.companionTest(); if (t.id === 'setCompForget') return void hub.companionForget().then(() => setTimeout(compRefresh, 500));
   const th = t.closest('[data-thm]'); if (th) { applyTheme(th.dataset.thm, true); $('view-settings').querySelectorAll('[data-thm]').forEach((b) => { const on = b === th; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); return; }
   const z = t.closest('[data-z]'); if (z) return hub.settingsSet({ zoom: +z.dataset.z ? (s.zoom || 1) + 0.05 * +z.dataset.z : 1 });
   const pd = t.closest('[data-pdel]'); if (pd) { await hub.settingsSet({ prompts: (s.prompts || []).filter((_, i) => i !== +pd.dataset.pdel) }); await refreshState(); return settingsRender(); }
@@ -888,6 +900,27 @@ $('input').addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { stop(); cmplClose(); }
 }, true);
 
+// ---------- voice companion: top bar button and its settings ----------
+const COMP = { off: 'off', loading: 'starting', listening: 'listening', hearing: 'hearing you', thinking: 'thinking', speaking: 'speaking', muted: 'not listening', dictating: 'waiting while you dictate', error: 'needs attention' };
+function compShow(m) {
+  const b = $('btnComp'); if (!b || !m) return;
+  b.hidden = REMOTE || m.state === 'off'; $('compName').textContent = m.name; b.classList.toggle('on', !['off', 'muted', 'error'].includes(m.state)); U.comp = m;
+  b.title = `${m.name}: ${m.error || COMP[m.state] || m.state}\nClick to ${m.state === 'muted' ? 'let ' + m.name + ' listen' : 'switch the microphone off'}`;
+  const t = document.getElementById('setComp'); if (t) { t.textContent = `${m.name} is ${COMP[m.state] || m.state}.${m.error ? ' ' + m.error : ''}`; t.classList.toggle('bad', !!m.error); }
+}
+function compRefresh() {
+  if (REMOTE || !hub.companionInfo) return;
+  hub.companionInfo().then((i) => {
+    if (!i || i.error && !i.cfg) return; compShow({ state: i.state, name: i.cfg.name, error: i.error });
+    const v = $('view-settings'), vs = document.getElementById('setCompVoice'); if (vs) vs.innerHTML = i.voices.map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join('');
+    for (const el of v.querySelectorAll('[data-w="cmp"]')) { const x = i.cfg[el.dataset.set]; if (el.type === 'checkbox') el.checked = !!x; else el.value = String(x); }
+    const l = document.getElementById('setCompMe'); if (l) l.textContent = i.learned ? 'Your voice is known, learned from your dictations.' : 'Your voice is not known yet, so everyone is heard: dictate for ten seconds with the mic button.';
+    const r = document.getElementById('setCompLog'); if (r) r.textContent = i.recent.slice(-8).map((x) => (x.who === 'you' ? 'Heard: ' : i.cfg.name + ': ') + x.text).join('\n') || 'Nothing yet.';
+  }).catch(() => {});
+}
+if (hub.onCompanion) hub.onCompanion(compShow);
+$('btnComp').onclick = () => hub.companionSet({ muted: !(U.comp && U.comp.state === 'muted') });
+setTimeout(compRefresh, 1500);
 if (hub.onUi) hub.onUi((m) => { if (m && m.act === 'new') goHome(); });
 
 // ---------- dropdowns ----------

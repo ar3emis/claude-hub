@@ -168,6 +168,14 @@ class Voice extends EventEmitter {
       w.lastDone = Date.now(); w.add({ id: ++this.seq, file, kind: 'warm', secs: 0.5 }); log(`${w.name} warm-up`);
     }
   }
+  // One finished recording to text, outside dictation (the voice companion). Never waits for good: no text after 15 s.
+  read(pcm) {
+    return new Promise((res) => {
+      const w = this.quick.dead ? this.careful : this.quick, id = ++this.seq, file = this.writeWav('c' + id, pcm); if (!file) return res('');
+      const t = setTimeout(() => res(''), 15e3);
+      w.add({ id, file, kind: 'ask', secs: pcm.length / (RATE * 2), done: (x) => { clearTimeout(t); res(x); } });
+    });
+  }
   armUnload() {
     clearTimeout(this.idle);
     if (this.recording || !this.careful.idle() || !this.quick.idle()) return;
@@ -195,6 +203,7 @@ class Voice extends EventEmitter {
   release(file) { const n = (this.files.get(file) || 1) - 1; if (n <= 0) { this.files.delete(file); try { fs.unlinkSync(file); } catch {} } else this.files.set(file, n); }
   text() { return this.parts.map((x) => x.text).concat(this.recording ? [this.tailText] : []).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); }
   onResult(w, job, m) {
+    if (job.kind === 'ask') { try { fs.unlinkSync(job.file); } catch {} job.done((m.text || '').trim()); this.armUnload(); return; }
     if (job.kind === 'warm') { try { fs.unlinkSync(job.file); } catch {} this.armUnload(); return; }
     this.release(job.file);
     if (job.gen === this.gen && this.parts) {
@@ -259,7 +268,7 @@ class Voice extends EventEmitter {
     }
   }
   start() {
-    this.gen = (this.gen || 0) + 1;
+    this.emit('begin'); this.gen = (this.gen || 0) + 1;
     for (const w of [this.quick, this.careful]) { const old = w.queue; w.queue = []; old.forEach((j) => this.release(j.file)); }
     this.chunks = []; this.bytes = 0; this.commitAt = 0; this.parts = []; this.tailText = ''; this.tailEnd = 0; this.tailVoiced = false;
     this.partialAt = 0; this.voicedMs = 0; this.silentMs = 0; this.floor = 300; this.recording = true; this.stopping = false;
@@ -284,7 +293,7 @@ class Voice extends EventEmitter {
     clearInterval(this.timer);
     try { this.commit(true); } catch (e) { log(`commit on stop failed: ${e.message}`); }
     try { const all = Buffer.concat(this.chunks); if (all.length > RATE * 2) fs.writeFileSync(path.join(path.dirname(LOG), 'voice-last.wav'), wav(all)); } catch {} // the whole recording stays on disk until the next dictation
-    this.recording = false; this.stopping = true; this.stopAt = Date.now();
+    this.recording = false; this.stopping = true; this.stopAt = Date.now(); this.emit('end', this.bytes > RATE * 2 * 5 ? path.join(path.dirname(LOG), 'voice-last.wav') : null);
     for (const w of [this.quick, this.careful]) { const gone = w.queue.filter((j) => j.kind === 'partial'); w.drop((j) => j.kind === 'partial'); gone.forEach((j) => this.release(j.file)); }
     clearTimeout(this.finalTimer);
     this.graceTimer = setTimeout(() => this.maybeFinal(), CAREFUL_GRACE_MS + 50);
@@ -294,11 +303,11 @@ class Voice extends EventEmitter {
   // Finish now with the text on screen (the window's "stop waiting").
   finishNow() { if (this.stopping) this.maybeFinal(true); }
   cancel() {
-    this.gen = (this.gen || 0) + 1; this.recording = false; this.stopping = false; clearInterval(this.timer); clearTimeout(this.finalTimer); clearTimeout(this.graceTimer);
+    if (this.recording) this.emit('end', null); this.gen = (this.gen || 0) + 1; this.recording = false; this.stopping = false; clearInterval(this.timer); clearTimeout(this.finalTimer); clearTimeout(this.graceTimer);
     this.chunks = []; this.parts = [];
     for (const w of [this.quick, this.careful]) { const old = w.queue; w.queue = []; old.forEach((j) => this.release(j.file)); }
   }
   unload() { if (this.recording) return; this.quick.unload(); this.careful.unload(); }
 }
 
-module.exports = new Voice();
+module.exports = Object.assign(new Voice(), { findPython });

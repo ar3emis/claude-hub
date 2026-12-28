@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Claude Hub voice</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;font:13px/1.4 "Segoe UI",sans-serif;user-select:none}
+#box{position:absolute;right:10px;bottom:10px;display:flex;align-items:flex-end;gap:10px;max-width:360px}
+#say{background:rgb(14 27 32/.94);color:#e9f4f3;border:1px solid rgb(120 220 210/.28);border-radius:14px 14px 4px 14px;padding:8px 12px;max-width:270px;max-height:92px;overflow:hidden;opacity:0;transform:translateY(4px);transition:opacity .18s,transform .18s}
+#say.on{opacity:1;transform:none}#say.you{color:#9fc2c4}
+#orb{flex:none;width:44px;height:44px;border-radius:50%;cursor:pointer;position:relative;background:radial-gradient(circle at 34% 28%,#c9fff3,#4fd3c4 42%,#13727a 78%);box-shadow:0 2px 12px rgb(0 0 0/.4);transition:filter .2s,opacity .2s}
+#orb::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid #6be3d4;opacity:calc(.12 + var(--l,0)*.88);transform:scale(calc(1 + var(--l,0)*.12))}
+[data-s=thinking] #orb,[data-s=loading] #orb{animation:p 1s ease-in-out infinite}
+[data-s=speaking] #orb{background:radial-gradient(circle at 34% 28%,#fff3d9,#ffc46b 42%,#b9691c 78%)}[data-s=speaking] #orb::after{border-color:#ffc46b;animation:p .7s ease-in-out infinite}
+[data-s=muted] #orb,[data-s=dictating] #orb{filter:grayscale(1);opacity:.55}
+[data-s=muted] #orb::before{content:"";position:absolute;left:21px;top:8px;width:3px;height:28px;border-radius:2px;background:#fff;transform:rotate(45deg);z-index:1}
+[data-s=error] #orb{background:radial-gradient(circle at 34% 28%,#ffe0dc,#ef7a6d 45%,#8f2a22 80%)}
+@keyframes p{50%{filter:brightness(1.3)}}
+@media (prefers-reduced-motion:reduce){#orb,#orb::after{animation:none!important}}
+</style></head>
+<body><div id="box"><div id="say"></div><div id="orb" role="button"></div></div><script src="companion.js"></script></body></html>

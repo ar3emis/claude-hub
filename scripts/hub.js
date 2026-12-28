@@ -13,7 +13,7 @@ const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['syntax', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'autoclean', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['syntax', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'companion', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'autoclean', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -220,6 +220,13 @@ function voice() {
     'import sys,tarfile,urllib.request,os,shutil', 'n="sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"; d=sys.argv[1]; t=d+".part"', 'shutil.rmtree(t,ignore_errors=True); os.makedirs(t)',
     'r=urllib.request.urlopen("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"+n+".tar.bz2")', 'a=tarfile.open(fileobj=r,mode="r|bz2")',
     'for m in a:', '    if m.isfile() and "/test_wavs/" not in m.name: open(os.path.join(t,os.path.basename(m.name)),"wb").write(a.extractfile(m).read())', 'shutil.rmtree(d,ignore_errors=True); os.rename(t,d)'].join('\n'), fast], o);
+  const comp = path.join(dir, 'companion'); // the voice companion: finding speech, telling voices apart, speaking (Kokoro)
+  if (!fs.existsSync(path.join(comp, 'kokoro', 'lexicon-us-en.txt'))) run('python', ['-c', [
+    'import sys,tarfile,urllib.request,os,shutil', 'd=sys.argv[1]; t=d+".part"; b="https://github.com/k2-fsa/sherpa-onnx/releases/download/"', 'shutil.rmtree(t,ignore_errors=True); os.makedirs(os.path.join(t,"kokoro"))',
+    'for u,n in (("asr-models/silero_vad.onnx","silero_vad.onnx"),("speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx","speaker.onnx")): urllib.request.urlretrieve(b+u,os.path.join(t,n))',
+    'keep=("model.onnx","voices.bin","tokens.txt","lexicon-us-en.txt","LICENSE")', 'a=tarfile.open(fileobj=urllib.request.urlopen(b+"tts-models/kokoro-multi-lang-v1_0.tar.bz2"),mode="r|bz2")',
+    'for m in a:', '    r=m.name.split("/",1)[-1]', '    if m.isfile() and ".." not in r and (r in keep or r.startswith("espeak-ng-data/")):', '        f=os.path.join(t,"kokoro",r); os.makedirs(os.path.dirname(f),exist_ok=True); open(f,"wb").write(a.extractfile(m).read())',
+    'shutil.rmtree(d,ignore_errors=True); os.rename(t,d)'].join('\n'), comp], o);
   say('Speech is ready. Restart Claude Hub.');
 }
 

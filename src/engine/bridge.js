@@ -20,8 +20,15 @@ function start(runner) {
   const token = (was && was.token) || crypto.randomBytes(24).toString('hex');
   const server = http.createServer((req, res) => {
     const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-    if (req.method !== 'POST' || !['/delegate', '/manager', '/peers', '/agents', '/agent-send', '/schedule', '/image'].includes(req.url)) return reply(404, { error: 'not found' });
+    if (req.method !== 'POST' || !['/delegate', '/manager', '/peers', '/agents', '/agent-send', '/schedule', '/image', '/companion'].includes(req.url)) return reply(404, { error: 'not found' });
     if (req.headers['x-hub-token'] !== token) return reply(403, { error: 'forbidden' });
+    if (req.url === '/companion') { // the voice companion's own tools, with a key only its process has
+      let b = ''; req.on('data', (d) => { b += d; }); req.on('end', async () => {
+        let j; try { j = JSON.parse(b); } catch { return reply(400, { error: 'bad json' }); }
+        try { reply(200, await require('./companion').op(j.key, j.op, j.args)); } catch (e) { reply(200, { error: String(e.message || e) }); }
+      });
+      return;
+    }
     if (req.url === '/schedule') { // any chat may schedule tasks for the user
       let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
         let j; try { j = JSON.parse(b); } catch { return reply(400, { error: 'bad json' }); }
