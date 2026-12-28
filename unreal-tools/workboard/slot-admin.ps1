@@ -18,6 +18,7 @@ switch ($cmd) {
       }
       $s
     }
+    $slot.order = @(Get-Ordered $slot | ForEach-Object { $_.owner })
     $procs = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" | ForEach-Object {
       $sid = ''; if ($_.CommandLine -match '(?:--resume|--session-id)[ =]"?([0-9a-f-]{36})') { $sid = $Matches[1] }
       @{ pid = [int]$_.ProcessId; sid = $sid } })
@@ -42,7 +43,7 @@ switch ($cmd) {
   'order' {
     Invoke-Slot { param($s)
       $first = @(foreach ($o in $names) { $s.queue | Where-Object { $_.owner -eq $o } })
-      $s.queue = @($first) + @($s.queue | Where-Object { $names -notcontains $_.owner }); 'Order saved.'
+      $s.queue = @($first) + @($s.queue | Where-Object { $names -notcontains $_.owner }); $s.manual = @($names); 'Order saved.'
     }
   }
   { $_ -in 'pause', 'pausegroup' } {

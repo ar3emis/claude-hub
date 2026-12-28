@@ -1,20 +1,22 @@
 # The only way a chat should start Unreal on this PC.
-#   ue-guard.ps1 editor   <project.uproject> [editor args...] [-Owner name] [-Wait minutes]   opens or reuses the editor, keeps the slot
+#   ue-guard.ps1 editor   <project.uproject> [editor args...] [-Owner name] [-Wait minutes] [-Need minutes]   opens or reuses the editor, keeps the slot
 #   ue-guard.ps1 headless <project.uproject> [commandlet args...] [-Owner name] [-Wait minutes]  runs UnrealEditor-Cmd, keeps the slot
 #   ue-guard.ps1 stop     <project.uproject> [-Owner name]   closes what it started and gives the slot to the next chat
 #   ue-guard.ps1 status
 #   ue-guard.ps1 parallel <project.uproject> <runs.txt> [-Owner name]   headless runs side by side, one per graphics card;
 #       one argument line per run. Only runs that do not save the same assets: separate shots, frame ranges, checks.
 #   ue-guard.ps1 lean     <project.uproject> [off A,B | on A,B | reset]   what runs of it switch off to save memory
+#   -Need: the Unreal time this job still needs. Up to 20 min goes ahead of long jobs, and the turn is cut to about it.
 # Exit 3 = BLOCKED: another chat has Unreal; your place in the queue is kept.
 . (Join-Path $PSScriptRoot 'workboard\slot-lib.ps1')
 . (Join-Path $PSScriptRoot 'workboard\lean-lib.ps1')
 $action = "$($args[0])".ToLower()
-$owner = $env:WORKBOARD_OWNER; $wait = 0; $project = ''; $extra = @()
+$owner = $env:WORKBOARD_OWNER; $wait = 0; $need = 0; $project = ''; $extra = @()
 for ($i = 1; $i -lt $args.Count; $i++) {
   $a = "$($args[$i])"
   if ($a -eq '-Owner') { $owner = "$($args[++$i])" }
   elseif ($a -eq '-Wait') { $wait = [int]$args[++$i] }
+  elseif ($a -eq '-Need') { $need = [int]$args[++$i] }
   elseif (-not $project -and $a -like '*.uproject') { $project = [IO.Path]::GetFullPath($a) }
   else { $extra += $a }
 }
@@ -51,22 +53,23 @@ while ($true) {
     $now = Get-Now
     $h = Get-Holders $s | Where-Object { $_.owner -eq $owner } | Select-Object -First 1
     if ($h) {
-      $had = [int]((Get-AgeMin $h.since) + $h.used)
+      $had = [int]((Get-AgeMin $h.since) + $h.used); $turn = if ($h.turnMin) { [int]$h.turnMin } else { $SlotTurnMin }
       $pri = Get-Priority; $first = $pri -and (@($pri.items | ForEach-Object { $_.owner }) -contains $owner)
       $open = @(Get-UeProcs | Where-Object { (Get-Norm $_.project) -eq (Get-Norm $h.project) })
       $next = Get-NextOwner $s
-      if ($had -lt $SlotTurnMin -or @($open | Where-Object { $_.gui }).Count -or -not $next -or $next.owner -eq $owner) { $h.project = $project; $h.lastUse = $now; return '' }
+      if ($had -lt $turn -or @($open | Where-Object { $_.gui }).Count -or -not $next -or $next.owner -eq $owner) { $h.project = $project; $h.lastUse = $now; return '' }
       if ($first) { $s.yield = @(@($s.yield) + $owner | Select-Object -Unique) } # priority goes first again after one other
       # Runs still going are finished, but no further one starts: otherwise runs that overlap keep the turn for ever.
-      if ($open.Count) { return "your turn of $SlotTurnMin min is over and other projects wait; no new run starts until the ones still running have ended" }
+      if ($open.Count) { return "your turn of $turn min is over and other projects wait; no new run starts until the ones still running have ended" }
       # The turn is over and others wait: to the end of the queue, unfinished work goes on at the next turn.
       $s.queue = @($s.queue) + @(@{ owner = $owner; project = $project; mode = $action; since = $now; lastPoll = $now }); Remove-Holder $s $owner
       Write-SlotLog "TURN OVER $owner after $had min"
-      return "your turn of $SlotTurnMin min is over (you had it $had min) and other projects wait; you get Unreal again to finish"
+      return "your turn of $turn min is over (you had it $had min) and other projects wait; you get Unreal again to finish"
     }
     $q = $s.queue | Where-Object { $_.owner -eq $owner } | Select-Object -First 1
     if ($q) { $q.lastPoll = $now; $q.project = $project }
     else { $s.queue = @($s.queue) + @(@{ owner = $owner; project = $project; mode = $action; since = $now; lastPoll = $now }) }
+    if ($need) { $s.queue | Where-Object { $_.owner -eq $owner } | ForEach-Object { if ($_ -is [hashtable]) { $_.need = $need } else { $_ | Add-Member -NotePropertyName need -NotePropertyValue $need -Force } } }
     if ($s.userHold) { return 'you hold Unreal yourself' }
     $lane = $null
     if ($s.holder) {

@@ -45,4 +45,17 @@ r = ps('workboard/slot-watchdog.ps1', [], bg);
 assert.deepStrictEqual([...log().matchAll(/STALE RUN closed: (\d+)/g)].map((m) => +m[1]), [21, 22], 'idle background runs only: ' + log() + r.out);
 const dead = JSON.parse(fs.readFileSync(path.join(state, 'dead-procs.json'), 'utf8').replace(/^\uFEFF/, ''));
 assert.deepStrictEqual([dead.count, dead.gb], [1, 8.5], 'one just ended is not reported yet');
+// Fair shares: priority jumps the queue only while its project has had little; short jobs go before long ones.
+const C = project('C'), D2 = project('E'), at = new Date().toISOString();
+const q = (owner, p, more) => Object.assign({ owner, project: p, since: at, lastPoll: at }, more);
+const order = (queue, usage, manual) => {
+  fs.writeFileSync(file, JSON.stringify({ queue, usage, manual }));
+  const x = cp.spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${path.join(T, 'workboard', 'slot-lib.ps1')}'; @(Get-Ordered (Read-Slot) | ForEach-Object { $_.owner }) -join ','`], { env: Object.assign({}, process.env, { SLOT_DRYRUN: '1' }), encoding: 'utf8', timeout: 120000 });
+  return (x.stdout + x.stderr).trim();
+};
+const waiting = [q('a', A), q('b', B), q('c', C), q('s', D2, { need: 10 })];
+const used = (p, min) => ({ project: p, min, at });
+assert.strictEqual(order(waiting, []), 'a,s,b,c', 'priority first, then the short job');
+assert.strictEqual(order(waiting, [used(A, 150), used(B, 40)]), 's,c,b,a', 'who had the most waits longest, priority or not');
+assert.strictEqual(order(waiting, [used(A, 150)], ['c']), 'c,s,b,a', 'what the user dragged up goes first');
 console.log('SLOTTURN OK'); process.exit(0);

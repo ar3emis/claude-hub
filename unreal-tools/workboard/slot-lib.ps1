@@ -15,6 +15,12 @@ $SlotIdleMin = 3
 # builds are left alone).
 $SlotRunMaxMin = 90
 # A background run that uses no processor for this long is stale and closed: sooner when nobody waits for its result.
+# Fair shares (2026-12-29: one project marked Priority had 1666 of 2300 held minutes, taking Unreal back after every
+# other turn). Minutes each project held it are counted over the last hours; who had less goes first.
+$SlotShareHours = 6
+# Priority jumps the queue only while its project has had less than this; a short job (-Need) while under twice this.
+$SlotShareMin = 60
+$SlotQuickMin = 20
 $SlotStaleQuietMin = 30
 $SlotOrphanQuietMin = 10
 # With a second graphics card a second project may run beside the first, when this much RAM is free for it.
@@ -23,6 +29,10 @@ $SlotLaneRam = 20
 # The one holder, and on a PC with more cards the further ones ('more').
 function Get-Holders($s) { @(@($s.holder) + @($s.more) | Where-Object { $_ }) }
 function Remove-Holder($s, $owner) {
+  foreach ($h in @(Get-Holders $s | Where-Object { $_.owner -eq $owner })) {
+    $s.usage = @(@($s.usage) | Where-Object { $_ -and (Get-AgeMin $_.at) -lt $SlotShareHours * 60 }) +
+      @(@{ project = $h.project; min = [int][math]::Min((Get-AgeMin $h.since), 180); at = (Get-Now) })
+  }
   if ($s.holder -and $s.holder.owner -eq $owner) { $s.holder = $null }
   $s.more = @($s.more | Where-Object { $_ -and $_.owner -ne $owner })
 }
@@ -42,11 +52,12 @@ function Get-AgeMin($iso) { if (-not $iso) { return 9999 } ((Get-Date).ToUnivers
 function Write-SlotLog($m) { Add-Content -Path $SlotLog -Value "$(Get-Now) $m" -Encoding UTF8 }
 
 function Read-Slot {
-  $s = @{ holder = $null; more = @(); queue = @(); dropped = @(); lent = @(); pausedOwners = @(); yield = @(); userHold = $null; paused = $false }
+  $s = @{ holder = $null; more = @(); queue = @(); dropped = @(); lent = @(); pausedOwners = @(); yield = @(); usage = @(); manual = @(); userHold = $null; paused = $false }
   if (Test-Path $SlotFile) {
     $j = Get-Content $SlotFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $s.holder = $j.holder; $s.more = @($j.more | Where-Object { $_ }); $s.userHold = $j.userHold; $s.paused = [bool]$j.paused
     $s.yield = @($j.yield | Where-Object { $_ })
+    $s.usage = @($j.usage | Where-Object { $_ }); $s.manual = @($j.manual | Where-Object { $_ })
     $s.queue = @(Get-Unique $j.queue); $s.dropped = @(Get-Unique $j.dropped); $s.pausedOwners = @($j.pausedOwners | Where-Object { $_ })
     $s.lent = @(Get-Unique $j.lent | Where-Object { (Get-AgeMin $_.at) -lt 180 })
   }
@@ -89,15 +100,24 @@ function Test-Allowed($owner) {
   if (-not $p -or -not $p.only -or $p.onlyUntil -lt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) { return $true }
   [bool](@($p.only) | Where-Object { $_.owner -eq $owner })
 }
-# The queue in the order it is served: priority chats first. One that has just used up its turn ('yield') lets one other
-# chat go before it: priority means going first, never holding Unreal for good.
+function Get-Share($s, $project) {
+  $n = 0; foreach ($u in @($s.usage)) { if ($u -and (Get-Norm $u.project) -eq (Get-Norm $project) -and (Get-AgeMin $u.at) -lt $SlotShareHours * 60) { $n += [int]$u.min } }
+  $n
+}
+# The queue in the order it is served: what the user dragged to the top; priority chats of a project that has not had
+# much; short jobs; a lent turn being finished; then whose project had the least. One that has just used up its turn
+# ('yield') lets another go before it. Priority means going first, never holding Unreal for good.
 function Get-Ordered($s) {
   $p = Get-Priority; $pri = @(); if ($p) { $pri = @($p.items | ForEach-Object { $_.owner } | Where-Object { $_ }) }
-  $back = @($s.lent | ForEach-Object { $_.owner })
-  $last = @($s.yield)
-  $rest = @($s.queue | Where-Object { $last -notcontains $_.owner })
-  @($rest | Where-Object { $pri -contains $_.owner }) + @($rest | Where-Object { $pri -notcontains $_.owner -and $back -contains $_.owner }) +
-    @($rest | Where-Object { $pri -notcontains $_.owner -and $back -notcontains $_.owner }) + @($s.queue | Where-Object { $last -contains $_.owner })
+  $back = @($s.lent | ForEach-Object { $_.owner }); $last = @($s.yield); $manual = @($s.manual); $i = 0
+  $rows = @(foreach ($q in @($s.queue | Where-Object { $_ })) {
+    $share = Get-Share $s $q.project; $first = $pri -contains $q.owner
+    $class = if ($manual -contains $q.owner) { 0 } elseif ($first -and $share -lt $SlotShareMin) { 1 }
+      elseif ($q.need -and $q.need -le $SlotQuickMin -and $share -lt 2 * $SlotShareMin) { 2 } elseif ($back -contains $q.owner) { 3 } else { 4 }
+    [pscustomobject]@{ q = $q; y = [int]($last -contains $q.owner); c = $class; m = [array]::IndexOf($manual, $q.owner)
+      u = $(if ($class -eq 4) { $share } else { 0 }); p = [int](-not $first); i = ($i++) }
+  })
+  @($rows | Sort-Object y, c, m, u, p, i | ForEach-Object { $_.q })
 }
 function Get-NextOwner($s) {
   $held = @($s.pausedOwners | ForEach-Object { $_.owner })
@@ -108,11 +128,14 @@ function Set-Holder($s, $owner, $project, $mode, $gpu) {
   if (-not $gpu) { $all = @(Get-Gpus); $gpu = Select-Gpu 0 $all @(Get-GpuJobs) @(); if (-not $gpu -and $all.Count) { $gpu = $all[0] } }
   $h = @{ owner = $owner; project = $project; mode = $mode; since = $now; lastUse = $now; pid = 0; started = @(); turnMin = $SlotTurnMin; idleMin = $SlotIdleMin
                  members = @(@{ owner = $owner; mode = $mode; since = $now }); gpu = $gpu.id; gpuName = $gpu.name }
+  $need = ($s.queue | Where-Object { $_.owner -eq $owner } | Select-Object -First 1).need
+  if ($need) { $h.turnMin = [int][math]::Min($SlotTurnMin, [math]::Max($SlotQuickMin, 1.5 * $need)) }
   $l = $s.lent | Where-Object { $_.owner -eq $owner } | Select-Object -First 1
   if ($l) { $h.used = $l.used }
   if ($s.holder) { $s.more = @($s.more) + @($h) } else { $s.holder = $h }
   $s.lent = @($s.lent | Where-Object { $_.owner -ne $owner })
   $s.yield = @()
+  $s.manual = @($s.manual | Where-Object { $_ -ne $owner })
   $s.queue = @($s.queue | Where-Object { $_.owner -ne $owner })
   $s.dropped = @($s.dropped | Where-Object { $_.owner -ne $owner })
   Write-SlotLog "GRANTED $owner $project"

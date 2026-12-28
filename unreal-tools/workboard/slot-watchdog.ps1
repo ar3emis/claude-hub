@@ -16,10 +16,10 @@ Invoke-Slot { param($s)
     if (-not $h.noUeSince) { $h | Add-Member -NotePropertyName noUeSince -NotePropertyValue $h.lastUse -Force }
     $idle = Get-AgeMin $h.lastUse
     $next = Get-NextOwner $s
-    $used = [int]((Get-AgeMin $h.since) + $h.used)
+    $used = [int]((Get-AgeMin $h.since) + $h.used); $turn = if ($h.turnMin) { [int]$h.turnMin } else { $SlotTurnMin }
     if ($next -and $next.owner -ne $h.owner -and $idle -ge $SlotIdleMin) {
-      if ($used -ge $SlotTurnMin) { $s.yield = @(@($s.yield) + $h.owner | Select-Object -Unique) }
-      if ($used -lt $SlotTurnMin) { $s.lent = @($s.lent | Where-Object { $_.owner -ne $h.owner }) + @(@{ owner = $h.owner; used = $used; at = (Get-Now) }) }
+      if ($used -ge $turn) { $s.yield = @(@($s.yield) + $h.owner | Select-Object -Unique) }
+      if ($used -lt $turn) { $s.lent = @($s.lent | Where-Object { $_.owner -ne $h.owner }) + @(@{ owner = $h.owner; used = $used; at = (Get-Now) }) }
       Write-SlotLog "LENT $($h.owner) (no Unreal for $SlotIdleMin min, others wait)"; Remove-Holder $s $h.owner
     } elseif ($idle -ge 20) { Write-SlotLog "RELEASED $($h.owner) (no Unreal for 20 min)"; Remove-Holder $s $h.owner }
   }

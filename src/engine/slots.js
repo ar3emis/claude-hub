@@ -423,7 +423,9 @@ async function stateNow(runner, quick) {
   const lent = new Set(arr(s.lent).map((l) => l.owner)), rest = arr(s.queue).filter((q) => !isPrio(q));
   // As the slot serves them: priority chats, then those that lent it out while not using it, then the others.
   const served = [...arr(s.queue).filter(isPrio), ...rest.filter((q) => lent.has(q.owner)), ...rest.filter((q) => !lent.has(q.owner))];
-  const last = new Set(arr(s.yield)), queue = [...served.filter((q) => !last.has(q.owner)), ...served.filter((q) => last.has(q.owner))];
+  const last = new Set(arr(s.yield)), mine = [...served.filter((q) => !last.has(q.owner)), ...served.filter((q) => last.has(q.owner))];
+  // The scripts say who is served next; the order above is for a computer whose own scripts do not.
+  const rank = new Map(arr(s.order).map((o, i) => [o, i])), queue = rank.size ? [...mine].sort((a, b) => (rank.get(a.owner) ?? 1e9) - (rank.get(b.owner) ?? 1e9)) : mine;
   const paused = new Set(arr(s.pausedOwners).map((p) => p.owner));
   const h = s.holder || null;
   const more = arr(s.more); // further projects, each on a graphics card of its own
