@@ -168,14 +168,6 @@ class Voice extends EventEmitter {
       w.lastDone = Date.now(); w.add({ id: ++this.seq, file, kind: 'warm', secs: 0.5 }); log(`${w.name} warm-up`);
     }
   }
-  // One finished recording to text, outside dictation (the voice companion). Never waits for good: no text after 15 s.
-  read(pcm) {
-    return new Promise((res) => {
-      const w = this.quick.dead ? this.careful : this.quick, id = ++this.seq, file = this.writeWav('c' + id, pcm); if (!file) return res('');
-      const t = setTimeout(() => res(''), 15e3);
-      w.add({ id, file, kind: 'ask', secs: pcm.length / (RATE * 2), done: (x) => { clearTimeout(t); res(x); } });
-    });
-  }
   armUnload() {
     clearTimeout(this.idle);
     if (this.recording || !this.careful.idle() || !this.quick.idle()) return;
@@ -203,7 +195,6 @@ class Voice extends EventEmitter {
   release(file) { const n = (this.files.get(file) || 1) - 1; if (n <= 0) { this.files.delete(file); try { fs.unlinkSync(file); } catch {} } else this.files.set(file, n); }
   text() { return this.parts.map((x) => x.text).concat(this.recording ? [this.tailText] : []).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); }
   onResult(w, job, m) {
-    if (job.kind === 'ask') { try { fs.unlinkSync(job.file); } catch {} job.done((m.text || '').trim()); this.armUnload(); return; }
     if (job.kind === 'warm') { try { fs.unlinkSync(job.file); } catch {} this.armUnload(); return; }
     this.release(job.file);
     if (job.gen === this.gen && this.parts) {

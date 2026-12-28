@@ -2,7 +2,7 @@
 // The companion's own small window: a round orb in the corner that is also her ears and mouth (microphone and loudspeaker
 // in one page, so Chromium takes her voice out of what the microphone hears). It never takes the focus, lets clicks through
 // everywhere but on the orb, and does not show up in screen recordings.
-const { BrowserWindow, ipcMain, screen, globalShortcut, Menu } = require('electron');
+const { BrowserWindow, ipcMain, screen, globalShortcut, Menu, MessageChannelMain } = require('electron');
 const path = require('path');
 const companion = require('./engine/companion');
 const W = 380, H = 150;
@@ -25,9 +25,11 @@ function open() {
   w.loadFile(path.join(__dirname, 'renderer', 'companion.html'));
 }
 const close = () => { if (w && !w.isDestroyed()) w.destroy(); w = null; };
+// Sound and state go between the window and her process directly: a busy Hub does not hold them up.
+function join() { if (!w || w.isDestroyed() || !companion.host) return; const c = new MessageChannelMain(); companion.tell({ t: 'window', pid: w.webContents.getOSProcessId() }, [c.port1]); w.webContents.postMessage('comp:port', null, [c.port2]); }
 const tell = (ch, x) => { if (w && !w.isDestroyed()) w.webContents.send(ch, x); };
 function sync() {
-  const on = companion.cfg.on && !!companion.runner; if (on) open(); else close();
+  const on = companion.cfg.on && !!companion.host; if (on) open(); else close();
   const want = on ? String(companion.cfg.hotkey || '') : '';
   if (want !== key) { if (key) { try { globalShortcut.unregister(key); } catch {} } key = ''; if (want) { try { if (globalShortcut.register(want, () => companion.set({ muted: !companion.cfg.muted }))) key = want; } catch {} } }
 }
@@ -35,13 +37,11 @@ function register(c) {
   ctx = c;
   const mine = (e) => w && !w.isDestroyed() && e.sender === w.webContents;
   companion.on('cfg', sync);
-  companion.on('ui', (m) => { tell('comp:ui', m); c.send('hub:companion', { state: m.state, name: m.name, error: m.error }); });
-  companion.on('play', (m) => tell('comp:play', m)); companion.on('hush', () => tell('comp:hush'));
+  companion.on('ui', (m) => { tell('comp:ui', m); c.send('hub:companion', m); });
+  companion.on('host', () => { sync(); if (w && !w.webContents.isLoading()) join(); });
   companion.on('open', (sid) => { const m = c.win(); if (!m || m.isDestroyed()) return; if (m.isMinimized()) m.restore(); m.show(); m.focus(); c.send('hub:open', sid); }); // only when the user asked to see it
-  ipcMain.on('comp:chunk', (e, ab) => { if (mine(e)) companion.chunk(Buffer.from(ab)); });
-  ipcMain.on('comp:hello', (e) => { if (mine(e)) companion.ui(); });
-  ipcMain.on('comp:played', (e) => { if (mine(e)) companion.played(); });
-  ipcMain.on('comp:mic', (e, err) => { if (mine(e)) { companion.error = err ? 'Microphone unavailable: ' + String(err).slice(0, 120) : /^Microphone/.test(companion.error) ? '' : companion.error; companion.ui(); } });
+  ipcMain.on('comp:hello', (e) => { if (mine(e)) { join(); companion.ui(); } });
+  ipcMain.on('comp:mic', (e, err) => { if (!mine(e)) return; const was = companion.problem; companion.problem = err ? 'Microphone unavailable: ' + String(err).slice(0, 120) : /^Microphone/.test(was) ? '' : was; if (was !== companion.problem) companion.ui(); });
   ipcMain.on('comp:over', (e, on) => { if (mine(e)) w.setIgnoreMouseEvents(!on, { forward: true }); });
   ipcMain.on('comp:click', (e) => { if (mine(e)) companion.set({ muted: !companion.cfg.muted }); });
   ipcMain.on('comp:move', (e, x, y, done) => { if (!mine(e)) return; w.setBounds({ x: Math.round(x), y: Math.round(y), width: W, height: H }); if (done) { companion.set({ pos: [Math.round(x), Math.round(y)] }); w.setBounds(place()); } });

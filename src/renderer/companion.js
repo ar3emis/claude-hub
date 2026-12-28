@@ -1,50 +1,74 @@
 'use strict';
 const $ = (id) => document.getElementById(id), orb = $('orb'), bub = $('say');
-let state = '', name = '', stream = null, ac = null, proc = null, opening = false, out = null, next = 0, live = new Set(), hide = null, over = false, drag = null;
+let state = '', name = '', stream = null,  opening = false, out = null, next = 0, live = new Set(), hide = null, over = false, drag = null;
 const LISTEN = ['listening', 'hearing', 'thinking', 'speaking', 'loading', 'dictating'];
 
 function bubble(text, cls, ms) { clearTimeout(hide); bub.textContent = text; bub.className = 'on ' + (cls || ''); hide = setTimeout(() => { bub.className = cls || ''; }, ms || Math.max(3500, text.length * 70)); }
-comp.onUi((m) => {
+comp.on('ui', show); comp.onUi((m) => { if (['off', 'muted', 'loading', 'error'].includes(m.state) || m.error || state === 'error') show(m); }); // the Hub's own news: switched off, no microphone, no quota
+function show(m) {
   const was = state; state = m.state; name = m.name; document.body.dataset.s = state;
   orb.title = `${name}: ${state === 'muted' ? 'not listening. Click to let ' + name + ' listen' : 'click to switch the microphone off'}`;
   if (m.you) bubble(m.you, 'you'); if (m.her) bubble(m.her);
   if (m.error && was !== 'error') bubble(m.error, '', 9000);
   if (state === 'muted' && was !== 'muted') bubble('Microphone off', 'you', 1800); else if (was === 'muted' && state !== 'muted') bubble('Listening', 'you', 1800);
   LISTEN.includes(state) || /^Microphone/.test(m.error || '') ? mic() : close();
-});
+}
+comp.on('skip', () => { if (bub.classList.contains('you')) { clearTimeout(hide); hide = setTimeout(() => { bub.className = 'you'; }, 900); } }); // not meant for her
+comp.on('mic', () => { close(); mic(); }); // no sound arrives any more
 
 // ---------- microphone: the one picked for dictation, else the Windows default ----------
 let retry = null;
+// Straight from the microphone, not through an AudioContext: that one runs on the loudspeaker's clock, and a loudspeaker
+// that sleeps or changes made her deaf (2026-12-28).
+async function listen(s) {
+  const read = new MediaStreamTrackProcessor({ track: s.getAudioTracks()[0] }).readable.getReader(); let to16 = null, rate = 0, out = [], n = 0;
+  try {
+    for (;;) {
+      const { value: d, done } = await read.read(); if (done || stream !== s) break;
+      const f = new Float32Array(d.numberOfFrames); d.copyTo(f, { planeIndex: 0, format: 'f32-planar' }); if (d.sampleRate !== rate) to16 = resampler(rate = d.sampleRate); d.close();
+      const x = to16(f); out.push(x); n += x.length; if (n < 512) continue;
+      const o = new Int16Array(n); let pk = 0, i = 0; for (const p of out) for (const v of p) { const c = Math.max(-1, Math.min(1, v)); o[i++] = c * 32767; pk = Math.max(pk, Math.abs(c)); } out = []; n = 0;
+      comp.chunk(o.buffer); if (state !== 'speaking') orb.style.setProperty('--l', Math.min(1, pk * 3).toFixed(2));
+    }
+  } catch (e) { if (stream === s) { comp.mic(e.message || String(e)); close(); clearTimeout(retry); retry = setTimeout(mic, 2000); } }
+  try { read.cancel(); } catch {}
+}
+// Any rate to 16 kHz: low-pass (windowed sinc) and pick, piece by piece without seams.
+function resampler(rate) {
+  if (rate === 16000) return (x) => x; const step = rate / 16000, H = Math.ceil(12 * step), fc = 0.94 / step; let hist = new Float32Array(2 * H), at = H;
+  const cache = new Map(), taps = (fr) => { const k = Math.round(fr * 64); let t = cache.get(k); if (!t) { t = new Float32Array(2 * H); let sum = 0; for (let j = 0; j < 2 * H; j++) { const d = j - H + 1 - k / 64, w = 0.5 + 0.5 * Math.cos(Math.PI * Math.max(-1, Math.min(1, d / H))), a = Math.PI * fc * d; t[j] = w * (Math.abs(a) < 1e-6 ? 1 : Math.sin(a) / a); sum += t[j]; } for (let j = 0; j < 2 * H; j++) t[j] /= sum; cache.set(k, t); } return t; };
+  return (x) => {
+    const b = new Float32Array(hist.length + x.length); b.set(hist); b.set(x, hist.length); const o = [];
+    while (Math.floor(at) + H < b.length) { const i = Math.floor(at), t = taps(at - i); let v = 0; for (let j = 0; j < 2 * H; j++) v += b[i - H + 1 + j] * t[j]; o.push(v); at += step; }
+    const cut = Math.max(0, Math.floor(at) - H); hist = b.slice(cut); at -= cut; return o;
+  };
+}
 async function mic() {
   if (stream || opening) return; opening = true; clearTimeout(retry);
   const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, id = localStorage.getItem('micId');
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: id ? Object.assign({ deviceId: { exact: id } }, base) : base }).catch((e) => { if (!id) throw e; return navigator.mediaDevices.getUserMedia({ audio: base }); });
     stream.getAudioTracks()[0].onended = () => { close(); mic(); };
-    ac = new AudioContext({ sampleRate: 16000 }); proc = ac.createScriptProcessor(512, 1, 1);
-    proc.onaudioprocess = (e) => {
-      const f = e.inputBuffer.getChannelData(0), o = new Int16Array(f.length); let pk = 0;
-      for (let i = 0; i < f.length; i++) { const v = Math.max(-1, Math.min(1, f[i])); o[i] = v * 32767; pk = Math.max(pk, Math.abs(v)); }
-      comp.chunk(o.buffer); if (state !== 'speaking') orb.style.setProperty('--l', Math.min(1, pk * 3).toFixed(2));
-    };
-    ac.createMediaStreamSource(stream).connect(proc); proc.connect(ac.destination); comp.mic('');
+    listen(stream); comp.mic('');
   } catch (e) { comp.mic(e.message || String(e)); retry = setTimeout(mic, 8000); }
   opening = false; if (!LISTEN.includes(state) && state !== 'error') close();
 }
-function close() { clearTimeout(retry); try { proc && proc.disconnect(); ac && ac.close(); } catch {} if (stream) stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); stream = ac = proc = null; orb.style.setProperty('--l', 0); }
+function close() { clearTimeout(retry); if (stream) stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); stream = null; orb.style.setProperty('--l', 0); }
 const again = () => { if (stream) { close(); mic(); } };
 navigator.mediaDevices.addEventListener('devicechange', () => { clearTimeout(again.t); again.t = setTimeout(again, 800); });
 window.addEventListener('storage', (e) => { if (e.key === 'micId') again(); });
 
 // ---------- her voice ----------
-comp.onPlay((m) => {
-  if (!out) out = new AudioContext(); if (out.state === 'suspended') out.resume();
+let guard = null; const ended = () => { clearTimeout(guard); live.clear(); next = 0; comp.played(); };
+comp.on('play', (m) => {
+  if (!out || out.state === 'closed') { const o = out = new AudioContext({ latencyHint: 'interactive' }); o.onerror = () => { if (out === o) { out = null; ended(); } }; } if (out.state === 'suspended') out.resume();
   const raw = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)), pcm = new Int16Array(raw.buffer), b = out.createBuffer(1, pcm.length, m.rate), d = b.getChannelData(0);
   for (let i = 0; i < pcm.length; i++) d[i] = pcm[i] / 32768;
   const s = out.createBufferSource(); s.buffer = b; s.connect(out.destination); next = Math.max(next, out.currentTime + 0.02); s.start(next); next += b.duration;
-  live.add(s); s.onended = () => { if (live.delete(s) && !live.size) comp.played(); };
+  live.add(s); s.onended = () => { if (live.delete(s) && !live.size) ended(); };
+  clearTimeout(guard); guard = setTimeout(ended, (next - out.currentTime) * 1000 + 2500); // a loudspeaker that vanished never says it is done
 });
-comp.onHush(() => { for (const s of live) { s.onended = null; try { s.stop(); } catch {} } live.clear(); next = 0; });
+comp.on('hush', () => { clearTimeout(guard); for (const s of live) { s.onended = null; try { s.stop(); } catch {} } live.clear(); next = 0; });
 
 // ---------- the orb: click = microphone on or off, drag = move, right click = menu ----------
 document.addEventListener('mousemove', (e) => {

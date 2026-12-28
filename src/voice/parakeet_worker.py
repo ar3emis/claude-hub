@@ -41,7 +41,7 @@ def load(words):
     p = lambda n: os.path.join(DIR, n)  # noqa: E731
     extra = {}
     if words:
-        hot = os.path.join(DATA, "voice-tmp", "names.txt")
+        hot = os.path.join(DATA, "voice-tmp", os.environ.get("HUB_WORDS_FILE") or "names.txt")
         os.makedirs(os.path.dirname(hot), exist_ok=True)
         with open(hot, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(dict.fromkeys(words)) + "\n")
@@ -78,16 +78,22 @@ def tidy(text):
     return text
 
 
-say({"ready": True, "model": "parakeet-v3", "device": "cpu"})
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    req = None
-    try:
-        req = json.loads(line)
-        with wave.open(req["wav"], "rb") as w:
-            pcm = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
-        say({"id": req.get("id"), "text": tidy(read(pcm))})
-    except Exception as e:  # noqa: BLE001
-        say({"id": req.get("id") if isinstance(req, dict) else None, "error": str(e)})
+
+def main():
+    say({"ready": True, "model": "parakeet-v3", "device": "cpu"})
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        req = None
+        try:
+            req = json.loads(line)
+            with wave.open(req["wav"], "rb") as w:
+                pcm = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+            say({"id": req.get("id"), "text": tidy(read(pcm))})
+        except Exception as e:  # noqa: BLE001
+            say({"id": req.get("id") if isinstance(req, dict) else None, "error": str(e)})
+
+
+if __name__ == "__main__":  # the voice companion uses load/read/tidy from here in its own process
+    main()
