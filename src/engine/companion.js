@@ -9,6 +9,7 @@ const { VOICES } = require('./companion-host');
 
 const FILE = path.join(store.DIR, 'companion.json'), NOTES = path.join(store.DIR, 'companion-notes.md'), PROFILE = path.join(store.DIR, 'companion-voice.json');
 const WATCH = path.join(store.DIR, 'companion-watch.json'); // chats she wrote to and has not reported on yet; survives a restart
+const OUTBOX = path.join(store.DIR, 'companion', 'outbox'); // orders for chats given while the Hub did not answer
 const LOG = path.join(store.DIR, 'companion.log');
 const unpacked = (...p) => path.join(__dirname, '..', ...p).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'delia', speed: 1, model: 'sonnet', onlyMe: true, yields: true, hotkey: 'Ctrl+Alt+V' };
@@ -65,7 +66,7 @@ class Companion extends EventEmitter {
     h.on('message', (m) => { if (this.host === h) this.from(m); });
     h.on('exit', (code) => { if (this.host !== h) return; this.host = null; log(`her process ended (${code})`); this.at.state = 'loading'; this.ui(); this.again = setTimeout(() => { if (this.cfg.on) this.start(); }, 1500); });
     this.context(); this.brains(); this.tell({ t: 'cfg', cfg: this.cfg }); this.emit('host');
-    clearInterval(this.tick); let n = 0; this.tick = setInterval(() => { this.context(); this.asks(); if (++n % 200 === 0) this.brains(); }, 1500); if (this.tick.unref) this.tick.unref();
+    clearInterval(this.tick); let n = 0; this.tick = setInterval(() => { this.context(); this.asks(); this.outbox(); if (++n % 200 === 0) this.brains(); }, 1500); if (this.tick.unref) this.tick.unref();
     this.emit('cfg', this.cfg); this.ui();
   }
   stop() { clearInterval(this.tick); clearTimeout(this.wake); clearTimeout(this.again); const h = this.host; this.host = null; if (h) { try { h.postMessage({ t: 'quit' }); } catch {} setTimeout(() => { try { h.kill(); } catch {} }, 3000).unref(); } this.problem = ''; this.at = { state: 'off', error: '', learned: this.at.learned }; this.ui(); }
@@ -120,7 +121,7 @@ class Companion extends EventEmitter {
     // Her own hands (mcp/hands.py) and not windows-mcp: that one moves the user's real mouse for every click, and said "failed"
     // for an app it had opened, so it was opened twice (2026-12-29).
     const py = require('./voice').findPython('comtypes'); if (py) servers.pc = { type: 'stdio', alwaysLoad: true, command: py, args: ['-u', unpacked('mcp', 'hands.py')], env: { PYTHONDONTWRITEBYTECODE: '1' } };
-    servers.hub = { type: 'stdio', alwaysLoad: true, command: host ? host.EXE : process.execPath, args: [unpacked('mcp', 'companion-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(b.port || ''), HUB_TOKEN: b.token || '', HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_COMPANION_KEY: this.key } };
+    servers.hub = { type: 'stdio', alwaysLoad: true, command: host ? host.EXE : process.execPath, args: [unpacked('mcp', 'companion-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(b.port || ''), HUB_TOKEN: b.token || '', HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_COMPANION_KEY: this.key, HUB_OUTBOX: OUTBOX } };
     const cfg = path.join(dir, `mcp-${r.account.id}.json`), text = JSON.stringify({ mcpServers: servers }); let old = ''; try { old = fs.readFileSync(cfg, 'utf8'); } catch {} if (old !== text) fs.writeFileSync(cfg, text);
     // Every app the user has connected, the command line and files: she does things herself (measured 2026-12-29: answers start
     // as quickly as without). The tools of single apps are looked up when needed, that halves what each sentence costs.
@@ -131,6 +132,17 @@ class Companion extends EventEmitter {
   }
   test() { this.tell({ t: 'test' }); return true; }
   forget() { if (this.host) this.tell({ t: 'forget' }); else { try { fs.unlinkSync(PROFILE); } catch {} } this.at.learned = 0; return true; }
+
+  async outbox() {
+    let l = []; try { l = fs.readdirSync(OUTBOX).filter((f) => f.endsWith('.json')).sort(); } catch { return; }
+    for (const f of l) {
+      const p = path.join(OUTBOX, f); let j = null; try { j = JSON.parse(fs.readFileSync(p, 'utf8')); fs.unlinkSync(p); } catch { continue; } // gone first: never twice
+      if (!['hub_send', 'hub_new'].includes(j.op) || Date.now() - j.at > 24 * 3600e3) continue;
+      let r; try { r = await this.op(this.key, j.op, j.args); } catch (e) { r = { error: e.message }; }
+      log(`kept message delivered${r.error ? ', failed: ' + r.error : ''}`);
+      this.tell({ t: 'event', text: r.error ? `[event] A message you kept for a chat could not be delivered (${r.error}): ${JSON.stringify(j.args).slice(0, 700)}\n\nTell the user in one short sentence.` : '[event] Claude Hub answers again and the message you kept has reached its chat. Tell the user in a few words.' });
+    }
+  }
 
   // ---------- her tools (mcp/companion-mcp.js, through the bridge) ----------
   async op(key, name, a = {}) {

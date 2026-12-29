@@ -86,7 +86,9 @@ async function serveMedia(req) {
 }
 
 if (process.env.CLAUDEHUB_SELFTEST) app.setPath('userData', path.join(process.env.CLAUDEHUB_SELFTEST + '-ud'));
-else if (!app.requestSingleInstanceLock()) { app.quit(); }
+// The Hub runs already: out at once. quit() let the whole start run first (2026-12-29: a late start at sign-in took over the
+// running chats, wrote its own port into bridge.json and was gone; after that nothing reached the Hub).
+else if (!app.requestSingleInstanceLock()) { app.exit(0); process.exit(0); }
 let win = null;
 
 function snapshot() {
@@ -1811,6 +1813,6 @@ app.whenReady().then(async () => {
   setTimeout(() => runner.backfillTitles().catch(() => {}), 20000);
 });
 // You clicked the Start menu / desktop icon while it already runs (e.g. started at sign-in): bring that window up.
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
+app.on('second-instance', (_e, argv) => { if (win && !(argv || []).includes('--at-login')) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 app.on('before-quit', () => { runner.shutdown(); if (!process.env.CLAUDEHUB_SELFTEST) slots.restarted(); try { require('./engine/proctrack').stopHelper(); } catch {} try { companion.stop(); } catch {} voice.cancel(); voice.unload(); store.save(true); });
 app.on('window-all-closed', () => app.quit());

@@ -66,7 +66,7 @@ function firstPiece(buf) { const m = /^\s*([\s\S]{44,}?[,;:—])\s+(?=\S)/.exec(
 // link: { hub(message), window(message) }; o: { dir, python, voice (folder of the .py files), env }
 class Engine {
   constructor(link, o) {
-    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, hearing: false, later: [], draft: null, more: null, parts: '', dictation: false, taken: [], playing: false, queue: [], gen: 0, fine: 0 });
+    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, hearing: false, later: [], draft: null, more: null, parts: '', dictation: false, taken: [], playing: false, queue: [], gen: 0, fine: 0, jobs: new Map() });
     this.reset();
   }
   log(l) { this.link.hub({ t: 'log', line: l, at: new Date().toISOString() }); }
@@ -250,7 +250,7 @@ DO IT YOURSELF. That is the default: you have hands. Take the quickest way that 
 4. The app's own buttons, fields and menus with the pc tools: open, look, do. Many apps have no other way, so do not shy away from it.
 Settings, windows, sound, music, files and folders, documents, a quick change in a 3D scene, a small script, looking something up: all yours.
 
-CLAUDE HUB CHATS. You are given the list of chats and the changes. A chat gets the work only when the user names one or asks for one, when it is about work that a chat in the list is already doing (hub_send there), or when it is a real project that takes long: programming an app, making a video, anything in Unreal, long research. hub_new is the last choice, never for something you could do in a few minutes yourself. Work out which chat is meant from its title, what is open, what was said before; names may be misheard, so match by sound too. If two fit equally well, ask which in a few words. hub_read answers "how is it going". After handing work to a chat, say in a few words which chat has it, never what you told it. You are told what it finds on the way and when it is done.
+CLAUDE HUB CHATS. You are given the list of chats and the changes. A chat gets the work only when the user names one or asks for one, when it is about work that a chat in the list is already doing (hub_send there), or when it is a real project that takes long: programming an app, making a video, anything in Unreal, long research. hub_new is the last choice, never for something you could do in a few minutes yourself. Work out which chat is meant from its title, what is open, what was said before; names may be misheard, so match by sound too. If two fit equally well, ask which in a few words. hub_read answers "how is it going". Reach chats only with the hub_ tools, never by typing into the Claude Hub window. After handing work to a chat, say in a few words which chat has it, never what you told it. You are told what it finds on the way and when it is done.
 
 WHY IS THE PC SLOW, what is using it: call pc_status yourself, never a chat, and say at once the main cause in plain words, naming the program (its job says which work it is) and what would help. Background work the user started, like renders, is a cause, not a fault: do not stop it. When they then want it fixed, do it yourself.
 
@@ -301,7 +301,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
       return;
     }
     if (m.type === 'user' && this.job) { // what a tool answered
-      for (const c of [].concat((m.message && m.message.content) || [])) if (c && c.type === 'tool_result') { const t = [].concat(c.content || []).map((x) => (typeof x === 'string' ? x : x.text || '')).join(' ').replace(/\s+/g, ' '); this.bad = c.is_error ? 'x' : ''; this.log(`tool ${this.job.name}: ${Date.now() - this.job.at} ms${c.is_error ? ', failed: ' + t.slice(0, 160) : ''}`); }
+      for (const c of [].concat((m.message && m.message.content) || [])) if (c && c.type === 'tool_result') { const job = this.jobs.get(c.tool_use_id) || this.job; this.jobs.delete(c.tool_use_id); const t = [].concat(c.content || []).map((x) => (typeof x === 'string' ? x : x.text || '')).join(' ').replace(/\s+/g, ' '); this.bad = c.is_error ? 'x' : ''; this.log(`tool ${job.name}: ${Date.now() - job.at} ms${c.is_error ? ', failed: ' + t.slice(0, 160) : ''}`); }
       return;
     }
     if (m.type === 'system' && m.subtype === 'init') { const tools = (m.mcp_servers || []).map((x) => `${x.name} ${x.status}`).join(', '); if (tools && tools !== this.tools) this.log('tools: ' + (this.tools = tools)); this.turn = true; this.acted = false; this.words = 0; this.bad = ''; this.job = null; return; }
@@ -322,7 +322,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   }
   tool(c) {
     if (this.draft != null) { this.redo = c.name; this.interrupt(); return; } // nothing is done before you have finished: said again then
-    const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() }; if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
+    const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() }; if (c.id) this.jobs.set(c.id, this.job); if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
     this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words) this.speak(this.pick(STILL), true); }, T.still); this.ui({ doing: name });
   }
   // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.

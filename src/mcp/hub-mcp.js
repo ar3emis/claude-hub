@@ -4,9 +4,12 @@ const http = require('http');
 const fs = require('fs'), crypto = require('crypto');
 const PORT = process.env.HUB_PORT, TOKEN = process.env.HUB_TOKEN, PARENT = process.env.HUB_PARENT, ROLE = process.env.HUB_ROLE || '';
 // The Hub can come back on another port after a restart: it writes the one in use to this file.
-const port = () => { try { return JSON.parse(fs.readFileSync(process.env.HUB_BRIDGE, 'utf8')).port || PORT; } catch { return PORT; } };
+// Both are tried, that one and the port this chat started with: the file can be wrong.
+let use = 0; const ports = () => { let p; try { p = JSON.parse(fs.readFileSync(process.env.HUB_BRIDGE, 'utf8')).port; } catch {} return [...new Set([p, PORT].map(Number).filter(Boolean))]; };
+const port = () => use || ports()[0];
 // Claude Hub may be restarting (an update): wait for it before sending, instead of failing the tool call.
-const listening = () => new Promise((res) => { const c = require('net').connect({ host: '127.0.0.1', port: +port() }); const end = (v) => { c.destroy(); res(v); }; c.once('connect', () => end(true)); c.once('error', () => end(false)); });
+const open = (p) => new Promise((res) => { const c = require('net').connect({ host: '127.0.0.1', port: p }); const end = (v) => { c.destroy(); res(v); }; c.once('connect', () => end(true)); c.once('error', () => end(false)); });
+const listening = async () => { for (const p of ports()) if (await open(p)) { use = p; return true; } return false; };
 async function hubUp() { for (let i = 0; i < 90 && !(await listening()); i++) await new Promise((r) => setTimeout(r, 2000)); }
 
 const TOOL = {

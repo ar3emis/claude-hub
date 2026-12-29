@@ -1,7 +1,8 @@
 'use strict';
 // The voice companion's own tools (MCP over stdio). Each call goes to the Hub (engine/companion.js) with a key only it has.
 const http = require('http'), fs = require('fs');
-const port = () => { try { return JSON.parse(fs.readFileSync(process.env.HUB_BRIDGE, 'utf8')).port || process.env.HUB_PORT; } catch { return process.env.HUB_PORT; } };
+// Where the Hub answers: the file it keeps, and the port it had when she started. Both are tried, the file can be wrong.
+const ports = () => { let p; try { p = JSON.parse(fs.readFileSync(process.env.HUB_BRIDGE, 'utf8')).port; } catch {} return [...new Set([p, process.env.HUB_PORT].map(Number).filter(Boolean))]; };
 const S = (p, required) => ({ type: 'object', properties: p, required: required || [] });
 const str = (description) => ({ type: 'string', description });
 const chat = str('Chat id (the 8 characters from the list are enough) or its exact title.');
@@ -16,13 +17,23 @@ const TOOLS = [
   { name: 'sleep', description: 'Stop listening: the microphone is switched off. For "stop listening", "go to sleep", "give me an hour". The user wakes you by clicking your orb or with the shortcut, or you come back after the given minutes.', inputSchema: S({ minutes: { type: 'number', description: 'Come back after this many minutes. Leave out: until the user wakes you.' } }) },
   { name: 'remember', description: 'Keep one lasting fact or preference the user told you for all later conversations.', inputSchema: S({ note: str('One short sentence.') }, ['note']) },
 ].map((t) => Object.assign(t, { annotations: { readOnlyHint: ['hub_read', 'hub_find', 'pc_status'].includes(t.name) } }));
-const call = (op, args) => new Promise((res) => {
+const post = (port, op, args) => new Promise((res) => {
   const body = JSON.stringify({ key: process.env.HUB_COMPANION_KEY, op, args });
-  const r = http.request({ host: '127.0.0.1', port: +port(), path: '/companion', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'x-hub-token': process.env.HUB_TOKEN } }, (m) => { let b = ''; m.on('data', (d) => { b += d; }); m.on('end', () => { try { res(JSON.parse(b)); } catch { res({ error: 'bad answer from Claude Hub' }); } }); });
-  r.on('error', (e) => res({ error: 'Claude Hub did not answer: ' + e.message })); r.end(body);
+  const r = http.request({ host: '127.0.0.1', port, path: '/companion', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'x-hub-token': process.env.HUB_TOKEN } }, (m) => { let b = ''; m.on('data', (d) => { b += d; }); m.on('end', () => { try { res(JSON.parse(b)); } catch { res({ error: 'bad answer from Claude Hub' }); } }); });
+  r.on('error', (e) => res({ error: 'Claude Hub did not answer: ' + e.message, away: e.code === 'ECONNREFUSED' })); r.end(body);
 });
+// The Hub may be restarting: tried again for a while. What the user wants told to a chat is then kept in a file, and the Hub
+// delivers it as soon as it runs (engine/companion.js, outbox). Only when nothing answered at all: never sent twice.
+const PATIENCE = +process.env.HUB_PATIENCE_MS || 15e3;
+async function call(op, args) {
+  const end = Date.now() + PATIENCE; let r;
+  do { for (const p of ports()) { r = await post(p, op, args); if (!r.away && r.error !== 'not found' && r.error !== 'forbidden') return r; } await new Promise((x) => setTimeout(x, 700)); } while (Date.now() < end);
+  if (!['hub_send', 'hub_new'].includes(op) || !process.env.HUB_OUTBOX) return { error: 'Claude Hub does not answer right now. Try again in a minute.' };
+  try { fs.mkdirSync(process.env.HUB_OUTBOX, { recursive: true }); const f = require('path').join(process.env.HUB_OUTBOX, `${Date.now()}-${process.pid}.json`); fs.writeFileSync(f + '.tmp', JSON.stringify({ op, args, at: Date.now() })); fs.renameSync(f + '.tmp', f); } catch (e) { return { error: 'Claude Hub does not answer and the message could not be kept: ' + e.message }; }
+  return { ok: true, kept: true, note: 'Claude Hub is not answering at this moment. The message is kept and goes to the chat by itself as soon as it does. Tell the user that in a few words; do not send it again or in another way.' };
+}
 // Measured here and not in the Hub: it answers also while the Hub is held up.
-const pcStatus = () => new Promise((res) => require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', require('path').join(__dirname, 'pc-status.ps1')], { windowsHide: true, timeout: 20000, maxBuffer: 1 << 20 }, (e, out) => { try { res(JSON.parse(out)); } catch { res({ error: 'could not measure: ' + (e ? e.message.slice(0, 200) : 'no answer') }); } }));
+const pcStatus = () => new Promise((res) => require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', require('path').join(__dirname, 'pc-status.ps1')], { windowsHide: true, timeout: 45000, maxBuffer: 1 << 20 }, (e, out) => { try { res(JSON.parse(out)); } catch { res({ error: 'could not measure: ' + (e ? e.message.slice(0, 200) : 'no answer') }); } }));
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 async function handle({ id, method, params }) {
   if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'claude-hub-companion', version: '1.0.0' } } });

@@ -2,7 +2,7 @@
 // A delegated task survives the Hub restarting: chats still on the old port are answered, and the same call sent again
 // joins the task it already started instead of starting a second one.
 const os = require('os'), path = require('path'), fs = require('fs'), net = require('net'), cp = require('child_process'), assert = require('assert');
-const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-delegate-')); process.env.CLAUDEHUB_DATA = D; process.env.CLAUDEHUB_NO_WISP = '1'; process.env.CLAUDEHUB_RETRY_MS = '50';
+const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-delegate-')); process.env.CLAUDEHUB_DATA = D; process.env.CLAUDEHUB_NO_WISP = '1'; process.env.CLAUDEHUB_RETRY_MS = '50'; process.env.CLAUDEHUB_GUARD_MS = '200';
 const store = require('../src/engine/store'), bridge = require('../src/engine/bridge');
 const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30,6 +30,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.ok(!viaOld.isError && /report/.test(viaOld.content[0].text), 'the old port is still answered');
   const viaFile = await call({ HUB_PORT: String(await freePort()), HUB_BRIDGE: path.join(D, 'bridge.json') });
   assert.ok(!viaFile.isError && /report/.test(viaFile.content[0].text), 'the port in use is read from the file');
+  // Another program wrote a port nobody listens on into the file: this chat still gets through, and the Hub puts its own back.
+  const wrong = path.join(D, 'wrong.json'); fs.writeFileSync(wrong, JSON.stringify({ port: await freePort(), token: b.token }));
+  const viaOwn = await call({ HUB_PORT: String(b.port), HUB_BRIDGE: wrong });
+  assert.ok(!viaOwn.isError && /report/.test(viaOwn.content[0].text), 'a wrong file does not cut a chat off');
+  const right = path.join(D, 'bridge.json'); fs.writeFileSync(right, JSON.stringify({ port: 1, token: 'x' }));
+  for (let i = 0; i < 100 && JSON.parse(fs.readFileSync(right, 'utf8') || '{}').port !== b.port; i++) await wait(50);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(right, 'utf8')), { port: b.port, token: b.token }, 'the Hub keeps the file right');
   const post = (body) => fetch(`http://127.0.0.1:${b.port}/delegate`, { method: 'POST', headers: { 'x-hub-token': b.token }, body: JSON.stringify(body) }).then((r) => r.json());
   sends = 0; const n = store.state.sessions.length;
   const [x, y] = [post({ parent: 'p', task: 'once', call: 'k1' }), (async () => { await wait(100); return post({ parent: 'p', task: 'once', call: 'k1' }); })()];

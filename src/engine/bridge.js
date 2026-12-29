@@ -148,11 +148,17 @@ function start(runner) {
   });
   server.requestTimeout = 0; server.headersTimeout = 0; server.timeout = 0;
   return new Promise((resolve, reject) => {
-    const up = () => { const port = server.address().port; try { require('fs').writeFileSync(keep, JSON.stringify({ port, token })); } catch {} resolve({ port, token, server }); };
+    const up = () => { const port = server.address().port; try { require('fs').writeFileSync(keep, JSON.stringify({ port, token })); } catch {} resolve({ port, token, server }); guard(keep, port, token); };
     server.once('listening', () => oldPorts(server));
     server.once('error', (e) => { if (e.code !== 'EADDRINUSE') return reject(e); server.removeAllListeners('listening'); server.once('error', reject); server.listen(0, '127.0.0.1', up); });
     server.listen((was && was.port) || 0, '127.0.0.1', up);
   });
+}
+
+// The file says where the running Hub answers. Whatever else writes it is corrected within seconds.
+function guard(file, port, token) {
+  const fs = require('fs'); clearInterval(guard.t);
+  guard.t = setInterval(() => { let j = null; try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {} if (!j || j.port !== port || j.token !== token) { try { fs.writeFileSync(file, JSON.stringify({ port, token })); } catch {} } }, +process.env.CLAUDEHUB_GUARD_MS || 4000); guard.t.unref();
 }
 
 // Chats that were already running keep calling the port they started with. If the Hub now has another one, it answers on

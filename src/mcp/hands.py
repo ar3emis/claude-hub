@@ -20,7 +20,7 @@ import comtypes.client  # noqa: E402
 
 U, K, G, D, S = (ctypes.WinDLL(n, use_last_error=True) for n in ("user32", "kernel32", "gdi32", "dwmapi", "shcore"))
 for f, res, args in ((U.GetWindowDC, w.HDC, [w.HWND]), (U.GetDC, w.HDC, [w.HWND]), (U.ReleaseDC, ctypes.c_int, [w.HWND, w.HDC]), (U.PrintWindow, w.BOOL, [w.HWND, w.HDC, w.UINT]), (U.GetForegroundWindow, w.HWND, []),
-                     (U.GetAncestor, w.HWND, [w.HWND, w.UINT]), (U.PostMessageW, w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]), (U.ChildWindowFromPointEx, w.HWND, [w.HWND, w.POINT, w.UINT]), (U.GetWindow, w.HWND, [w.HWND, w.UINT]), (U.MonitorFromWindow, w.HMONITOR, [w.HWND, w.DWORD]),
+                     (U.GetAncestor, w.HWND, [w.HWND, w.UINT]), (U.PostMessageW, w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]), (U.ChildWindowFromPointEx, w.HWND, [w.HWND, w.POINT, w.UINT]), (G.SetStretchBltMode, ctypes.c_int, [w.HDC, ctypes.c_int]), (U.GetWindow, w.HWND, [w.HWND, w.UINT]), (U.MonitorFromWindow, w.HMONITOR, [w.HWND, w.DWORD]),
                      (G.CreateCompatibleDC, w.HDC, [w.HDC]), (G.CreateCompatibleBitmap, w.HBITMAP, [w.HDC, ctypes.c_int, ctypes.c_int]), (G.SelectObject, w.HGDIOBJ, [w.HDC, w.HGDIOBJ]), (G.DeleteObject, w.BOOL, [w.HGDIOBJ]), (G.DeleteDC, w.BOOL, [w.HDC]),
                      (G.StretchBlt, w.BOOL, [w.HDC] + [ctypes.c_int] * 4 + [w.HDC] + [ctypes.c_int] * 4 + [w.DWORD]), (G.GetDIBits, ctypes.c_int, [w.HDC, w.HBITMAP, w.UINT, w.UINT, ctypes.c_void_p, ctypes.c_void_p, w.UINT]),
                      (K.OpenProcess, w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]), (U.SendMessageTimeoutW, ctypes.c_ssize_t, [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.c_void_p])):
