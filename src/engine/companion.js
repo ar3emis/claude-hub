@@ -46,6 +46,7 @@ class Companion extends EventEmitter {
     for (const k of Object.keys(DEFAULTS)) if (k in patch && typeof patch[k] === typeof DEFAULTS[k]) this.cfg[k] = patch[k];
     this.cfg.name = String(this.cfg.name).replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 24) || DEFAULTS.name; this.cfg.speed = Math.min(1.6, Math.max(0.7, +this.cfg.speed || 1));
     if (Array.isArray(patch.pos)) this.cfg.pos = patch.pos.slice(0, 2).map(Number);
+    if (Array.isArray(patch.panel)) this.cfg.panel = patch.panel.slice(0, 4).map(Number);
     try { fs.writeFileSync(FILE + '.tmp', JSON.stringify(this.cfg, null, 1)); fs.renameSync(FILE + '.tmp', FILE); } catch (e) { log('settings not saved: ' + e.message); }
     if (this.cfg.muted !== was.muted) clearTimeout(this.wake);
     if (this.cfg.on !== was.on) { if (this.cfg.on) this.start(); else this.stop(); }
@@ -74,8 +75,21 @@ class Companion extends EventEmitter {
   from(m) {
     if (m.t === 'log') return log(m.line, m.at);
     if (m.t === 'state') { const was = this.at.state + this.at.error; this.at = { state: m.state, error: m.error, learned: m.learned }; if (was !== m.state + m.error) this.ui(); return; }
-    if (m.t === 'note') { this.recent.push(m.row); if (this.recent.length > 60) this.recent.shift(); return; }
+    if (m.t === 'note') return this.row(m.row);
     if (m.t === 'need') return this.brains();
+  }
+  row(r) { this.recent.push(r); if (this.recent.length > 60) this.recent.shift(); this.emit('note', r); }
+  typed(text) { text = String(text || '').trim().slice(0, 4000); if (!text || !this.cfg.on || !this.host) return false; this.tell({ t: 'typed', text }); return true; }
+  // Her chat window: what she was asked to show, as text (markdown) or a picture from a file.
+  show(a) {
+    const text = String(a.text || '').slice(0, 100e3), r = { at: Date.now(), who: 'shown', title: String(a.title || '').slice(0, 120), text };
+    if (a.image) {
+      const f = String(a.image), type = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp', '.bmp': 'bmp' }[path.extname(f).toLowerCase()];
+      if (!type) return { error: 'only png, jpg, gif, webp or bmp pictures can be shown' };
+      try { if (fs.statSync(f).size > 12e6) return { error: 'that picture is over 12 MB: make a smaller copy' }; r.image = `data:image/${type};base64,${fs.readFileSync(f).toString('base64')}`; } catch (e) { return { error: 'the picture could not be read: ' + e.message }; }
+    }
+    if (r.text || r.image) this.row(r);
+    this.emit('panel'); return { ok: true, note: 'It is on the screen now. Do not read it out: say a few words at most.' };
   }
   state() { return !this.cfg.on ? 'off' : this.problem ? 'error' : this.cfg.muted ? 'muted' : this.host ? (this.at.state === 'off' ? 'loading' : this.at.state) : 'loading'; }
   info() { return { cfg: this.cfg, state: this.state(), error: this.problem || this.at.error, learned: this.at.learned, voices: VOICES, installed: !!modelsDir(), recent: this.recent.slice(-30) }; }
@@ -149,6 +163,7 @@ class Companion extends EventEmitter {
     if (!this.cfg.on || key !== this.key) return { error: 'the voice companion is off' };
     const runner = this.runner, S = store.state;
     if (name === 'sleep') { const min = +a.minutes || 0; setTimeout(() => { this.set({ muted: true }); if (min > 0) { this.wake = setTimeout(() => this.set({ muted: false }), Math.min(min, 1440) * 60e3); } }, 3500); return { ok: true, note: 'The microphone goes off in a moment. Say goodbye in two or three words.' }; }
+    if (name === 'show') return this.show(a);
     if (name === 'remember') { const t = String(a.note || '').replace(/\s+/g, ' ').trim().slice(0, 300); if (!t) return { error: 'nothing to remember' }; fs.appendFileSync(NOTES, `- ${t}\n`); return { ok: true }; }
     const row = (s) => ({ id: s.id.slice(0, 8), title: s.title, status: s.status, archived: s.archived || undefined, partOf: s.parentId ? (store.session(s.parentId) || {}).title : undefined });
     if (name === 'hub_find') { const q = String(a.search || '').toLowerCase(); return { chats: S.sessions.filter((s) => q && String(s.title || '').toLowerCase().includes(q)).sort((x, y) => (y.updatedAt || 0) - (x.updatedAt || 0)).slice(0, 15).map(row) }; }

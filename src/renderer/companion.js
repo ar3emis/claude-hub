@@ -77,10 +77,11 @@ comp.on('hush', () => { clearTimeout(guard); for (const s of live) { s.onended =
 // ---------- the orb: click = microphone on or off, drag = move, right click = menu ----------
 document.addEventListener('mousemove', (e) => {
   if (drag) { const dx = e.screenX - drag.x, dy = e.screenY - drag.y; if (drag.moved || Math.hypot(dx, dy) > 5) { drag.moved = true; comp.move(drag.wx + dx, drag.wy + dy); } return; }
-  const h = e.target === orb; if (h !== over) { over = h; comp.over(h); }
+  const h = e.target === orb || (e.target === bub && bub.classList.contains('on')); if (h !== over) { over = h; comp.over(h); }
 });
 orb.addEventListener('mousedown', (e) => { if (e.button === 0) drag = { x: e.screenX, y: e.screenY, wx: window.screenX, wy: window.screenY }; });
 window.addEventListener('mouseup', (e) => { const d = drag; drag = null; if (!d) return; if (d.moved) comp.move(d.wx + e.screenX - d.x, d.wy + e.screenY - d.y, true); else comp.click(); });
 orb.addEventListener('contextmenu', (e) => { e.preventDefault(); comp.menu(); });
 document.addEventListener('mouseleave', () => { if (!drag && over) { over = false; comp.over(false); } });
+bub.addEventListener('click', () => comp.chat()); // what was said, in full, and a box to type in
 comp.hello();

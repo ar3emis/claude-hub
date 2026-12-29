@@ -84,6 +84,7 @@ class Engine {
       if (this.held || this.hearing) { this.news.push(m.text); return; }
       this.log(m.soft ? 'progress from a chat' : 'news from a chat'); return this.say2(m.text);
     }
+    if (m.t === 'typed') return this.typed(m.text);
     if (m.t === 'test') return this.speak(`Oh, hi! I'm ${this.cfg.name}. [chuckle] Just talk to me whenever you like... I'm listening.`, true);
     if (m.t === 'forget') { this.learned = 0; if (this.ear) this.ear.send({ forget: 1 }); }
   }
@@ -148,7 +149,7 @@ class Engine {
       const text = (this.parts + m.text).trim(); this.parts = ''; this.hearing = false; clearTimeout(this.deaf);
       if (this.draft != null && this.draft === text && !this.redo) return this.confirm(text, m);
       const order = this.draft === text && this.redo; this.undraft(); if (order) this.told = 'You were stopped before the tool ran, to be sure the user had finished. They have: carry it out now.';
-      this.flush(); this.hear(text, m); if (order && !/__sleep$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
+      this.flush(); this.hear(text, m); if (order && !/__(sleep|show)$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
     }
   }
 
@@ -196,10 +197,14 @@ class Engine {
     if (HUSH.test(text) && (this.turn || this.playing || this.queue.length || this.more || Date.now() - (this.hushed || 0) < 6000)) { this.hush(); this.more = null; this.t0 = 0; this.interrupt(); this.pending = null; this.thinking = false; this.told = 'The user told you to stop.'; this.log('told to stop'); return this.ui({ you: text }); }
     this.ui({ you: text }); this.ask(text, m); this.muse(m.secs || 0);
   }
+  // Written in her chat window: meant for her, also with the microphone off (she then answers in writing only).
+  typed(text) {
+    if (!this.cfg.on) return; this.hush(); this.forgetTurn(); this.note('you', text); this.ask(text, { typed: true });
+  }
   ask(text, m) {
-    this.t0 = Date.now(); this.acked = false; this.meta = this.about(m); this.sure = m.sim == null || m.sim >= 0.42; clearTimeout(this.acking); this.acking = null;
+    this.t0 = Date.now(); this.acked = false; this.meta = m.typed ? 'typed' : this.about(m); this.sure = !m.typed && (m.sim == null || m.sim >= 0.42); clearTimeout(this.acking); this.acking = null;
     const now = this.turn && !this.acted && this.pending, more = [this.more, now].filter(Boolean).join('\n'); this.more = null; if (now) this.interrupt(); // still only thinking: answer all of it together
-    this.say2(`${this.context(m.front)}${this.told ? `[${this.told}]\n` : ''}The user said: ${text}`, true); this.told = ''; if (more && this.pending) this.pending = `${more}\n${this.pending}`;
+    this.say2(`${this.context(m.front)}${this.told ? `[${this.told}]\n` : ''}${m.typed ? 'The user typed in your chat window (it is for you)' : 'The user said'}: ${text}`, true); this.told = ''; if (more && this.pending) this.pending = `${more}\n${this.pending}`;
   }
   // Her hands are busy and you add something: a word that it was heard.
   muse(secs) {
@@ -240,6 +245,8 @@ HOW YOU SPEAK. Your words are spoken aloud by an expressive voice that follows y
 - You may write [laugh], [chuckle] or [sigh] for a real sound, only where a person really would, at most once in several answers.
 - Numbers as people say them: "about half", "three-ish minutes", not exact figures unless asked.
 Stop when the answer is said: no offers, no "anything else?", no question unless you cannot go on without the answer. No markdown, lists, ids, paths, links or emojis. Never describe your steps. When you use tools, do not announce it: a short "On it" is spoken for you. Work silently, then say the outcome. Say plainly when something failed.
+
+SHOWING. You have your own chat window on the screen. When the user asks to see, show, write down or list something, or the answer is too long or detailed to take in by ear (a list, steps, code, a link, figures, a draft), put it there with mcp__hub__show and say only a few words. Markdown, paths and links are fine inside it. Never open Notepad, a text file or another app just to show something; open one only when the user asks for that app.
 
 SPEED matters most. Use the fewest tool calls that do the job and answer from what you know when you can.
 
@@ -327,7 +334,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   }
   // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.
   ack(tool) {
-    if (!this.t0 || this.acking || this.acked || /__sleep$/.test(tool)) return;
+    if (!this.t0 || this.acking || this.acked || /__(sleep|show)$/.test(tool)) return;
     this.acking = setTimeout(() => { this.acking = null; if (this.t0 && this.turn) this.speak(this.pick(ACKS), true); }, 60);
   }
 

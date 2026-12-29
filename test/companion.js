@@ -93,6 +93,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   cfg({ yields: false }); e.heard({ ev: 'mic', who: ['OBS'] }); assert.strictEqual(e.state(), 'listening'); cfg({ yields: true }); assert.strictEqual(e.state(), 'waiting'); e.others([]); await wait(900);
   cfg({ muted: true }); assert.strictEqual(e.state(), 'muted'); ear.length = 0; e.chunk(Buffer.alloc(4)); assert.strictEqual(ear.length, 0); cfg({ on: false }); assert.strictEqual(e.state(), 'off');
 
+  // typed in her window: it reaches Claude also with the microphone off, and is answered in writing only
+  e.cfg = { on: true, muted: true, name: 'Iris', voice: 'delia', speed: 1 }; e.ear = part(ear); e.mouth = part(mouth); e.pending = null; e.turn = false; n = sent.length; mouth.length = 0; up.length = 0; e.hub({ t: 'typed', text: 'List my chats' });
+  assert.ok(sent.length === n + 1 && /typed in your chat window[^\n]*: List my chats$/.test(sent[n])); init(); block('Here they are.'); done(); assert.strictEqual(texts().length, 0); assert.ok(up.some((m) => m.t === 'note' && m.row.text === 'Here they are.'));
+  assert.ok(/mcp__hub__show/.test(e.prompt()) && /Never open Notepad/.test(e.prompt()));
+
   // ---- a helper that hangs or dies comes back
   const log = [], py = path.join(process.env.CLAUDEHUB_DATA, 'part.js'); fs.writeFileSync(py, 'console.log(JSON.stringify({ready:true}));process.stdin.on("data",()=>{});');
   const spawnless = Object.assign(Object.create(H.Helper.prototype), {}); assert.ok(spawnless.check); const hp = new H.Helper({ python: process.execPath, file: py, env: {}, log: (l) => log.push(l) }); hp.start = ((o) => function () { this.starts = (this.starts || 0) + 1; return o.call(this); })(hp.start);
@@ -137,6 +142,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     srv.closeAllConnections(); await new Promise((x) => srv.close(x)); const late = tool('hub_find', { search: 'a' }, 30000); await wait(1500); await new Promise((x) => srv.listen(port, '127.0.0.1', x)); assert.ok(/hub_find/.test(await late), 'waits for a restart');
     srv.closeAllConnections(); await new Promise((x) => srv.close(x)); assert.ok(/does not answer/.test(await tool('hub_find', { search: 'a' }, 100))); got['aaaaaaaa-1'] = ''; told.length = 0; assert.ok(/kept/.test(await tool('hub_send', order, 100))); // its own clock may deliver it before the next line does
     await Promise.all([c.outbox(), c.outbox()]); await wait(300); assert.strictEqual(got['aaaaaaaa-1'], 'Use the blue one'); assert.strictEqual(fs.readdirSync(box).length, 0); assert.strictEqual(told.filter((x) => /reached its chat/.test(x.text)).length, 1); }
+  // her chat window: what is shown arrives there, and what is typed reaches her as said to her
+  { let opens = 0; const rows = []; c.on('panel', () => opens++); c.on('note', (x) => rows.push(x)); assert.ok((await c.op(c.key, 'show', { title: 'Steps', text: '- one' })).ok); assert.ok(opens === 1 && rows[0].who === 'shown' && c.recent[c.recent.length - 1] === rows[0]);
+    assert.ok((await c.op(c.key, 'show', {})).ok && rows.length === 1, 'just opens'); assert.ok((await c.op(c.key, 'show', { image: 'x.exe' })).error);
+    const png = path.join(process.env.CLAUDEHUB_DATA, 'p.png'); fs.writeFileSync(png, 'x'); await c.op(c.key, 'show', { image: png }); assert.ok(/^data:image\/png;base64,/.test(rows[1].image));
+    told.length = 0; assert.ok(c.typed(' hello ')); assert.deepStrictEqual(told.pop(), { t: 'typed', text: 'hello' });
+    const md = require('../src/renderer/companion-md'); assert.strictEqual(md('<img src=x> **a**'), '<p>&lt;img src=x&gt; <b>a</b></p>'); assert.ok(/<ol><li>x<\/li>/.test(md('1. x'))); assert.ok(/<table>/.test(md('a|b\n-|-\n1|2'))); }
   c.set({ muted: true, name: '<b>Nova</b>' }); assert.strictEqual(c.state(), 'muted'); assert.strictEqual(new c.Companion().cfg.name, 'bNovab'); assert.ok(!fs.readFileSync(path.join(process.env.CLAUDEHUB_DATA, 'companion.json'), 'utf8').includes('shorter'));
   c.set({ on: false }); assert.strictEqual(c.state(), 'off'); assert.deepStrictEqual(told.pop(), { t: 'quit' }); assert.ok((await c.op(c.key, 'hub_find', { search: 'a' })).error);
   console.log('COMPANION OK'); process.exit(0);

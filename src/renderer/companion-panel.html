@@ -1,0 +1,34 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Voice companion chat</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#0e1b20;color:#e9f4f3;font:14px/1.55 "Segoe UI",sans-serif}
+body{display:flex;flex-direction:column;border:1px solid rgb(120 220 210/.28)}
+header{display:flex;align-items:center;gap:9px;padding:9px 10px 9px 14px;border-bottom:1px solid rgb(120 220 210/.16);-webkit-app-region:drag;user-select:none}
+header i{width:11px;height:11px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#c9fff3,#4fd3c4 45%,#13727a)}
+header b{flex:1;font-weight:600}
+button{font:inherit;color:#9fc2c4;background:transparent;border:0;border-radius:7px;cursor:pointer;-webkit-app-region:no-drag}
+button:hover{background:rgb(120 220 210/.14);color:#e9f4f3}
+main{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
+main>*{flex:none}
+.you,.her{max-width:86%;padding:7px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.you{align-self:flex-end;background:#1d4a52;border-radius:14px 14px 4px 14px}
+.her{align-self:flex-start;background:#17292f;border-radius:14px 14px 14px 4px}
+.shown{background:#122329;border:1px solid rgb(120 220 210/.3);border-radius:12px;padding:10px 13px;overflow-wrap:anywhere}
+.shown>.top{display:flex;gap:8px;align-items:center;color:#6be3d4;font-weight:600;margin-bottom:6px}.top span{flex:1}.top button{font-size:12px;padding:1px 8px}
+.shown p,.shown ul,.shown ol,.shown pre,.shown table{margin:0 0 8px}.shown>:last-child,.body>:last-child{margin-bottom:0}
+.shown ul,.shown ol{padding-left:20px}.shown h3,.shown h4{margin:10px 0 5px;font-size:15px}
+.shown pre{background:#08131a;border-radius:8px;padding:9px 11px;overflow-x:auto;font:12.5px/1.5 Consolas,monospace}
+.shown code{font-family:Consolas,monospace;background:#08131a;border-radius:4px;padding:0 4px}.shown pre code{padding:0;background:none}
+.shown table{border-collapse:collapse;display:block;overflow-x:auto}.shown th,.shown td{border:1px solid rgb(120 220 210/.2);padding:3px 9px;text-align:left}
+.shown a{color:#7fd8ff}.shown img{display:block;max-width:100%;border-radius:8px}
+.empty{margin:auto;color:#6f9092;text-align:center}
+form{display:flex;gap:8px;padding:10px;border-top:1px solid rgb(120 220 210/.16)}
+textarea{flex:1;resize:none;font:inherit;color:inherit;background:#08131a;border:1px solid rgb(120 220 210/.22);border-radius:10px;padding:7px 11px;height:38px;outline:none}
+textarea:focus{border-color:#4fd3c4}
+</style></head>
+<body><header><i></i><b id="name"></b><button id="x" title="Close (Esc)">✕</button></header>
+<main id="log"><div class="empty" id="empty">What you say, what she answers and what you ask her to show appears here.</div></main>
+<form id="form"><textarea id="text" placeholder="Type to her, Enter sends" rows="1"></textarea><button type="submit">Send</button></form>
+<script src="companion-md.js"></script><script src="companion-panel.js"></script></body></html>
