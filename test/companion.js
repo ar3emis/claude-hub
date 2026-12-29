@@ -99,6 +99,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   hp.p.kill(); for (let i = 0; i < 100 && !log.length; i++) await wait(50); hp.over = true; assert.ok(log.length && hp.fails === 1, log.join());
   hp.over = false; hp.p = { kill() { log.push('killed'); }, stdin: { writable: true, write() {} } }; hp.ready = true; hp.asked = 0; hp.check(1000); assert.strictEqual(hp.asked, 1000); hp.check(10000); hp.check(30000); assert.strictEqual(log.pop(), 'killed'); hp.over = true;
 
+  // she does things herself: command line, files, the user's own tool servers; no other program's work is reached without the CARE rules
+  const pr = e.prompt(); assert.ok(/DO IT YOURSELF/.test(pr) && /hub_new is the last choice/.test(pr) && /recycle bin/.test(pr));
+  { fs.mkdirSync(path.join(process.env.CLAUDEHUB_DATA, 'companion'), { recursive: true }); const conf = path.join(process.env.CLAUDEHUB_DATA, 'acc'); fs.mkdirSync(conf, { recursive: true }); fs.writeFileSync(path.join(conf, '.claude.json'), JSON.stringify({ mcpServers: { painter: { command: 'x' } } }));
+    const sp = c.spec({ account: { id: 'z', label: 'z', configDir: conf }, model: 'm' }), after = (k) => sp.args[sp.args.indexOf(k) + 1]; assert.ok(/PowerShell/.test(after('--tools')) && /Edit/.test(after('--allowedTools')) && /mcp__painter/.test(after('--allowedTools')));
+    const j = JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8')).mcpServers; assert.ok(j.painter && !j.painter.alwaysLoad && j.hub.alwaysLoad); }
+
   // ---- the Hub's side
   const told = []; let proc = null; const EV = require('events'); c.spawn = () => { proc = Object.assign(new EV(), { postMessage: (m) => told.push(m), kill() {} }); return proc; };
   const got = {}, runner = Object.assign(new EV(), { running: {}, stop: async (id) => { got.stopped = id; }, sendNoWait: async (id, x, o) => { got[id] = x; got.opts = o; return { started: true }; },

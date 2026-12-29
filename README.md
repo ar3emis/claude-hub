@@ -37,7 +37,7 @@ Claude Hub starts and is in the Start menu. Add your accounts with **Accounts > 
 
 Dictation and the voice companion (optional, needs Python 3.10 to 3.13 and about 3.5 GB): `node scripts/hub.js voice`
 
-The voice companion (Settings > Voice companion, off until you switch it on) listens without a wake word, answers aloud in a natural voice (Phonon 31M, six to choose from, on your PC), writes to your chats and can use the mouse and keyboard. Speech is turned into text on your PC; the text of what is said near the microphone goes to Claude while it is on.
+The voice companion (Settings > Voice companion, off until you switch it on) listens without a wake word, answers aloud in a natural voice (Phonon 31M, six to choose from, on your PC), writes to your chats and does things itself: apps you have connected, files, the command line, the web, mouse and keyboard. Speech is turned into text on your PC; the text of what is said near the microphone goes to Claude while it is on.
 
 ## Updates
 
