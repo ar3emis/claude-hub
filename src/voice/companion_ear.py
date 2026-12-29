@@ -190,7 +190,7 @@ class Ear:
             text, wait = self.text[1], silence(self.text[1], self.melody, self.voiced)
             if self.quiet >= wait:
                 self.done(self.before + text)
-            elif not self.drafted and text and (self.melody or 0) > 0.8 and wait <= SURE + MORE:
+            elif not self.drafted and text and wait <= LIKELY + MORE and ((self.melody or 0) > 0.8 or text.rstrip().endswith("?")):
                 self.drafted = True
                 self.out(dict(self.about(self.before + text), ev="draft"))
             elif wait >= OPEN and self.quiet >= NOD and self.voiced - self.nodded >= 3 * RATE:
