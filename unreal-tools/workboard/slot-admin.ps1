@@ -14,7 +14,7 @@ switch ($cmd) {
       $s.dropped = @($s.dropped | Where-Object { (Get-AgeMin $_.at) -lt 1440 })
       if (-not $s.holder -and -not $s.userHold) {
         $n = Get-NextOwner $s
-        if ($n -and $names -contains $n.owner -and (Get-FreeGb) -ge 8) { Set-Holder $s $n.owner $n.project $n.mode }
+        if ($n -and $names -contains $n.owner -and (Test-Room $s)) { Set-Holder $s $n.owner $n.project $n.mode }
       }
       $s
     }
@@ -22,7 +22,11 @@ switch ($cmd) {
     $procs = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" | ForEach-Object {
       $sid = ''; if ($_.CommandLine -match '(?:--resume|--session-id)[ =]"?([0-9a-f-]{36})') { $sid = $Matches[1] }
       @{ pid = [int]$_.ProcessId; sid = $sid } })
-    ConvertTo-Json @{ slot = $slot; ue = @(Get-UeProcs); procs = $procs } -Depth 7 -Compress
+    # Short of memory: the panel names what holds the most, seen or not.
+    $top = @(if ((Get-FreeGb) -lt $SlotRam) { Get-Process | Where-Object { -not $_.HasExited } | Group-Object ProcessName |
+      ForEach-Object { @{ name = $_.Name; gb = [math]::Round(($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1GB, 1) } } |
+      Sort-Object { $_.gb } -Descending | Select-Object -First 4 })
+    ConvertTo-Json @{ slot = $slot; ue = @(Get-UeProcs); procs = $procs; top = $top } -Depth 7 -Compress
   }
   'kick' { 'ok' }
   'release' {

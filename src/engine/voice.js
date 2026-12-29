@@ -298,6 +298,12 @@ class Voice extends EventEmitter {
     this.chunks = []; this.parts = [];
     for (const w of [this.quick, this.careful]) { const old = w.queue; w.queue = []; old.forEach((j) => this.release(j.file)); }
   }
+  // Loaded and unused, the speech models hold several GB. When memory is short and the mic has not been used for a while
+  // they go; the next press of the mic loads them again.
+  spare(freeGb) {
+    const used = Math.max(...[this.quick, this.careful].map((w) => w.lastDone || w.readyAt || 0));
+    if (freeGb < 10 && !this.recording && used && Date.now() - used > 10 * 60e3 && (this.quick.p || this.careful.p)) { log(`unloaded: only ${freeGb.toFixed(1)} GB of RAM free`); this.unload(); }
+  }
   unload() { if (this.recording) return; this.quick.unload(); this.careful.unload(); }
 }
 

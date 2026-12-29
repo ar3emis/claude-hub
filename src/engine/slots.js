@@ -540,7 +540,7 @@ async function stateNow(runner, quick) {
   const managed = new Set([h && h.pid, ...more.map((m) => m.pid)].filter(Boolean));
   const holderProj = h ? normProj(h.project) : null;
   return {
-    items, groups, finished, holdMin: Math.round(hold), userHold: s.userHold || null, boardPaused: !!s.paused, dead: await readDead().then((d) => d && deadText(d)), blocked: blockedText(s, os.freemem() / 2 ** 30, await readDead()),
+    items, groups, finished, holdMin: Math.round(hold), userHold: s.userHold || null, boardPaused: !!s.paused, dead: await readDead().then((d) => d && deadText(d)), blocked: blockedText(s, os.freemem() / 2 ** 30, await readDead(), raw.top),
     unmanaged: ue.filter((u) => !managed.has(u.pid) && normProj(u.project) !== holderProj && !more.some((m) => normProj(m.project) === normProj(u.project))).map((u) => { const w = wdRow(u.pid); return { pid: u.pid, gui: u.gui, project: u.project, projectName: projLabel(u.project, projs), mb: u.mb, wd: w ? { cpuPct: w.cpuPct, why: w.why, ageMin: w.ageMin } : null }; }),
     wdActions: arr(wd.actions).filter((a) => now - new Date(a.at).getTime() < 3 * 3600e3).slice(-3),
     autopilot: { on: autopilotOn(), log: AP.log.slice(-8) },
@@ -558,9 +558,12 @@ async function readWatchdog() {
 // at night too; a mutex keeps it to one run at a time.
 let wdT = null, DEAD_TOLD = 0, BLOCKED_SINCE = 0, BLOCKED_TOLD = false;
 // Unreal is free and projects wait, yet none can start: the queue hands it out only with 8 GB of RAM free.
-function blockedText(slot, freeGb, dead) {
+function blockedText(slot, freeGb, dead, top) {
   if (!slot || slot.holder || slot.userHold || !arr(slot.queue).length || freeGb >= 8) return null;
-  return `Unreal is free but nothing can start: only ${freeGb.toFixed(1)} GB of RAM is free and 8 GB is needed. ${dead ? deadText(dead) : 'Close programs you do not need.'}`;
+  // Under 8 GB but at least 4: the scripts start the next one after a few minutes, so that is not being stuck.
+  if (freeGb >= 4) return null;
+  const big = arr(top).length ? ` Holding the most now: ${arr(top).map((t) => `${t.name} ${t.gb} GB`).join(', ')}.` : '';
+  return `Unreal is free but nothing can start: only ${freeGb.toFixed(1)} GB of RAM is free and at least 4 GB is needed. ${dead ? deadText(dead) : ''}${big}`;
 }
 // Unreal processes that have ended but still hold memory (slot-watchdog.ps1 lists them): nothing can close those.
 async function readDead() {

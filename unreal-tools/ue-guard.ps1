@@ -78,9 +78,9 @@ while ($true) {
     }
     $next = Get-NextOwner $s
     if (-not $next -or $next.owner -ne $owner) { return 'other chats are ahead of you' }
-    if ((Get-FreeGb) -lt 8 -and -not $env:SLOT_DRYRUN) { $d = Read-Json (Join-Path $SlotState 'dead-procs.json')
+    if (-not (Test-Room $s)) { $d = Read-Json (Join-Path $SlotState 'dead-procs.json')
       $note = if ($d.count) { ". $($d.count) ended Unreal process(es) still hold $($d.gb) GB that only a restart of the PC frees: tell the user" }
-      return "only $(Get-FreeGb) GB of RAM is free (8 GB needed)$note" }
+      return "only $(Get-FreeGb) GB of RAM is free ($SlotRam GB, or $SlotRamLow after $SlotPatienceMin min)$note" }
     Set-Holder $s $owner $project $action $lane
     ''
   }

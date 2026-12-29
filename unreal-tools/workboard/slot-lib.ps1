@@ -18,6 +18,12 @@ $SlotRunMaxMin = 90
 # Fair shares (2026-12-29: one project marked Priority had 1666 of 2300 held minutes, taking Unreal back after every
 # other turn). Minutes each project held it are counted over the last hours; who had less goes first.
 $SlotShareHours = 6
+# RAM a project is normally started with; after the slot has stood free for a while, less is enough (Windows pages the
+# rest), as long as it can still promise that much more memory. A free slot and a full queue help nobody.
+$SlotRam = 8
+$SlotRamLow = 4
+$SlotCommitLow = 8
+$SlotPatienceMin = 5
 # Priority jumps the queue only while its project has had less than this; a short job (-Need) while under twice this.
 $SlotShareMin = 60
 $SlotQuickMin = 20
@@ -90,6 +96,14 @@ function Get-UeProcs {
 }
 function Get-Norm($p) { ("$p" -replace '/', '\').ToLower() }
 function Get-FreeGb { [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1) }
+# Is there memory to start one more now?
+function Test-Room($s) {
+  if ($env:SLOT_DRYRUN) { if (-not $env:SLOT_FAKE_RAM) { return $true }; $free, $commit = $env:SLOT_FAKE_RAM -split ',' | ForEach-Object { [double]$_ } }
+  else { $os = Get-CimInstance Win32_OperatingSystem; $free = $os.FreePhysicalMemory / 1MB; $commit = $os.FreeVirtualMemory / 1MB }
+  if ($free -ge $SlotRam) { return $true }
+  $last = @($s.usage | Where-Object { $_ }) | Select-Object -Last 1
+  [bool](-not @(Get-Holders $s).Count -and $free -ge $SlotRamLow -and $commit -ge $SlotCommitLow -and (-not $last -or (Get-AgeMin $last.at) -ge $SlotPatienceMin))
+}
 function Get-Priority {
   $f = Join-Path $SlotState 'slot-priority.json'
   if (Test-Path $f) { try { return Get-Content $f -Raw | ConvertFrom-Json } catch {} }

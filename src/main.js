@@ -1782,6 +1782,7 @@ app.whenReady().then(async () => {
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_PINMEM) { setTimeout(pinMemory, 8000); setInterval(pinMemory, 10 * 60e3); }
   watchLag();
   if (!process.env.CLAUDEHUB_SELFTEST) setTimeout(() => voice.prewarm(), 5000); // speech models load now, not when you press the mic
+  if (!process.env.CLAUDEHUB_SELFTEST) setInterval(() => voice.spare(require('os').freemem() / 2 ** 30), 60e3);
   if (!process.env.CLAUDEHUB_SELFTEST) setTimeout(() => companion.init(runner), 6000); // the voice companion, when it is switched on
   slots.writePrio();
   if (!process.env.CLAUDEHUB_SELFTEST) runner.startAutoContinue();

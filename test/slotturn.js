@@ -58,4 +58,12 @@ const used = (p, min) => ({ project: p, min, at });
 assert.strictEqual(order(waiting, []), 'a,s,b,c', 'priority first, then the short job');
 assert.strictEqual(order(waiting, [used(A, 150), used(B, 40)]), 's,c,b,a', 'who had the most waits longest, priority or not');
 assert.strictEqual(order(waiting, [used(A, 150)], ['c']), 'c,s,b,a', 'what the user dragged up goes first');
+// A free slot waits for 8 GB only for a while, and never starts when there is really no room.
+const room = (ram, usage) => {
+  fs.writeFileSync(file, JSON.stringify({ queue: [], usage }));
+  const x = cp.spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${path.join(T, 'workboard', 'slot-lib.ps1')}'; Test-Room (Read-Slot)`], { env: Object.assign({}, process.env, { SLOT_DRYRUN: '1', SLOT_FAKE_RAM: ram }), encoding: 'utf8', timeout: 120000 });
+  return (x.stdout + x.stderr).trim();
+};
+const freed = (min) => [{ project: A, min: 5, at: new Date(Date.now() - min * 60e3).toISOString() }];
+assert.deepStrictEqual([room('9,20', freed(0)), room('5,20', freed(1)), room('5,20', freed(6)), room('3,20', freed(6)), room('5,5', freed(6))], ['True', 'False', 'True', 'False', 'False']);
 console.log('SLOTTURN OK'); process.exit(0);
