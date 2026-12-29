@@ -1,0 +1,84 @@
+# One queue for everything heavy (2026-12-30): a job starts only when RAM (and VRAM) has room for it and a floor of RAM
+# stays free. Jobs that do not fit wait in line and start one after another. Nothing running is ever stopped.
+$script:JobDir = if ($env:CLAUDEHUB_JOBDIR) { $env:CLAUDEHUB_JOBDIR } else { Join-Path $PSScriptRoot 'jobs' }
+$script:JobFloor = if ($env:CLAUDEHUB_RAM_FLOOR) { [double]$env:CLAUDEHUB_RAM_FLOOR } else { 10.0 }  # GB always left free
+function Get-JobFreeRam {
+  if ($env:CLAUDEHUB_FAKE_FREE_GB) { return [double]$env:CLAUDEHUB_FAKE_FREE_GB }
+  return [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)
+}
+function Get-JobCards {
+  if ($env:CLAUDEHUB_FAKE_GPUS) { return @($env:CLAUDEHUB_FAKE_GPUS | ConvertFrom-Json | ForEach-Object { $_ }) }
+  try {
+    return @(& nvidia-smi --query-gpu=index,memory.free,memory.total --format=csv,noheader,nounits 2>$null | Where-Object { $_ -match ',' } | ForEach-Object {
+      $f = $_ -split ','; [pscustomobject]@{ index = [int]$f[0]; free = [double]$f[1] / 1024; total = [double]$f[2] / 1024 } })
+  } catch { return @() }
+}
+function Get-JobStart([int]$id) { try { $p = Get-Process -Id $id -ErrorAction Stop; if ($p.HasExited) { return '' }; return "$($p.StartTime.Ticks)" } catch { return '' } }
+# What a running job's process tree holds now: only the rest of what it asked for is still to be kept free for it.
+function Get-JobUsedRam([int]$root, $procs) {
+  $sum = 0.0; $todo = @($root); $seen = @{}
+  while ($todo.Count) {
+    $id = $todo[0]; $todo = @($todo | Select-Object -Skip 1)
+    if ($seen[$id]) { continue }; $seen[$id] = $true
+    foreach ($p in $procs) { if ([int]$p.ProcessId -eq $id) { $sum += $p.PrivatePageCount / 1GB }; if ([int]$p.ParentProcessId -eq $id) { $todo += [int]$p.ProcessId } }
+  }
+  return $sum
+}
+# Runs $body with the list of jobs while no one else can change it; what it leaves in $script:Jobs is saved.
+function Invoke-Jobs([scriptblock]$body) {
+  if (-not (Test-Path $script:JobDir)) { New-Item -ItemType Directory -Force $script:JobDir | Out-Null }
+  $lock = $null
+  for ($i = 0; $i -lt 600 -and -not $lock; $i++) { try { $lock = [IO.File]::Open((Join-Path $script:JobDir 'lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch { Start-Sleep -Milliseconds 100 } }
+  if (-not $lock) { throw 'the job list is locked' }
+  try {
+    $file = Join-Path $script:JobDir 'jobs.json'
+    $list = @(); if (Test-Path $file) { try { $list = @((Get-Content -Raw $file | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_ }) } catch {} }
+    $script:Jobs = @($list | Where-Object { (Get-JobStart ([int]$_.pid)) -eq $_.start })  # an ended process gives its room back
+    $r = & $body
+    [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject @($script:Jobs) -Depth 4))
+    return $r
+  } finally { $lock.Close() }
+}
+function New-Job([string]$id, [int]$procId, [double]$ram, [double]$vram, [string]$name) {
+  [pscustomobject]@{ id = $id; pid = $procId; start = (Get-JobStart $procId); ram = $ram; vram = $vram; name = $name; running = $false; card = -1; since = (Get-Date).ToString('s') }
+}
+# '' = it may start now (and is marked running), else why it waits. First come, first served.
+function Test-JobRoom([string]$id) {
+  $me = @($script:Jobs | Where-Object { $_.id -eq $id })[0]
+  $first = @($script:Jobs | Where-Object { -not $_.running })[0]
+  if ($first.id -ne $id) { return "$(@($script:Jobs | Where-Object { -not $_.running }).Count - 1) job(s) in line, '$($first.name)' is next" }
+  $running = @($script:Jobs | Where-Object { $_.running })
+  $procs = @(); if ($running.Count -and -not $env:CLAUDEHUB_FAKE_FREE_GB) { $procs = @(Get-CimInstance Win32_Process) }
+  $kept = 0.0; foreach ($j in $running) { $kept += [math]::Max(0, $j.ram - (Get-JobUsedRam ([int]$j.pid) $procs)) }
+  $room = (Get-JobFreeRam) - $kept - $script:JobFloor
+  if ($me.ram -gt $room) { return ("needs {0} GB of RAM, {1:N1} GB can be used ({2} GB stays free, {3} job(s) running)" -f $me.ram, [math]::Max(0, $room), $script:JobFloor, $running.Count) }
+  if ($me.vram -gt 0) {
+    $cards = @(Get-JobCards)
+    if ($cards.Count) {
+      $best = $null; $most = -1.0
+      foreach ($c in $cards) {
+        # A job that just started has not filled its card yet, so what it asked for is counted for 3 minutes.
+        $new = 0.0; foreach ($j in $running) { if ($j.card -eq $c.index -and ((Get-Date) - [datetime]$j.since).TotalMinutes -lt 3) { $new += $j.vram } }
+        if (($c.free - $new) -gt $most) { $most = $c.free - $new; $best = $c }
+      }
+      if ($me.vram -gt $most) { return ("needs {0} GB of VRAM, the freest card has {1:N1} GB" -f $me.vram, [math]::Max(0, $most)) }
+      $me.card = $best.index
+    }
+  }
+  $me.running = $true; $me.since = (Get-Date).ToString('s')
+  return ''
+}
+# Stands in line until there is room. $true = it may start (call Remove-Job2 when done); $false = not in time.
+function Wait-JobRoom([string]$id, [double]$ram, [double]$vram, [string]$name, [double]$minutes) {
+  $deadline = (Get-Date).AddMinutes($minutes)
+  Invoke-Jobs { $script:Jobs = @($script:Jobs) + @(New-Job $id $PID $ram $vram $name) } | Out-Null
+  while ($true) {
+    $script:JobWhy = Invoke-Jobs { Test-JobRoom $id }
+    if (-not $script:JobWhy) { return $true }
+    if ((Get-Date) -ge $deadline) { Remove-JobEntry $id; return $false }
+    Start-Sleep -Seconds 10
+  }
+}
+function Remove-JobEntry([string]$id) { Invoke-Jobs { $script:Jobs = @($script:Jobs | Where-Object { $_.id -ne $id }) } | Out-Null }
+# The entry now stands for another process (an Unreal that was started once there was room).
+function Move-JobEntry([string]$id, [int]$procId) { Invoke-Jobs { foreach ($j in $script:Jobs) { if ($j.id -eq $id) { $j.pid = $procId; $j.start = (Get-JobStart $procId) } } } | Out-Null }

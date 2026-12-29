@@ -41,7 +41,7 @@ const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your pro
 - Run subagents and long commands in the background (run_in_background) so you can answer the user while they work. A message that arrives while you work is an addition: answer it right away and carry on; never stop or redo running work because of it.
 - Wait inside the turn: run the long step in the foreground (up to 10 minutes per command, repeat as needed) and carry on when it is done.
 - Unreal is shared by many chats, so hold it only while you run it: write the scripts, prepare the files and plan before you call ue-guard, run your Unreal steps back to back, review and document afterwards, then ue-guard.ps1 stop at once so the next chat gets it. When nothing of yours runs in Unreal for a few minutes while others wait, the slot is given to them; call ue-guard.ps1 again and you are first in line. Keep each project lean in memory: after your first run, see ue-guard.ps1 lean <project.uproject> (where the guard has it) and switch off the loaded plugins this job does not use, with: lean <project.uproject> off NameA,NameB (on NameA brings one back). Never switch off a plugin whose assets or code the project or the job uses; it applies to your runs only and changes no project file, and renders and cooks run complete. Stay in the turn until your Unreal steps are finished. An editor that nobody drives is closed.
-- The graphics card is shared too. Start heavy GPU work outside Unreal (Blender renders and bakes, AI generation, GPU video encoding) through: powershell -NoProfile -File ~/.claude/tools/gpu-run.ps1 -Vram <GB it needs> -Wait 9 -- <program> <arguments> (when that script exists). It picks the card with room, uses a second card beside Unreal when there is one, and waits instead of overloading. Separate shots, frame ranges or checks of one project can run side by side with ue-guard.ps1 parallel <project.uproject> <file with one argument line per run>, never runs that save the same assets.
+- RAM and the graphics card are shared, and some RAM must always stay free. Start every heavy job outside Unreal (renders, bakes, AI generation, video encoding, builds, any script that may take 2 GB or more) through the one job queue: powershell -NoProfile -File ~/.claude/tools/job-run.ps1 -Ram <GB it needs> -Vram <GB on the graphics card, or 0> -Wait 9 -- <program> <arguments>. It starts the job when there is room and otherwise waits in line; say the RAM it needs honestly, run parts one after another rather than many processes at once, and on exit 3 call it again. Unreal started by ue-guard is in the same queue. Separate shots, frame ranges or checks of one project can run side by side with ue-guard.ps1 parallel <project.uproject> <file with one argument line per run>, never runs that save the same assets.
 - When ue-guard says BLOCKED (Unreal slot): do the parts that need no Unreal, then end your turn. Claude Hub keeps your place in the queue and wakes you when Unreal is yours. Do not poll for it and do not leave a waiting script or monitor behind.
 - Say how long you need: add -Need <minutes> to ue-guard.ps1 calls (the Unreal time your job still needs, honestly). Jobs of 20 minutes or less go ahead of long ones, and your turn is cut to about what you said. Do long work in short runs, and between turns do the parts that need no Unreal.
 - Prefer one complete result over many restarts: finish and check the current version before starting another one.
@@ -1482,6 +1482,8 @@ class Runner extends EventEmitter {
   }
   // Can this chat run a turn on a real account now? Nothing is woken without quota: on 2026-12-16 the Priority chats
   // were started every 4 minutes all evening while every account was at its limit.
+  // Turns that start by themselves wait while less than the floor of RAM is free; what the user sends always starts.
+  ramRoom() { return path.resolve(store.DIR) !== path.resolve(process.env.APPDATA || require('os').homedir(), 'ClaudeHub') || require('os').freemem() / 2 ** 30 >= (+store.state.settings.ramFloorGb || 10); }
   hasRoom(s) { const r = this.routeFor(s, 'continue'); return !!(r && !r.local && !r.blocked && !r.lowHeadroom); }
   // Why and when an idle chat is continued by itself; null when it is not. Checks that find nothing to do come further
   // and further apart (10, 20, 40, 60 min) and stop after five: 820 of 1058 background checks up to 2026-12-17 did nothing.
@@ -1518,7 +1520,7 @@ class Runner extends EventEmitter {
     for (const { s, why, day } of due) {
       if (started >= 2) break;                                  // not all at once when quota comes back
       if (!s.priority && this.procs.size >= 6) break;
-      if (!this.hasRoom(s)) continue;                           // waits for an account with quota, then goes on at once
+      if (!this.hasRoom(s) || !this.ramRoom()) continue;       // waits for quota and free RAM, then goes on at once
       started++;
       s.autoWakes = [...day, now]; s.autoWoke = true; s.bgPending = false; s.turnEndAt = now; store.save(); // a failed send waits a full interval before the next try
       const prompt = why === 'bg'

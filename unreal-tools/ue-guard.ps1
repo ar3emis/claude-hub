@@ -10,6 +10,7 @@
 # Exit 3 = BLOCKED: another chat has Unreal; your place in the queue is kept.
 . (Join-Path $PSScriptRoot 'workboard\slot-lib.ps1')
 . (Join-Path $PSScriptRoot 'workboard\lean-lib.ps1')
+$jobLib = Join-Path $PSScriptRoot 'job-lib.ps1'; if (Test-Path $jobLib) { . $jobLib }
 $action = "$($args[0])".ToLower()
 $owner = $env:WORKBOARD_OWNER; $wait = 0; $need = 0; $project = ''; $extra = @()
 for ($i = 1; $i -lt $args.Count; $i++) {
@@ -140,13 +141,27 @@ if ($action -eq 'editor') {
   $open = Get-UeProcs | Where-Object { $_.gui -and (Get-Norm $_.project) -eq (Get-Norm $project) } | Select-Object -First 1
   if ($open) { "REUSE: the editor is already open (pid $($open.pid)). You hold the slot."; exit 0 }
   if ($env:SLOT_DRYRUN) { "STARTED GUI editor (dry run) $($line | Select-Object -Skip 1)"; exit 0 }
+  # Unreal starts only when the RAM floor stays free with it (job-lib.ps1); it gives its room back when it ends.
+  $ram = ''
+  if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
+    $ram = "$PID-ue-$(Get-Random)"
+    if (-not (Wait-JobRoom $ram 18 0 "Unreal editor $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
+  }
   $p = Start-Process "$bin\UnrealEditor.exe" -ArgumentList $line -PassThru
+  if ($ram) { Move-JobEntry $ram $p.Id }
   Add-Started $p.Id
   "STARTED GUI editor (pid $($p.Id)). Run ue-guard.ps1 stop when your Unreal work is done."
   exit 0
 }
 if ($env:SLOT_DRYRUN) { "EXIT 0 (dry run) $($line | Select-Object -Skip 1)"; exit 0 }
+# Unreal starts only when the RAM floor stays free with it (job-lib.ps1); it gives its room back when it ends.
+$ram = ''
+if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
+  $ram = "$PID-ue-$(Get-Random)"
+  if (-not (Wait-JobRoom $ram 12 0 "Unreal headless $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
+}
 $p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $line -PassThru -NoNewWindow
+if ($ram) { Move-JobEntry $ram $p.Id }
 $null = $p.Handle
 Add-Started $p.Id
 $peak = 0
