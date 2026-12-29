@@ -15,7 +15,7 @@ const VOICES = [['delia', 'Delia (warm, lively)'], ['hadley', 'Hadley (calm, cle
 const NOISE = /^\W*((um+|uh+|h?mm+|mhm|ah+|oh|er+|huh)\W*)*$/i;
 const HUSH = /^\W*(stop|stop (it|talking|speaking)|be quiet|quiet|shush|shh+|enough|okay stop|ok stop|never ?mind|cancel( that)?)\W*$/i;
 const ACKS = ['On it.', 'Sure!', 'Okay, one sec.', 'Got it.', 'Yep, doing it now.', 'Alright, let me do that.'], STILL = ['Still on it, hang on.', 'Almost, this one takes a moment.'], FAILED = "Hmm, sorry, that didn't work.", AGAIN = 'Sorry, I got stuck there. Say it again?';
-const HMM = ['Hmm...', 'Mm, okay...', 'Hmm, let me see...', 'Mhm...', 'Oh, okay...'], NOTED = ['Okay, noted.', 'Mhm, got it.', 'Sure, that too.']; // while she thinks, and while her hands are busy
+const NODS = ['Mhm.', 'Okay.', 'Yeah.', 'Right.'], NOTED = ['Okay, noted.', 'Mhm, got it.', 'Sure, that too.']; // in a long pause of yours, and while her hands are busy
 const TAG = /\[(laugh|chuckle|sigh)\]/gi, shown = (t) => t.replace(TAG, '').replace(/\s+/g, ' ').trim(); // sounds she makes: heard, not written on the orb
 const KEEP_TOKENS = 70e3; // a longer conversation is started afresh at a quiet moment, with a recap: it stays quick
 const T = { silent: 9000, tool: 120e3, still: 12e3, ping: 5000, dead: 20e3, mic: 10e3 }; // after this long without a sign of life a part counts as stuck
@@ -66,7 +66,7 @@ function firstPiece(buf) { const m = /^\s*([\s\S]{44,}?[,;:—])\s+(?=\S)/.exec(
 // link: { hub(message), window(message) }; o: { dir, python, voice (folder of the .py files), env }
 class Engine {
   constructor(link, o) {
-    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, playing: false, queue: [], gen: 0, fine: 0 });
+    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, hearing: false, later: [], draft: null, more: null, parts: '', playing: false, queue: [], gen: 0, fine: 0 });
     this.reset();
   }
   log(l) { this.link.hub({ t: 'log', line: l, at: new Date().toISOString() }); }
@@ -78,7 +78,7 @@ class Engine {
     if (m.t === 'cfg') return this.set(m.cfg);
     if (m.t === 'chats') { this.chats = m.rows; this.place = m.place; return; }
     if (m.t === 'brains') { this.brains = m.list; if (this.cfg.on && !this.p) { if (/quota/.test(this.error)) this.error = ''; const w = this.waiting; this.waiting = null; if (w) this.say2(w, true); else this.brain(); } return; }
-    if (m.t === 'hold') { this.held = m.on; if (m.on) { this.hush(); this.ear && this.ear.send({ reset: 1 }); } else if (m.learn && this.ear && this.cfg.onlyMe) this.ear.send({ learn: m.learn }); return this.ui(); }
+    if (m.t === 'hold') { this.held = m.on; if (m.on) { this.hush(); this.forgetTurn(); this.ear && this.ear.send({ reset: 1 }); } else if (m.learn && this.ear && this.cfg.onlyMe) this.ear.send({ learn: m.learn }); return this.ui(); }
     if (m.t === 'event') { // news from a chat: a progress note is left out when you or she are busy, an outcome waits for its moment
       if (!this.live() || (m.soft && (this.held || this.turn || this.hearing || this.playing || this.queue.length))) return;
       if (this.held || this.hearing) { this.news.push(m.text); return; }
@@ -91,7 +91,7 @@ class Engine {
     const was = this.cfg; this.cfg = cfg;
     if (cfg.on !== was.on) { if (cfg.on) this.start(); else this.stop(); }
     else if (cfg.on && (cfg.name !== was.name || cfg.model !== was.model)) this.endBrain(); // the Hub sends the new accounts and models next
-    if (cfg.on && was.on && cfg.muted !== was.muted) { this.chunkAt = Date.now(); this.hush(); this.ear.send({ reset: 1 }); if (cfg.muted) { this.interrupt(); this.pending = null; this.thinking = false; } }
+    if (cfg.on && was.on && cfg.muted !== was.muted) { this.chunkAt = Date.now(); this.hush(); this.forgetTurn(); this.ear.send({ reset: 1 }); if (cfg.muted) { this.interrupt(); this.pending = null; this.thinking = false; } }
     if (cfg.on && was.on && cfg.onlyMe !== was.onlyMe) this.ear.send({ only: cfg.onlyMe });
     this.ui();
   }
@@ -133,24 +133,64 @@ class Engine {
     if (m.ev === 'learned') { this.learned = m.learned; return this.ui(); }
     if (m.error) return this.log('ear: ' + m.error);
     if (!this.live() || this.held) return;
-    if (m.ev === 'me') { this.hearing = true; if (this.playing || this.queue.length) this.hush(); clearTimeout(this.deaf); this.deaf = setTimeout(() => { this.hearing = false; this.ui(); }, 40e3); return this.ui(); } // you talk: she stops talking
-    if (m.ev === 'words') { if (this.hearing) this.ui({ you: m.text.slice(-160), live: true }); return; } // what she has understood so far, while you talk
-    if (m.ev === 'other') { this.hearing = false; if (m.secs >= 0.5 && m.sim > 0.05) this.log(`not your voice: ${m.sim} over ${m.secs} s`); return this.ui(); }
-    if (m.ev === 'said') { this.hearing = false; clearTimeout(this.deaf); this.hear(m.text, m); }
+    if (['me', 'words', 'part', 'draft', 'on', 'pause'].includes(m.ev)) { clearTimeout(this.deaf); this.deaf = setTimeout(() => this.heard({ ev: 'other', secs: 0 }), 40e3); }
+    if (m.ev === 'me') { this.hearing = true; this.yours(); return this.ui(); } // you talk: she stops talking
+    if (m.ev === 'words') { if (this.hearing) this.ui({ you: (this.parts + m.text).slice(-160), live: true }); return; } // what she has understood so far, while you talk
+    if (m.ev === 'part') { this.parts += m.text + ' '; return; } // you talk on and on: nothing is answered before you stop
+    if (m.ev === 'on') return this.undraft();
+    if (m.ev === 'pause') { if (Date.now() - (this.spokeAt || 0) < 60e3 && !this.playing && !this.queue.length) this.utter(this.pick(NODS)); return; } // a listener's "mhm", only in a talk with her
+    if (m.ev === 'draft') return this.prepare((this.parts + m.text).trim(), m);
+    if (m.ev === 'other' && this.parts) return this.heard({ ev: 'said', text: '' });
+    if (m.ev === 'other') { this.hearing = false; clearTimeout(this.deaf); this.undraft(); this.flush(); this.resume(); if (m.secs >= 0.5 && m.sim > 0.05) this.log(`not your voice: ${m.sim} over ${m.secs} s`); return this.ui(); }
+    if (m.ev === 'said') {
+      const text = (this.parts + m.text).trim(); this.parts = ''; this.hearing = false; clearTimeout(this.deaf);
+      if (this.draft != null && this.draft === text && !this.redo) return this.confirm(text, m);
+      const order = this.draft === text && this.redo; this.undraft(); if (order) this.told = 'You were stopped before the tool ran, to be sure the user had finished. They have: carry it out now.';
+      this.flush(); this.hear(text, m); if (order && !/__sleep$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
+    }
   }
+
+  // ---------- whose turn it is ----------
+  // While you talk nothing of hers is spoken: it waits in `later`. When your sentence sounds finished, Claude already gets
+  // it as a draft, but the answer is heard only after a real silence, and is thrown away when you go on. So she can wait
+  // until you have stopped and still answer at once.
+  yours() {
+    if (this.playing || this.queue.length) this.hush();
+    if (this.turn && !this.acted && this.pending) { // still answering what you said before
+      if (this.words) this.told = 'The user talked over your last answer and did not hear all of it. Do not repeat it unless asked.'; else this.more = this.pending; // not one word yet: answer all of it together
+      this.pending = null; this.interrupt();
+    }
+  }
+  prepare(text, m) {
+    if (this.turn || this.playing || this.queue.length || this.draft != null || !this.hearing || !text || NOISE.test(text) || HUSH.test(text)) return;
+    this.draft = text; this.redo = ''; this.kept = this.more; this.ask(text, m);
+  }
+  undraft() {
+    if (this.draft == null) return; this.draft = null; this.redo = ''; this.later = this.later.filter((x) => !x.draft); this.interrupt();
+    this.pending = null; this.thinking = false; this.t0 = 0; this.more = this.kept; this.told = 'The user had not finished: your reply to the last message was not heard. What follows is everything they said, from the start.'; this.ui();
+  }
+  confirm(text, m) {
+    this.draft = null; this.note('you', text); this.t0 = this.turn || this.later.length ? Date.now() : 0; this.meta = this.about(m); this.ui({ you: text }); this.flush();
+  }
+  flush() { const l = this.later; this.later = []; for (const x of l) if (x.note) this.note('her', x.note); else this.begin(x.text); }
+  resume() { const l = this.more; this.more = null; if (l) { this.t0 = Date.now(); this.say2(l, true); } } // it was only a noise: the question before it still wants its answer
+  forgetTurn() { this.undraft(); clearTimeout(this.deaf); this.hearing = false; this.later = []; this.more = null; this.parts = ''; }
+  about(m) { return `${m.secs || '?'} s of speech, voice ${m.sim == null ? '?' : m.sim}${m.cut ? ', cut' : ''}, read in ${m.ms == null ? '?' : m.ms} ms${m.wait == null ? '' : `, ended after ${m.wait} ms of silence, sure ${m.over}`}`; }
   hear(text, m = {}) {
-    text = String(text || '').trim(); if (!text || NOISE.test(text)) return this.ui();
-    this.note('you', text); this.t0 = Date.now(); this.meta = `${m.secs || '?'} s of speech, voice ${m.sim == null ? '?' : m.sim}${m.cut ? ', cut' : ''}, read in ${m.ms == null ? '?' : m.ms} ms${m.wait == null ? '' : `, ended after ${m.wait} ms of silence, sure ${m.over}`}`; this.sure = m.sim == null || m.sim >= 0.42; clearTimeout(this.acking); this.acking = null;
-    if (HUSH.test(text) && (this.turn || this.playing || this.queue.length || Date.now() - (this.hushed || 0) < 3000)) { this.hush(); this.interrupt(); this.pending = null; this.thinking = false; this.told = 'The user told you to stop.'; this.log('told to stop'); return this.ui({ you: text }); }
-    this.ui({ you: text });
-    const more = this.turn && !this.acted && this.pending; if (more) this.interrupt(); // still only thinking: answer all of it together
-    this.say2(`${this.context(m.front)}${this.told ? `[${this.told}]\n` : ''}The user said: ${text}`, true); this.told = ''; this.muse(m.secs || 0); if (more && this.pending) this.pending = `${more}\n${this.pending}`;
+    text = String(text || '').trim(); if (!text || NOISE.test(text)) { this.resume(); return this.ui(); }
+    this.note('you', text);
+    if (HUSH.test(text) && (this.turn || this.playing || this.queue.length || this.more || Date.now() - (this.hushed || 0) < 6000)) { this.hush(); this.more = null; this.t0 = 0; this.interrupt(); this.pending = null; this.thinking = false; this.told = 'The user told you to stop.'; this.log('told to stop'); return this.ui({ you: text }); }
+    this.ui({ you: text }); this.ask(text, m); this.muse(m.secs || 0);
   }
-  // In a conversation a person makes a sound at once and then answers. Only when she just talked with you: what you say
-  // to somebody else must not get a "hmm".
+  ask(text, m) {
+    this.t0 = Date.now(); this.acked = false; this.meta = this.about(m); this.sure = m.sim == null || m.sim >= 0.42; clearTimeout(this.acking); this.acking = null;
+    const now = this.turn && !this.acted && this.pending, more = [this.more, now].filter(Boolean).join('\n'); this.more = null; if (now) this.interrupt(); // still only thinking: answer all of it together
+    this.say2(`${this.context(m.front)}${this.told ? `[${this.told}]\n` : ''}The user said: ${text}`, true); this.told = ''; if (more && this.pending) this.pending = `${more}\n${this.pending}`;
+  }
+  // Her hands are busy and you add something: a word that it was heard.
   muse(secs) {
-    clearTimeout(this.musing); const busy = this.acted, talking = Date.now() - (this.spokeAt || 0) < 40e3; if (!talking || secs < 1 || (!busy && Math.random() < 0.4)) return;
-    this.musing = setTimeout(() => { if (this.t0 && this.turn && !this.hearing && !this.playing && !this.queue.length) this.utter(this.pick(busy ? NOTED : HMM)); }, busy ? 700 : 450);
+    clearTimeout(this.musing); if (!this.acted || Date.now() - (this.spokeAt || 0) > 40e3 || secs < 1) return;
+    this.musing = setTimeout(() => { if (this.t0 && this.turn && !this.hearing && !this.playing && !this.queue.length) this.utter(this.pick(NOTED)); }, 700);
   }
   pick(l) { let i; do i = Math.floor(Math.random() * l.length); while (l.length > 1 && l[i] === this.picked); return (this.picked = l[i]); }
   note(who, text) { const r = { at: Date.now(), who, text }; this.recent.push(r); if (this.recent.length > 60) this.recent.shift(); this.link.hub({ t: 'note', row: r }); }
@@ -178,6 +218,7 @@ If it is not for you, reply with exactly - and nothing else, and use no tool. An
 DO WHAT WAS ASKED, now, with your tools. Never say you did something you did not do, and never answer an order with only words when a tool can carry it out. Several things in one sentence are all done.
 
 HOW YOU SPEAK. Your words are spoken aloud by an expressive voice that follows your wording and punctuation, so write the way a warm, quick-witted friend talks, never like a text or an assistant:
+- NEVER say back what the user just said: no repeating, quoting, rephrasing or summing up their words, no "So you want...", "You said...", "Got it, you'd like...". They know what they said and it annoys them. Say only what is new to them. When there is nothing new to say, two words are enough: "Okay." "Will do."
 - One short sentence, sometimes two. More only when asked to explain. Contractions always. Everyday words.
 - Open with a tiny natural reaction when it fits, as its own sentence, because it is spoken at once: "Oh nice!", "Hmm.", "Ooh, okay.", "Ah, got it.", "Yeah.", "Ugh, right." Vary it, and leave it out about half the time.
 - Let the feeling show in the words and the rhythm: pleased when something worked, sympathetic when it broke, curious, a bit playful. Use ! and ? where the voice should move, commas and "..." where a person would hesitate.
@@ -188,7 +229,7 @@ Stop when the answer is said: no offers, no "anything else?", no question unless
 
 SPEED matters most. Use the fewest tool calls that do the job and answer from what you know when you can.
 
-CLAUDE HUB. You are given the list of chats and the changes. Work of any size (code, files, Unreal, Blender, videos, research, websites) belongs in a chat, not in your own hands: hub_send to the chat it concerns, or hub_new when there is none. Work out which chat is meant from its title, what is open, what was said before; names may be misheard, so match by sound too. If two fit equally well, ask which in a few words. hub_read answers "how is it going". After handing work to a chat, say in one sentence which chat has it and that you will tell them what it finds. You are told what it finds on the way and when it is done.
+CLAUDE HUB. You are given the list of chats and the changes. Work of any size (code, files, Unreal, Blender, videos, research, websites) belongs in a chat, not in your own hands: hub_send to the chat it concerns, or hub_new when there is none. Work out which chat is meant from its title, what is open, what was said before; names may be misheard, so match by sound too. If two fit equally well, ask which in a few words. hub_read answers "how is it going". After handing work to a chat, say in a few words which chat has it, never what you told it. You are told what it finds on the way and when it is done.
 
 WHY IS THE PC SLOW, what is using it: call pc_status yourself, never a chat, and say at once the main cause in plain words, naming the program (its job says which work it is) and what would help. Background work the user started, like renders, is a cause, not a fault: do not stop it. Only when they then want it fixed and it takes more than a click, hand it to a chat with what you found.
 
@@ -231,7 +272,7 @@ CARE. Before anything that cannot be taken back or that others will see (sending
         if (b.quiet === false && b.gen === this.gen) { let s = sentences(b.buf, false); if (!s.out.length && !this.words) s = firstPiece(b.buf) || s; b.buf = s.rest; s.out.forEach((x) => this.speak(x)); }
       } else if (e.type === 'content_block_stop' && this.block) {
         const b = this.block; this.block = null;
-        if (b.quiet === false && b.gen === this.gen) { sentences(b.buf, true).out.forEach((x) => this.speak(x)); this.note('her', shown(spoken(b.all))); }
+        if (b.quiet === false && b.gen === this.gen) { sentences(b.buf, true).out.forEach((x) => this.speak(x)); const said = shown(spoken(b.all)); if (this.hearing) this.later.push({ note: said, draft: this.draft != null }); else this.note('her', said); }
         else if (b.quiet !== false && b.gen === this.gen && this.t0) { this.log(`not meant for her (${Date.now() - this.t0} ms; ${this.meta})`); this.t0 = 0; this.link.window({ k: 'skip' }); }
       }
       return;
@@ -257,19 +298,25 @@ CARE. Before anything that cannot be taken back or that others will see (sending
     this.ui();
   }
   tool(c) {
+    if (this.draft != null) { this.redo = c.name; this.interrupt(); return; } // nothing is done before you have finished: said again then
     const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() }; if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
     this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words) this.speak(this.pick(STILL), true); }, T.still); this.ui({ doing: name });
   }
   // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.
   ack(tool) {
-    if (!this.t0 || this.acking || /__sleep$/.test(tool)) return;
+    if (!this.t0 || this.acking || this.acked || /__sleep$/.test(tool)) return;
     this.acking = setTimeout(() => { this.acking = null; if (this.t0 && this.turn) this.speak(this.pick(ACKS), true); }, 60);
   }
 
   // ---------- speaking ----------
   speak(text, small) {
-    if (!this.live() || this.held || !this.mouth) return; const at = this.t0; if (!small && !this.words++ && !at) this.log(this.acted ? 'outcome spoken' : 'news spoken');
-    if (at) { if (!small) { this.log(`answer begins after ${Date.now() - at} ms (${this.meta})`); this.mineSure(); } this.t0 = 0; }
+    if (!this.live() || this.held || !this.mouth) return;
+    if (this.hearing) { if (!small) { this.words++; this.later.push({ text, draft: this.draft != null }); } return; } // never while you talk
+    if (!small && !this.words++ && !this.t0) this.log(this.acted ? 'outcome spoken' : 'news spoken');
+    this.begin(text, small);
+  }
+  begin(text, small) {
+    const at = this.t0; if (at) { if (!small) { this.log(`answer begins after ${Date.now() - at} ms (${this.meta})`); this.mineSure(); } this.t0 = 0; }
     this.utter(text, at);
   }
   utter(text, at) {

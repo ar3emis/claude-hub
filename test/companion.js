@@ -43,8 +43,27 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   tool('mcp__windows-mcp__App'); said('And make it bigger'); assert.strictEqual(ctl.length, 1, 'work is not cut off'); block('Opened.'); done(); init(); block('Bigger.'); done(); assert.deepStrictEqual(texts().slice(-2), ['Opened.', 'Bigger.']);
   // while you talk, what she understood so far shows; her laugh is heard and not written; she makes a sound while thinking only when you two are talking
   e.hearing = true; win.length = 0; e.heard({ ev: 'words', text: 'Open the' }); assert.ok(win[0].live && win[0].you === 'Open the'); e.hearing = false; e.speak('[laugh] That was fun!'); e.voiced({ id: mouth.pop().id, pcm: 'AAAA', rate: 24000 }); assert.strictEqual(win.pop().her, 'That was fun!'); e.hush(); mouth.length = 0;
-  const rnd = Math.random; Math.random = () => 0.9; e.spokeAt = Date.now(); said('Do you like it?'); await wait(520); assert.ok(/^(Hmm|Mm|Mhm|Oh)/.test(texts()[0] || ''), 'a sound at once'); assert.ok(e.t0, 'the answer is still to come'); init(); block('I do.'); done(); assert.ok(ear.some((m) => m.adapt), 'learns your voice from an order');
-  texts(); e.queue = []; e.spokeAt = Date.now() - 60e3; said('Nice weather outside'); await wait(520); assert.strictEqual(texts().length, 0, 'silent when you were not talking with her'); init(); block('-'); done(); Math.random = rnd;
+  said('Do you like it?'); await wait(520); assert.strictEqual(texts().length, 0, 'no filler sounds'); assert.ok(e.t0); init(); block('I do.'); done(); assert.ok(ear.some((m) => m.adapt), 'learns your voice from an order'); texts(); e.hush(); mouth.length = 0; e.hushed = 0;
+
+  // ---- whose turn it is: a sentence that sounds finished is prepared, and heard only when you have really stopped
+  const hears = (x, text) => e.heard({ ev: x, text, secs: 2, sim: 0.6, front: 'Editor', ms: 60 }); let k = sent.length, i0 = ctl.length;
+  hears('me'); hears('draft', 'What time is it?'); assert.strictEqual(sent.length, k + 1); init(); block('Half past two.'); done(); assert.strictEqual(texts().length, 0, 'silent while you may go on');
+  hears('said', 'What time is it?'); assert.strictEqual(sent.length, k + 1, 'asked once'); assert.deepStrictEqual(texts(), ['Half past two.']); e.queue = [];
+  // you go on: that answer is never heard, and Claude gets the whole of it, told that it is one
+  hears('me'); hears('draft', 'I finished it.'); init(); block('Oh nice!'); hears('on'); assert.strictEqual(ctl.length, i0 + 1); cut(); assert.strictEqual(texts().length, 0);
+  hears('draft', 'I finished it. Now open the next one.'); assert.ok(/had not finished[\s\S]*The user said: I finished it\. Now open the next one\.$/.test(sent[sent.length - 1])); assert.ok(!/I finished it\.\n/.test(e.pending), 'not twice');
+  // an order: no tool runs before you have stopped, then a word at once and it is done
+  init(); tool('mcp__windows-mcp__App'); assert.ok(!e.acted); assert.strictEqual(ctl.length, i0 + 2); cut(); k = sent.length; hears('said', 'I finished it. Now open the next one.'); assert.strictEqual(sent.length, k + 1); assert.strictEqual(texts().length, 1, 'acknowledged'); init(); tool('mcp__windows-mcp__App'); assert.ok(e.acted); await wait(120); assert.strictEqual(texts().length, 0, 'only once');
+  // you talk while she works: the outcome waits until you have finished
+  e.queue = []; hears('me'); block('It is open.'); done(); assert.strictEqual(texts().length, 0); hears('other'); assert.deepStrictEqual(texts(), ['It is open.']); e.queue = [];
+  // you go on while she still thinks about the first part: one answer to both. Only a noise: the question stands
+  said('Where is the report'); init(); hears('me'); cut(); hears('said', 'the one from Monday'); assert.ok(/Where is the report[\s\S]*the one from Monday/.test(e.pending)); init(); hears('me'); cut(); k = sent.length; hears('said', 'Hmm.'); assert.strictEqual(sent.length, k + 1); assert.ok(/from Monday/.test(sent[k])); init(); block('On your desk.'); done(); assert.deepStrictEqual(texts(), ['On your desk.']); e.queue = [];
+  // you talk on and on: nothing is sent before the end, then all of it
+  k = sent.length; hears('me'); hears('part', 'First part.'); hears('part', 'Second part.'); assert.strictEqual(sent.length, k); hears('said', 'The end.'); assert.strictEqual(sent.length, k + 1); assert.ok(sent[k].endsWith('The user said: First part. Second part. The end.')); init(); block('Okay.'); done(); texts(); e.queue = [];
+  // a long stop in the middle of a thought: a short "mhm", only in a talk with her
+  hears('me'); hears('pause'); assert.ok(/^(Mhm|Okay|Yeah|Right)\.$/.test(texts()[0])); e.queue = []; e.spokeAt = 0; hears('pause'); assert.strictEqual(texts().length, 0); hears('other');
+  // dictation or the switch in the middle of a sentence: nothing of it comes later
+  hears('me'); hears('draft', 'Tell me a joke.'); init(); block('Why not.'); e.hub({ t: 'hold', on: true }); e.hub({ t: 'hold', on: false }); done(); assert.ok(!e.hearing && e.draft == null && !e.later.length); assert.strictEqual(texts().length, 0); e.told = ''; e.hushed = 0; ctl.length = 1;
   // you talk: she stops talking, and what was still coming is dropped
   e.speak('Long story'); const m1 = mouth.filter((m) => m.text).pop(); e.voiced({ id: m1.id, pcm: 'AAAA', rate: 24000 }); let h = hushes; e.heard({ ev: 'me', sim: 0.5 }); assert.strictEqual(hushes, h + 1); assert.strictEqual(e.state(), 'hearing');
   said('Tell me more'); init(); n = sent.length; said('Stop.'); assert.strictEqual(sent.length, n, 'stop needs no answer'); assert.strictEqual(ctl.length, 2); cut(); assert.strictEqual(e.state(), 'listening');

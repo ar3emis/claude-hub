@@ -2,6 +2,8 @@
 # down and says when a sentence is over. All in this one process: no sound leaves it, only the finished text.
 # Nothing is written to disk here except the voice profile (a list of numbers, not a recording).
 # stdin, one JSON per line: {"pcm": base64 16 kHz int16} {"only": bool} {"reset": 1} {"learn": wav path} {"forget": 1} {"adapt": 1} {"ping": n}
+# A finished-sounding sentence is handed over early as a "draft" (the answer is prepared, unheard); "on" takes it back when
+# you go on; "said" comes only after a real silence. "pause": a longer stop in the middle of a thought. "part": you talk on and on.
 # stdout: {"ready"} {"ev": "me", "sim"} {"ev": "words", "text"} (so far, while you talk) {"ev": "said", "text", "secs", "sim", "front", "ms"} {"ev": "other", "sim", "secs"} {"pong"}
 #
 # A room is not quiet: a video, music with singing or a call can go on for minutes. So the voice is judged on the last
@@ -29,24 +31,32 @@ STEP = int(0.4 * RATE)  # ...this often
 KEEP = int(2.4 * RATE)  # kept while it is not (yet) the owner: the beginning of a sentence is in here
 FULL = 25 * RATE  # a sentence this long is handed over as it is
 READ = int(0.16 * RATE)  # silence after which the text is read, before it is known whether the sentence is over
-ENDS, OPEN, PLAIN = int(0.45 * RATE), int(1.1 * RATE), int(0.6 * RATE)  # silence that ends "…done." / "…and" / anything else
-SURE, LIKELY, THINKING = int(0.24 * RATE), int(0.42 * RATE), int(1.3 * RATE)  # the same when the voice itself tells (turn_end.py)
+DROP = int(0.6 * RATE)  # silence that ends somebody else's speech
+ENDS, OPEN, PLAIN = int(1.2 * RATE), int(2.2 * RATE), int(1.5 * RATE)  # silence that ends "…done." / "…and" / anything else
+# The same when the voice itself tells (turn_end.py). It is sure at the end of nearly every sentence, also when the next one
+# follows: 0.24 s here cut the user off all the time (2026-12-29).
+SURE, LIKELY, THINKING = int(1.0 * RATE), int(1.5 * RATE), int(3.0 * RATE)
+MORE = int(0.4 * RATE)  # longer still in a long story: more sentences usually follow
+NOD = int(1.3 * RATE)  # a stop in the middle of a thought after which a listener would say "mhm"
 LIVE = int(0.7 * RATE)  # while you talk, what was said so far is read this often
 LONG = 8 * RATE  # a stop after this much: what was read stays as it is, only the rest is read again
-DANGLING = re.compile(r"\b(and|or|but|so|because|then|the|a|an|to|of|in|on|for|with|from|that|which|if|when|my|your|is|are|was|like|um+|uh+|i|we|you|it's|can you|please)\W*$", re.I)
+DANGLING = re.compile(r"\b(and|or|but|so|because|then|the|a|an|to|of|in|on|for|with|from|that|which|if|when|my|your|is|are|was|like|um+|uh+|i|we|you|it's|can you)\W*$", re.I)
 
 
 def needs(secs):  # how alike the voice has to be: the owner scores 0.31-0.74, another voice about 0
     return 0.2 if secs < 1 else 0.24 if secs < 2 else 0.28
 
 
-def silence(text, done=None):
+def silence(text, done=None, voiced=0):
     """How long to wait before the sentence counts as finished. done: 0..1 from the melody of the voice."""
+    more = MORE if voiced > 6 * RATE else 0
+    if re.search(r"\?\W*$", text):  # a question wants its answer, whatever the melody
+        return (SURE if (done or 0) > 0.8 else LIKELY) + more
     if done is not None:
         if DANGLING.search(text):
             return THINKING if done < 0.5 else OPEN
-        return SURE if done > 0.8 else LIKELY if done > 0.5 else OPEN if done > 0.12 else THINKING
-    return OPEN if DANGLING.search(text) else ENDS if re.search(r"[.?!]\W*$", text) else PLAIN
+        return SURE + more if done > 0.8 else LIKELY + more if done > 0.5 else OPEN if done > 0.12 else THINKING
+    return OPEN if DANGLING.search(text) else (ENDS if re.search(r"[.?!]\W*$", text) else PLAIN) + more
 
 
 class Ear:
@@ -67,6 +77,7 @@ class Ear:
         self.gen += 1
         self.text, self.asked, self.ms, self.melody = None, False, None, None
         self.base, self.before, self.shown, self.reading = 0, "", 0, False
+        self.drafted, self.nodded = False, 0
 
     def reset(self):
         self.rest = np.zeros(0, np.float32)
@@ -139,6 +150,9 @@ class Ear:
                 self.on = True
             return
         if speech:
+            if self.drafted:
+                self.drafted = False
+                self.out({"ev": "on"})
             if self.quiet >= READ:  # going on after a short stop: read again later
                 if self.text is not None and self.text[1] and self.len - self.base >= LONG:
                     self.before, self.base = self.before + self.text[1] + " ", self.len - int(0.1 * RATE)
@@ -161,7 +175,7 @@ class Ear:
                 self.trim(KEEP)
             elif self.len > 12 * RATE:
                 self.bg = True
-            if self.quiet > PLAIN:
+            if self.quiet > DROP:
                 self.drop()
             return
         if self.len >= FULL:
@@ -172,8 +186,16 @@ class Ear:
             self.read(self.buf[self.base:])
         if self.quiet < READ:
             self.asked = False
-        elif self.text is not None and self.quiet >= silence(self.text[1], self.melody):
-            self.done(self.before + self.text[1])
+        elif self.text is not None:
+            text, wait = self.text[1], silence(self.text[1], self.melody, self.voiced)
+            if self.quiet >= wait:
+                self.done(self.before + text)
+            elif not self.drafted and text and (self.melody or 0) > 0.8 and wait <= SURE + MORE:
+                self.drafted = True
+                self.out(dict(self.about(self.before + text), ev="draft"))
+            elif wait >= OPEN and self.quiet >= NOD and self.voiced - self.nodded >= 3 * RATE:
+                self.nodded = self.voiced
+                self.out({"ev": "pause"})
         elif self.quiet >= 8 * RATE:  # no text after so long: it is lost, but listening goes on
             self.drop()
 
@@ -217,22 +239,25 @@ class Ear:
         self.on, self.bg = True, not full
         if full:
             self.mine, self.asked = True, False
-        job = (x, sim, secs, before)
+        job = (x, sim, secs, before, full)
         if self.direct:
             self.cut(*job)
         else:
             threading.Thread(target=self.cut, args=job, daemon=True).start()
 
-    def cut(self, x, sim, secs, before=""):
+    def cut(self, x, sim, secs, before="", full=False):
         try:
             text = before + self.write(x)
         except Exception as e:  # noqa: BLE001
             return self.out({"error": repr(e)})
-        self.out({"ev": "said", "text": text, "secs": round(secs, 2), "sim": sim, "front": self.front(), "cut": True})
+        self.out({"ev": "part" if full else "said", "text": text, "secs": round(secs, 2), "sim": sim, "front": self.front(), "cut": True})
 
     def done(self, text):
-        self.out({"ev": "said", "text": text, "secs": round(self.voiced / RATE, 2), "sim": self.last, "front": self.front(), "ms": self.ms, "wait": round(self.quiet / 16), "over": None if self.melody is None else round(self.melody, 2)})
+        self.out(self.about(text))
         self.fresh()
+
+    def about(self, text):
+        return {"ev": "said", "text": text, "secs": round(self.voiced / RATE, 2), "sim": self.last, "front": self.front(), "ms": self.ms, "wait": round(self.quiet / 16), "over": None if self.melody is None else round(self.melody, 2)}
 
     def drop(self):
         self.out({"ev": "other", "secs": round(self.voiced / RATE, 2), "sim": self.last})
