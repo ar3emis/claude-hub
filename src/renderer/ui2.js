@@ -691,6 +691,7 @@ function settingsRender() {
       ${row('Voice', '', '<span class="set-zoom"><select data-set="voice" data-w="cmp" id="setCompVoice"></select><button class="btn" id="setCompTest">Hear it</button></span>')}
       ${row('Speaking speed', '', sel('speed', '1', [['0.9', 'Slow'], ['1', 'Natural'], ['1.1', 'Brisk'], ['1.25', 'Fast']], 'cmp'))}
       ${row('Model', 'Sonnet judges best what is meant for it. Haiku answers a little sooner but reacts to things you did not say to it.', sel('model', 'sonnet', [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']], 'cmp'))}
+      ${row('Wait for other apps', 'Hears and says nothing while another program uses the microphone: ChatGPT, a call, a recorder.', chk('yields', true, 'cmp'))}
       ${row('Only my voice', 'Other people, videos and calls are ignored. <span id="setCompMe"></span>', `<span class="set-zoom">${chk('onlyMe', true, 'cmp')}<button class="btn ghost" id="setCompForget">Forget my voice</button></span>`)}
       ${row('Shortcut for microphone on and off', 'Works in every app, for example Ctrl+Alt+V. Clicking the orb does the same.', '<input data-set="hotkey" data-w="cmp" maxlength="40" style="width:140px">')}
       ${row('Last things heard', 'Kept in memory only, gone when the Hub restarts.<div class="set-st" id="setCompLog" style="white-space:pre-wrap"></div>', '')}
@@ -901,7 +902,7 @@ $('input').addEventListener('keydown', (e) => {
 }, true);
 
 // ---------- voice companion: top bar button and its settings ----------
-const COMP = { off: 'off', loading: 'starting', listening: 'listening', hearing: 'hearing you', thinking: 'thinking', speaking: 'speaking', muted: 'not listening', dictating: 'waiting while you dictate', error: 'needs attention' };
+const COMP = { off: 'off', loading: 'starting', listening: 'listening', hearing: 'hearing you', thinking: 'thinking', speaking: 'speaking', muted: 'not listening', dictating: 'waiting while you dictate', waiting: 'waiting while another app has the microphone', error: 'needs attention' };
 function compShow(m) {
   const b = $('btnComp'); if (!b || !m) return;
   b.hidden = REMOTE || m.state === 'off'; $('compName').textContent = m.name; b.classList.toggle('on', !['off', 'muted', 'error'].includes(m.state)); U.comp = m;

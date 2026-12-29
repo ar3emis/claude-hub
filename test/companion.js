@@ -85,7 +85,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   n = sent.length; e.played(); e.queue = []; e.hearing = true; e.hub({ t: 'event', soft: true, text: '[event] half' }); e.hub({ t: 'event', text: '[event] all done' }); assert.strictEqual(sent.length, n); e.hearing = false; e.checked = 0; e.check(); assert.strictEqual(sent.length, n + 1); assert.ok(/all done/.test(sent[n])); init(); block('It is done.'); done(); assert.deepStrictEqual(texts(), ['It is done.']); e.queue = [];
   // dictation comes first; microphone off
   e.hub({ t: 'hold', on: true }); assert.strictEqual(e.state(), 'dictating'); ear.length = 0; n = sent.length; e.chunk(Buffer.alloc(4)); said('x y'); assert.strictEqual(ear.length, 0); assert.strictEqual(sent.length, n); e.speak('x'); assert.strictEqual(texts().length, 0);
-  e.hub({ t: 'hold', on: false, learn: 'my.wav' }); assert.deepStrictEqual(ear.pop(), { learn: 'my.wav' }); assert.strictEqual(e.state(), 'listening');
+  e.hub({ t: 'hold', on: false, learn: 'my.wav' }); assert.deepStrictEqual(ear.pop(), { learn: 'my.wav' }); assert.deepStrictEqual(texts(), ['x'], 'told afterwards'); e.queue = []; assert.strictEqual(e.state(), 'listening');
+  // another program has the microphone: what you say to it is not hers, also when it began in the middle of a sentence
+  e.heard({ ev: 'me', sim: 0.6 }); e.heard({ ev: 'draft', text: 'What is the plan?', secs: 2, sim: 0.6 }); init(); block('Lunch.'); e.heard({ ev: 'mic', who: ['ChatGPT'] }); done(); assert.strictEqual(e.state(), 'waiting'); assert.strictEqual(win.filter((m) => m.k === 'ui').pop().who, 'ChatGPT');
+  ear.length = 0; n = sent.length; e.chunk(Buffer.alloc(4)); said('Write me a poem'); e.heard({ ev: 'pause' }); assert.ok(!ear.length && sent.length === n && !texts().length); e.hub({ t: 'hold', on: true }); e.hub({ t: 'hold', on: false }); assert.strictEqual(e.state(), 'waiting', 'dictation in between changes nothing');
+  e.heard({ ev: 'mic', who: [] }); e.heard({ ev: 'mic', who: ['ChatGPT'] }); await wait(900); assert.strictEqual(e.state(), 'waiting', 'opened again at once'); e.heard({ ev: 'mic', who: [] }); await wait(900); assert.strictEqual(e.state(), 'listening'); assert.strictEqual(texts().length, 0);
+  cfg({ yields: false }); e.heard({ ev: 'mic', who: ['OBS'] }); assert.strictEqual(e.state(), 'listening'); cfg({ yields: true }); assert.strictEqual(e.state(), 'waiting'); e.others([]); await wait(900);
   cfg({ muted: true }); assert.strictEqual(e.state(), 'muted'); ear.length = 0; e.chunk(Buffer.alloc(4)); assert.strictEqual(ear.length, 0); cfg({ on: false }); assert.strictEqual(e.state(), 'off');
 
   // ---- a helper that hangs or dies comes back

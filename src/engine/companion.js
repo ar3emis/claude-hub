@@ -11,7 +11,7 @@ const FILE = path.join(store.DIR, 'companion.json'), NOTES = path.join(store.DIR
 const WATCH = path.join(store.DIR, 'companion-watch.json'); // chats she wrote to and has not reported on yet; survives a restart
 const LOG = path.join(store.DIR, 'companion.log');
 const unpacked = (...p) => path.join(__dirname, '..', ...p).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'delia', speed: 1, model: 'sonnet', onlyMe: true, hotkey: 'Ctrl+Alt+V' };
+const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'delia', speed: 1, model: 'sonnet', onlyMe: true, yields: true, hotkey: 'Ctrl+Alt+V' };
 const log = (l, at) => { try { if (fs.existsSync(LOG) && fs.statSync(LOG).size > 1e6) fs.renameSync(LOG, LOG + '.old'); fs.appendFileSync(LOG, `${at || new Date().toISOString()} ${l}\n`); } catch {} };
 const speech = () => [process.env.HUB_MODELS_DIR, process.resourcesPath ? path.join(process.resourcesPath, '..', '..', 'speech-models') : '', path.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude-hub', 'speech-models')].filter(Boolean);
 const having = (dir, files) => speech().map((d) => path.join(d, dir)).find((d) => files.every((n) => fs.existsSync(path.join(d, n)))) || '';
@@ -59,7 +59,7 @@ class Companion extends EventEmitter {
     this.problem = !dir || !ears || !python ? 'The voice models are missing. Run "node scripts/hub.js voice" in the source folder, then switch it on again.' : '';
     if (this.problem) { this.emit('cfg', this.cfg); return this.ui(); }
     fs.mkdirSync(path.join(store.DIR, 'companion'), { recursive: true });
-    const o = { dir: store.DIR, python, voice: unpacked('voice'), sample: path.join(store.DIR, 'voice-last.wav'), env: { HUB_COMPANION_DIR: dir, HUB_COMPANION_PROFILE: PROFILE, HUB_PARAKEET_DIR: ears, CLAUDEHUB_DATA: store.DIR } };
+    const o = { dir: store.DIR, python, voice: unpacked('voice'), sample: path.join(store.DIR, 'voice-last.wav'), env: { HUB_COMPANION_DIR: dir, HUB_COMPANION_PROFILE: PROFILE, HUB_PARAKEET_DIR: ears, HUB_COMPANION_EXE: process.execPath, CLAUDEHUB_DATA: store.DIR } };
     const h = this.host = this.spawn(Object.assign({}, process.env, { HUB_COMPANION: JSON.stringify(o) })); this.chats = ''; this.alive = Date.now();
     h.on('message', (m) => { if (this.host === h) this.from(m); });
     h.on('exit', (code) => { if (this.host !== h) return; this.host = null; log(`her process ended (${code})`); this.at.state = 'loading'; this.ui(); this.again = setTimeout(() => { if (this.cfg.on) this.start(); }, 1500); });

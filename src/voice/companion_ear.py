@@ -43,8 +43,10 @@ LONG = 8 * RATE  # a stop after this much: what was read stays as it is, only th
 DANGLING = re.compile(r"\b(and|or|but|so|because|then|the|a|an|to|of|in|on|for|with|from|that|which|if|when|my|your|is|are|was|like|um+|uh+|i|we|you|it's|can you)\W*$", re.I)
 
 
-def needs(secs):  # how alike the voice has to be: the owner scores 0.31-0.74, another voice about 0
-    return 0.2 if secs < 1 else 0.24 if secs < 2 else 0.28
+def needs(secs):
+    """How alike the voice has to be. Measured over two days of use: the owner 0.40-0.74 (short words from 0.31), other
+    people and videos up to 0.36. The limit was 0.20-0.28 and let one in five of them through (2026-12-29)."""
+    return 0.3 if secs < 1 else 0.35 if secs < 1.5 else 0.38
 
 
 def silence(text, done=None, voiced=0):
@@ -77,11 +79,20 @@ class Ear:
         self.gen += 1
         self.text, self.asked, self.ms, self.melody = None, False, None, None
         self.base, self.before, self.shown, self.reading = 0, "", 0, False
-        self.drafted, self.nodded = False, 0
+        self.drafted, self.nodded, self.best = False, 0, None
 
     def reset(self):
         self.rest = np.zeros(0, np.float32)
         self.clear()
+
+    def owner(self):  # a short start can sound like the owner by chance: the whole of it has to
+        return self.best is None or self.best >= needs(min(self.voiced, LOOK) / RATE)
+
+    def score(self, x):
+        s = self.last = self.alike(x) if self.only else None
+        if s is not None:
+            self.best = s if self.best is None else max(self.best, s)
+        return s
 
     @property
     def buf(self):
@@ -160,7 +171,7 @@ class Ear:
                 self.text = None
             self.quiet = 0
             self.voiced += WIN
-            if self.mine and self.voiced - self.shown >= LIVE and not self.reading and not self.direct:
+            if self.mine and self.owner() and self.voiced - self.shown >= LIVE and not self.reading and not self.direct:
                 self.shown, self.reading = self.voiced, True
                 self.jobs.put((None, self.mem[max(self.base, self.len - LONG):self.len].copy()))
             if self.voiced - self.seen >= STEP:
@@ -180,6 +191,8 @@ class Ear:
             return
         if self.len >= FULL:
             return self.finish(self.len, True)
+        if self.quiet >= READ and self.text is None and not self.asked and not self.before and not self.owner():
+            return self.drop()  # not written down, not sent
         if self.quiet >= READ and self.text is None and not self.asked:
             self.asked = True
             self.melody = self.over(self.buf) if self.over else None
@@ -202,8 +215,7 @@ class Ear:
     def judge(self):
         """Every 0.4 s of speech: is this the owner?"""
         secs = min(self.voiced, LOOK) / RATE
-        s = self.alike(self.buf[-LOOK:]) if self.only else None
-        self.last = s
+        s = self.score(self.buf[-LOOK:])
         ok = s is None or s >= needs(secs)
         if ok and not self.mine:
             if self.bg:
@@ -216,7 +228,7 @@ class Ear:
                 self.bg = True  # somebody else is talking: only the last moments are kept from here on
             return
         # A sound mix pulls the number down, so somebody else means clearly not the owner, twice in a row.
-        if s is None or s >= 0.12:
+        if s is None or s >= 0.16:
             self.doubt, self.good = 0, self.len
         else:
             self.doubt += 1
@@ -227,13 +239,18 @@ class Ear:
         """A short stop in speech too short to have been judged ("yes", "stop"), or whose end was not."""
         if self.mine:
             return
-        self.last = s = self.alike(self.buf[-(LOOK + PRE):]) if self.only else None
+        s = self.score(self.buf[-(LOOK + PRE):])
         if s is None or s >= needs(self.voiced / RATE):
             self.mine, self.asked = True, False
             self.out({"ev": "me", "sim": s})
 
     def finish(self, end, full):
         """The sentence is cut here although sound goes on: read what there is of it now."""
+        if not full and not self.owner():
+            self.out({"ev": "other", "secs": round(self.voiced / RATE, 2), "sim": self.last})
+            self.clear()
+            self.on = self.bg = True
+            return
         x, sim, secs, before = self.mem[min(self.base, end):end].copy(), self.last, self.voiced / RATE, self.before
         self.clear()
         self.on, self.bg = True, not full
@@ -366,6 +383,11 @@ def main():
     ear = Ear(speech, alike, write, say, front, over=over)
     embed(np.zeros(2 * RATE, np.float32))
     write(np.zeros(3 * RATE, np.float32))
+    try:  # another program has the microphone: the user is talking to that one
+        import mic_watch
+        threading.Thread(target=mic_watch.watch, args=(lambda who: say({"ev": "mic", "who": who}), os.environ.get("HUB_COMPANION_EXE", "")), daemon=True).start()
+    except Exception as e:  # noqa: BLE001
+        say({"error": "cannot see who uses the microphone: " + repr(e)})
     pinned = pin()
     say({"ready": True, "learned": who["n"], "pinned": pinned})
     for line in sys.stdin:

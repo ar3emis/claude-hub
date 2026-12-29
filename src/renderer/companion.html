@@ -9,7 +9,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:transparent;font:13px/
 #orb::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid #6be3d4;opacity:calc(.12 + var(--l,0)*.88);transform:scale(calc(1 + var(--l,0)*.12))}
 [data-s=thinking] #orb,[data-s=loading] #orb{animation:p 1s ease-in-out infinite}
 [data-s=speaking] #orb{background:radial-gradient(circle at 34% 28%,#fff3d9,#ffc46b 42%,#b9691c 78%)}[data-s=speaking] #orb::after{border-color:#ffc46b;animation:p .7s ease-in-out infinite}
-[data-s=muted] #orb,[data-s=dictating] #orb{filter:grayscale(1);opacity:.55}
+[data-s=muted] #orb,[data-s=dictating] #orb,[data-s=waiting] #orb{filter:grayscale(1);opacity:.55}
 [data-s=muted] #orb::before{content:"";position:absolute;left:21px;top:8px;width:3px;height:28px;border-radius:2px;background:#fff;transform:rotate(45deg);z-index:1}
 [data-s=error] #orb{background:radial-gradient(circle at 34% 28%,#ffe0dc,#ef7a6d 45%,#8f2a22 80%)}
 @keyframes p{50%{filter:brightness(1.3)}}

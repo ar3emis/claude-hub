@@ -212,7 +212,7 @@ async function install() {
 }
 function voice() {
   const o = { stdio: 'inherit' };
-  run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', 'sherpa-onnx', 'onnxruntime', 'ptts', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
+  run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', 'sherpa-onnx', 'onnxruntime', 'ptts', 'comtypes', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
   const dir = path.join(PROGRAMS, 'speech-models');
   for (const m of ['large-v3-turbo', 'small.en']) if (!fs.existsSync(path.join(dir, m, 'model.bin'))) run('python', ['-c', 'import sys;from faster_whisper.utils import download_model;download_model(sys.argv[1],output_dir=sys.argv[2])', m, path.join(dir, m)], o);
   const fast = path.join(dir, 'parakeet-v3'); // reads everything; the two above only step in when it cannot

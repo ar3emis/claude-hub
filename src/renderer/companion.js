@@ -1,7 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id), orb = $('orb'), bub = $('say');
 let state = '', name = '', stream = null, opening = false, out = null, next = 0, live = new Set(), hide = null, over = false, drag = null;
-const LISTEN = ['listening', 'hearing', 'thinking', 'speaking', 'loading', 'dictating'];
+const LISTEN = ['listening', 'hearing', 'thinking', 'speaking', 'loading', 'dictating', 'waiting'];
 
 function bubble(text, cls, ms) { clearTimeout(hide); bub.textContent = text; bub.className = 'on ' + (cls || ''); hide = setTimeout(() => { bub.className = cls || ''; }, ms || Math.max(3500, text.length * 70)); }
 comp.on('ui', show); comp.onUi((m) => { if (['off', 'muted', 'loading', 'error'].includes(m.state) || m.error || state === 'error') show(m); }); // the Hub's own news: switched off, no microphone, no quota
@@ -10,6 +10,7 @@ function show(m) {
   orb.title = `${name}: ${state === 'muted' ? 'not listening. Click to let ' + name + ' listen' : 'click to switch the microphone off'}`;
   if (m.you) bubble(m.you, m.live ? 'you live' : 'you'); if (m.her) bubble(m.her);
   if (m.error && was !== 'error') bubble(m.error, '', 9000);
+  if (state === 'waiting' && was !== 'waiting') { orb.title = `${name}: not listening, ${m.who || 'another app'} has the microphone`; bubble(`Waiting: ${m.who || 'another app'} has the microphone`, 'you', 2200); }
   if (state === 'muted' && was !== 'muted') bubble('Microphone off', 'you', 1800); else if (was === 'muted' && state !== 'muted') bubble('Listening', 'you', 1800);
   LISTEN.includes(state) || /^Microphone/.test(m.error || '') ? mic() : close();
 }

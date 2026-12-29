@@ -66,7 +66,7 @@ function firstPiece(buf) { const m = /^\s*([\s\S]{44,}?[,;:—])\s+(?=\S)/.exec(
 // link: { hub(message), window(message) }; o: { dir, python, voice (folder of the .py files), env }
 class Engine {
   constructor(link, o) {
-    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, hearing: false, later: [], draft: null, more: null, parts: '', playing: false, queue: [], gen: 0, fine: 0 });
+    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, hearing: false, later: [], draft: null, more: null, parts: '', dictation: false, taken: [], playing: false, queue: [], gen: 0, fine: 0 });
     this.reset();
   }
   log(l) { this.link.hub({ t: 'log', line: l, at: new Date().toISOString() }); }
@@ -78,7 +78,7 @@ class Engine {
     if (m.t === 'cfg') return this.set(m.cfg);
     if (m.t === 'chats') { this.chats = m.rows; this.place = m.place; return; }
     if (m.t === 'brains') { this.brains = m.list; if (this.cfg.on && !this.p) { if (/quota/.test(this.error)) this.error = ''; const w = this.waiting; this.waiting = null; if (w) this.say2(w, true); else this.brain(); } return; }
-    if (m.t === 'hold') { this.held = m.on; if (m.on) { this.hush(); this.forgetTurn(); this.ear && this.ear.send({ reset: 1 }); } else if (m.learn && this.ear && this.cfg.onlyMe) this.ear.send({ learn: m.learn }); return this.ui(); }
+    if (m.t === 'hold') { this.dictation = m.on; this.hold(); if (!m.on && m.learn && this.ear && this.cfg.onlyMe) this.ear.send({ learn: m.learn }); return; }
     if (m.t === 'event') { // news from a chat: a progress note is left out when you or she are busy, an outcome waits for its moment
       if (!this.live() || (m.soft && (this.held || this.turn || this.hearing || this.playing || this.queue.length))) return;
       if (this.held || this.hearing) { this.news.push(m.text); return; }
@@ -93,12 +93,13 @@ class Engine {
     else if (cfg.on && (cfg.name !== was.name || cfg.model !== was.model)) this.endBrain(); // the Hub sends the new accounts and models next
     if (cfg.on && was.on && cfg.muted !== was.muted) { this.chunkAt = Date.now(); this.hush(); this.forgetTurn(); this.ear.send({ reset: 1 }); if (cfg.muted) { this.interrupt(); this.pending = null; this.thinking = false; } }
     if (cfg.on && was.on && cfg.onlyMe !== was.onlyMe) this.ear.send({ only: cfg.onlyMe });
+    if (cfg.on && cfg.yields !== was.yields) this.hold();
     this.ui();
   }
   helper(name) { return new Helper({ python: this.o.python, file: path.join(this.o.voice, name), env: this.o.env, log: (l) => this.log(l) }); }
   start() {
     this.error = ''; this.ear = this.helper('companion_ear.py'); this.mouth = this.helper('companion_voice.py');
-    for (const h of [this.ear, this.mouth]) { h.on('fatal', (m) => { this.error = 'The voice part stopped: ' + m; this.ui(); }); h.on('down', () => { if (h === this.mouth) { this.queue = []; } this.ui(); }); }
+    for (const h of [this.ear, this.mouth]) { h.on('fatal', (m) => { this.error = 'The voice part stopped: ' + m; this.ui(); }); h.on('down', () => { if (h === this.mouth) { this.queue = []; } else this.others([]); this.ui(); }); }
     this.ear.on('msg', (m) => this.heard(m)); this.mouth.on('msg', (m) => this.voiced(m));
     this.brain(); this.last = Date.now(); clearInterval(this.watchdog); this.watchdog = setInterval(() => this.check(), T.ping);
   }
@@ -120,11 +121,11 @@ class Engine {
   }
   boost() { if (this.pagePid) try { if (os.getPriority(this.pagePid) > -7) os.setPriority(this.pagePid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch {} } // Chromium lowers it now and then
   state() {
-    if (!this.cfg.on) return 'off'; if (this.error) return 'error'; if (this.cfg.muted) return 'muted'; if (this.held) return 'dictating';
+    if (!this.cfg.on) return 'off'; if (this.error) return 'error'; if (this.cfg.muted) return 'muted'; if (this.held) return this.dictation ? 'dictating' : 'waiting';
     if (!this.ear || !this.ear.ready || !this.mouth || !this.mouth.ready || !this.p) return 'loading';
     return this.playing || this.queue.length ? 'speaking' : this.hearing ? 'hearing' : this.thinking ? 'thinking' : 'listening';
   }
-  ui(caption) { const s = { state: this.state(), name: this.cfg.name, error: this.error, learned: this.learned }; this.link.window(Object.assign({ k: 'ui' }, s, caption || {})); this.link.hub(Object.assign({ t: 'state' }, s)); }
+  ui(caption) { const s = { state: this.state(), name: this.cfg.name, error: this.error, learned: this.learned, who: this.held && !this.dictation ? this.taken.join(', ') : '' }; this.link.window(Object.assign({ k: 'ui' }, s, caption || {})); this.link.hub(Object.assign({ t: 'state' }, s)); }
 
   // ---------- hearing ----------
   chunk(b) { this.chunkAt = Date.now(); if (this.live() && !this.held && this.ear && this.ear.ready) this.ear.send({ pcm: Buffer.from(b.buffer || b, b.byteOffset || 0, b.byteLength).toString('base64') }); }
@@ -132,6 +133,7 @@ class Engine {
     if (m.ready) { this.learned = m.learned; this.log(`listening (${m.pinned ? 'kept in memory' : 'not pinned'})`); this.ear.send({ only: this.cfg.onlyMe }); if (!m.learned && this.cfg.onlyMe && this.o.sample && fs.existsSync(this.o.sample)) this.ear.send({ learn: this.o.sample }); return this.ui(); }
     if (m.ev === 'learned') { this.learned = m.learned; return this.ui(); }
     if (m.error) return this.log('ear: ' + m.error);
+    if (m.ev === 'mic') return this.others(m.who);
     if (!this.live() || this.held) return;
     if (['me', 'words', 'part', 'draft', 'on', 'pause'].includes(m.ev)) { clearTimeout(this.deaf); this.deaf = setTimeout(() => this.heard({ ev: 'other', secs: 0 }), 40e3); }
     if (m.ev === 'me') { this.hearing = true; this.yours(); return this.ui(); } // you talk: she stops talking
@@ -148,6 +150,18 @@ class Engine {
       const order = this.draft === text && this.redo; this.undraft(); if (order) this.told = 'You were stopped before the tool ran, to be sure the user had finished. They have: carry it out now.';
       this.flush(); this.hear(text, m); if (order && !/__sleep$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
     }
+  }
+
+  // The mic button, or another program that has the microphone (ChatGPT, a call, a recorder): you are talking to that one.
+  // She hears nothing then, and what she has to tell waits.
+  hold() {
+    const on = this.dictation || (this.cfg.yields !== false && this.taken.length > 0); if (on === this.held) return this.ui();
+    this.held = on; if (on) { this.hush(); this.forgetTurn(); if (this.ear) this.ear.send({ reset: 1 }); } else { this.chunkAt = Date.now(); if (this.live()) this.flush(); }
+    this.ui();
+  }
+  others(who) { // free again only after a moment: some programs open it twice
+    clearTimeout(this.freeing); if (who.length) { if (!this.taken.length) this.log(`the microphone is used by ${who.join(', ')}: not listening`); this.taken = who; this.hold(); }
+    else this.freeing = setTimeout(() => { if (this.taken.length) this.log('the microphone is free again'); this.taken = []; this.hold(); }, 800);
   }
 
   // ---------- whose turn it is ----------
@@ -212,7 +226,7 @@ class Engine {
 
 FIRST decide whether it was meant for you.
 - Meant for you: a request, question or instruction you could act on or answer (the PC, apps, the web, the user's chats and projects, anything they want to know), and whatever continues your own exchange with them.
-- Not for you: talking to another person or on a call, narrating or rehearsing a recording, reading aloud, thinking aloud, singing, reactions, fragments that ask for nothing.
+- Not for you: talking to another person, on a call, or to another assistant (ChatGPT, Codex, Gemini, a phone), narrating or rehearsing a recording, reading aloud, thinking aloud, singing, reactions, fragments that ask for nothing.
 If it is not for you, reply with exactly - and nothing else, and use no tool. An instruction or question you could act on is for you unless something shows it was said to somebody else: an ignored order is worse than a short question back. The recognition makes mistakes: go by what was most likely meant. The user may correct you ("I meant you").
 
 DO WHAT WAS ASKED, now, with your tools. Never say you did something you did not do, and never answer an order with only words when a tool can carry it out. Several things in one sentence are all done.
@@ -310,8 +324,8 @@ CARE. Before anything that cannot be taken back or that others will see (sending
 
   // ---------- speaking ----------
   speak(text, small) {
-    if (!this.live() || this.held || !this.mouth) return;
-    if (this.hearing) { if (!small) { this.words++; this.later.push({ text, draft: this.draft != null }); } return; } // never while you talk
+    if (!this.live() || !this.mouth) return;
+    if (this.hearing || this.held) { if (!small) { this.words++; this.later.push({ text, draft: this.draft != null }); } return; } // never while you talk
     if (!small && !this.words++ && !this.t0) this.log(this.acted ? 'outcome spoken' : 'news spoken');
     this.begin(text, small);
   }

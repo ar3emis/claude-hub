@@ -12,14 +12,14 @@ R = ce.RATE
 ME, HE, NO = 0.5, -0.2, 0.0
 
 
-def run(parts, ends=".", only=True, block=512, known=True, over=None):
+def run(parts, ends=".", only=True, block=512, known=True, over=None, like=0.55):
     out, reads, t = [], [], [0]
 
     def alike(x):
         if not known:
             return None
         v = x[np.abs(x) > 0.01]
-        return 0.55 * float(np.mean(v > 0)) if len(v) else 0.0
+        return like * float(np.mean(v > 0)) if len(v) else 0.0
 
     def write(x):
         reads.append(len(x) / R)
@@ -70,6 +70,18 @@ assert len(said) == 1, said
 # somebody else: nothing; with "only me" off, or before a voice is known, it counts
 assert not run([(NO, 1), (HE, 3), (NO, 2)])[0]
 assert len(run([(NO, 1), (HE, 3), (NO, 2)], only=False)[0]) == 1 and len(run([(NO, 1), (HE, 3), (NO, 2)], known=False)[0]) == 1
+# a voice a bit like the owner's (0.2 to 0.36 in real use): not written down, not even read; a chance hit at the start does not open the door
+for like in (0.25, 0.36):
+    said, out, reads, _ = run([(NO, 1), (ME, 3), (NO, 2)], like=like)
+    assert not said and not [r for r in reads if r > 0] and not [m for _, m in out if m.get("ev") in ("draft", "words", "part")], (like, out)
+assert len(run([(NO, 1), (ME, 3), (NO, 2)], like=0.41)[0]) == 1
+# who else has the microphone: programs you can talk to, not the Hub, not what only passes the sound on
+try:
+    import mic_watch as mw
+except ImportError:  # no comtypes here, or not Windows
+    mw = None
+if mw:
+    assert mw.others({r"C:\Hub\Hub.exe", r"C:\Program Files\NVIDIA Corporation\NVIDIA Broadcast\NVIDIA Broadcast.exe", r"C:\Apps\ChatGPT.exe"}, r"c:\hub\hub.exe") == ["ChatGPT"]
 # three minutes of a video without a break (this made it deaf): few messages, little kept, and the owner is heard over it
 said, out, reads, longest = run([(HE, 90), (ME, 3), (HE, 90), (NO, 1), (ME, 2), (NO, 2)])
 assert len(out) < 12 and longest < 13, (len(out), longest)
