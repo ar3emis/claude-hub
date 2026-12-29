@@ -103,7 +103,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const pr = e.prompt(); assert.ok(/DO IT YOURSELF/.test(pr) && /hub_new is the last choice/.test(pr) && /recycle bin/.test(pr));
   { fs.mkdirSync(path.join(process.env.CLAUDEHUB_DATA, 'companion'), { recursive: true }); const conf = path.join(process.env.CLAUDEHUB_DATA, 'acc'); fs.mkdirSync(conf, { recursive: true }); fs.writeFileSync(path.join(conf, '.claude.json'), JSON.stringify({ mcpServers: { painter: { command: 'x' } } }));
     const sp = c.spec({ account: { id: 'z', label: 'z', configDir: conf }, model: 'm' }), after = (k) => sp.args[sp.args.indexOf(k) + 1]; assert.ok(/PowerShell/.test(after('--tools')) && /Edit/.test(after('--allowedTools')) && /mcp__painter/.test(after('--allowedTools')));
-    const j = JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8')).mcpServers; assert.ok(j.painter && !j.painter.alwaysLoad && j.hub.alwaysLoad); }
+    assert.ok(/PowerShell\(\*SendKeys\*\)/.test(after('--disallowedTools'))); const j = JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8')).mcpServers; assert.ok(!j['windows-mcp'], 'never the tool that moves the real mouse'); assert.ok(j.painter && !j.painter.alwaysLoad && j.hub.alwaysLoad); }
 
   // ---- the Hub's side
   const told = []; let proc = null; const EV = require('events'); c.spawn = () => { proc = Object.assign(new EV(), { postMessage: (m) => told.push(m), kill() {} }); return proc; };

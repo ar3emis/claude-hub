@@ -12,7 +12,7 @@ const WATCH = path.join(store.DIR, 'companion-watch.json'); // chats she wrote t
 const LOG = path.join(store.DIR, 'companion.log');
 const unpacked = (...p) => path.join(__dirname, '..', ...p).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'delia', speed: 1, model: 'sonnet', onlyMe: true, yields: true, hotkey: 'Ctrl+Alt+V' };
-const FIRST = ['windows-mcp', 'wisp'], HANDS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Glob', 'Grep'];
+const FIRST = ['wisp'], HANDS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Glob', 'Grep'];
 const log = (l, at) => { try { if (fs.existsSync(LOG) && fs.statSync(LOG).size > 1e6) fs.renameSync(LOG, LOG + '.old'); fs.appendFileSync(LOG, `${at || new Date().toISOString()} ${l}\n`); } catch {} };
 const speech = () => [process.env.HUB_MODELS_DIR, process.resourcesPath ? path.join(process.resourcesPath, '..', '..', 'speech-models') : '', path.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude-hub', 'speech-models')].filter(Boolean);
 const having = (dir, files) => speech().map((d) => path.join(d, dir)).find((d) => files.every((n) => fs.existsSync(path.join(d, n)))) || '';
@@ -115,14 +115,17 @@ class Companion extends EventEmitter {
   }
   spec(r) {
     const claude = require('./claude'), dir = path.join(store.DIR, 'companion');
-    const all = require('./tools').serversFor(r.account, dir), servers = {}; for (const [k, v] of Object.entries(all)) servers[k] = FIRST.includes(k) ? Object.assign({}, v, { alwaysLoad: true }) : v;
+    const all = require('./tools').serversFor(r.account, dir), servers = {}; for (const [k, v] of Object.entries(all)) if (k !== 'windows-mcp') servers[k] = FIRST.includes(k) ? Object.assign({}, v, { alwaysLoad: true }) : v;
     const b = (this.runner && this.runner.bridge) || {}, host = this.runner && this.runner.hosting && require('./hosted');
+    // Her own hands (mcp/hands.py) and not windows-mcp: that one moves the user's real mouse for every click, and said "failed"
+    // for an app it had opened, so it was opened twice (2026-12-29).
+    const py = require('./voice').findPython('comtypes'); if (py) servers.pc = { type: 'stdio', alwaysLoad: true, command: py, args: ['-u', unpacked('mcp', 'hands.py')], env: { PYTHONDONTWRITEBYTECODE: '1' } };
     servers.hub = { type: 'stdio', alwaysLoad: true, command: host ? host.EXE : process.execPath, args: [unpacked('mcp', 'companion-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(b.port || ''), HUB_TOKEN: b.token || '', HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_COMPANION_KEY: this.key } };
     const cfg = path.join(dir, `mcp-${r.account.id}.json`), text = JSON.stringify({ mcpServers: servers }); let old = ''; try { old = fs.readFileSync(cfg, 'utf8'); } catch {} if (old !== text) fs.writeFileSync(cfg, text);
     // Every app the user has connected, the command line and files: she does things herself (measured 2026-12-29: answers start
     // as quickly as without). The tools of single apps are looked up when needed, that halves what each sentence costs.
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', r.model, '--effort', 'low', '--system-prompt-file', path.join(dir, 'prompt.txt'), '--tools', HANDS.concat('ToolSearch').join(','), '--strict-mcp-config', '--mcp-config', cfg,
-      '--allowedTools', HANDS.concat('ToolSearch', Object.keys(servers).map((n) => 'mcp__' + n)).join(','), '--disallowedTools', ['PowerShell', 'Registry', 'Process', 'FileSystem', 'Scrape', 'Notification'].map((n) => 'mcp__windows-mcp__' + n).join(','),
+      '--allowedTools', HANDS.concat('ToolSearch', Object.keys(servers).map((n) => 'mcp__' + n)).join(','), '--disallowedTools', ['SendKeys', 'SendInput', 'mouse_event', 'keybd_event', 'SetCursorPos', 'pyautogui', 'SetForegroundWindow', 'AppActivate'].flatMap((x) => [`PowerShell(*${x}*)`, `Bash(*${x}*)`]).join(','), // never the user's mouse and keyboard behind their back
       '--setting-sources', '', '--no-session-persistence', '--disable-slash-commands'];
     return { id: r.account.id, label: r.account.label, model: r.model, cmd: claude.CLAUDE, args, cwd: dir, env: claude.envFor(r.account, { MAX_THINKING_TOKENS: '0', ENABLE_TOOL_SEARCH: 'true', BASH_DEFAULT_TIMEOUT_MS: '60000', BASH_MAX_TIMEOUT_MS: '110000' }) };
   }
