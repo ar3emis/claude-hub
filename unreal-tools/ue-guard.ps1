@@ -145,7 +145,7 @@ if ($action -eq 'editor') {
   $ram = ''
   if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
     $ram = "$PID-ue-$(Get-Random)"
-    if (-not (Wait-JobRoom $ram 18 0 "Unreal editor $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
+    if (-not (Wait-JobRoom $ram 12 0 "Unreal editor $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
   }
   $p = Start-Process "$bin\UnrealEditor.exe" -ArgumentList $line -PassThru
   if ($ram) { Move-JobEntry $ram $p.Id }
@@ -158,7 +158,10 @@ if ($env:SLOT_DRYRUN) { "EXIT 0 (dry run) $($line | Select-Object -Skip 1)"; exi
 $ram = ''
 if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
   $ram = "$PID-ue-$(Get-Random)"
-  if (-not (Wait-JobRoom $ram 12 0 "Unreal headless $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
+  # As much as this project's runs have really used, when some are on record.
+  $peaks = @((Read-Lean $project).runs | ForEach-Object { $_.peakMb } | Where-Object { $_ })
+  $size = if ($peaks.Count) { [math]::Round(($peaks | Measure-Object -Maximum).Maximum / 1024 + 1, 1) } else { 8 }
+  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
 }
 $p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $line -PassThru -NoNewWindow
 if ($ram) { Move-JobEntry $ram $p.Id }

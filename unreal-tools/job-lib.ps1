@@ -1,7 +1,13 @@
 # One queue for everything heavy (2026-12-30): a job starts only when RAM (and VRAM) has room for it and a floor of RAM
 # stays free. Jobs that do not fit wait in line and start one after another. Nothing running is ever stopped.
 $script:JobDir = if ($env:CLAUDEHUB_JOBDIR) { $env:CLAUDEHUB_JOBDIR } else { Join-Path $PSScriptRoot 'jobs' }
-$script:JobFloor = if ($env:CLAUDEHUB_RAM_FLOOR) { [double]$env:CLAUDEHUB_RAM_FLOOR } else { 10.0 }  # GB always left free
+# GB left free beside what runs: a tenth of the PC's RAM, at most 10 (10 on a 32 GB PC left hardly anything able to start).
+$script:JobFloor = if ($env:CLAUDEHUB_RAM_FLOOR) { [double]$env:CLAUDEHUB_RAM_FLOOR }
+  else { try { [math]::Min(10.0, [math]::Round((Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 10MB, 1)) } catch { 4.0 } }
+# With no other heavy job running, waiting frees nothing: after a short wait one may start when this much is free. The
+# wait stays under the Unreal slot's 3 idle minutes, so the slot is not given away meanwhile.
+$script:JobAlone = 4.0
+$script:JobPatience = if ($env:CLAUDEHUB_JOB_PATIENCE) { [double]$env:CLAUDEHUB_JOB_PATIENCE } else { 2.0 }
 function Get-JobFreeRam {
   if ($env:CLAUDEHUB_FAKE_FREE_GB) { return [double]$env:CLAUDEHUB_FAKE_FREE_GB }
   return [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)
@@ -51,7 +57,8 @@ function Test-JobRoom([string]$id) {
   $procs = @(); if ($running.Count -and -not $env:CLAUDEHUB_FAKE_FREE_GB) { $procs = @(Get-CimInstance Win32_Process) }
   $kept = 0.0; foreach ($j in $running) { $kept += [math]::Max(0, $j.ram - (Get-JobUsedRam ([int]$j.pid) $procs)) }
   $room = (Get-JobFreeRam) - $kept - $script:JobFloor
-  if ($me.ram -gt $room) { return ("needs {0} GB of RAM, {1:N1} GB can be used ({2} GB stays free, {3} job(s) running)" -f $me.ram, [math]::Max(0, $room), $script:JobFloor, $running.Count) }
+  $alone = -not $running.Count -and (Get-JobFreeRam) -ge $script:JobAlone -and ((Get-Date) - [datetime]$me.since).TotalMinutes -ge $script:JobPatience
+  if ($me.ram -gt $room -and -not $alone) { return ("needs {0} GB of RAM, {1:N1} GB can be used ({2} GB stays free, {3} job(s) running)" -f $me.ram, [math]::Max(0, $room), $script:JobFloor, $running.Count) }
   if ($me.vram -gt 0) {
     $cards = @(Get-JobCards)
     if ($cards.Count) {
