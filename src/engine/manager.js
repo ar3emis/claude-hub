@@ -14,10 +14,11 @@ const night = require('./nighthold');
 
 const DIR = path.join(store.DIR, 'manager');
 fs.mkdirSync(DIR, { recursive: true });
+const durable = require('./durable');
 const FILE = path.join(DIR, 'manager.json');
 const LESSONS = path.join(store.DIR, 'lessons.md');
-const M = (() => { try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); return { handled: j.handled || {}, log: j.log || [], seenUser: j.seenUser || {}, videos: j.videos || {}, since: j.since || Date.now() }; } catch { return { handled: {}, log: [], seenUser: {}, videos: {}, since: Date.now() }; } })();
-const save = () => { const cut = Date.now() - 3 * 864e5; for (const k of Object.keys(M.handled)) if (M.handled[k] < cut) delete M.handled[k]; M.log = M.log.slice(-200); try { fs.writeFileSync(FILE, JSON.stringify(M)); } catch {} };
+const M = (() => { try { const j = durable.read(FILE); return { handled: j.handled || {}, log: j.log || [], seenUser: j.seenUser || {}, videos: j.videos || {}, since: j.since || Date.now() }; } catch { return { handled: {}, log: [], seenUser: {}, videos: {}, since: Date.now() }; } })();
+const save = () => { const cut = Date.now() - 3 * 864e5; for (const k of Object.keys(M.handled)) if (M.handled[k] < cut) delete M.handled[k]; M.log = M.log.slice(-200); try { durable.write(FILE, JSON.stringify(M)); } catch {} };
 const cfg = () => Object.assign({ on: false, accountId: 'auto' }, (store.state.settings || {}).manager || {});
 const FFMPEG = (() => { try { return require('child_process').execFileSync('where', ['ffmpeg'], { windowsHide: true, encoding: 'utf8' }).split(/\r?\n/)[0].trim() || null; } catch { return null; } })();
 const FFPROBE = FFMPEG && FFMPEG.replace(/ffmpeg\.exe$/i, 'ffprobe.exe');

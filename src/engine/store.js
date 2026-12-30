@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const durable = require('./durable');
 
 const DIR = process.env.CLAUDEHUB_DATA || path.join(process.env.APPDATA || os.homedir(), 'ClaudeHub');
 const SESS = path.join(DIR, 'sessions');
@@ -28,7 +29,7 @@ function defaults() {
 }
 
 function load() {
-  try { return Object.assign(defaults(), JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return defaults(); }
+  return Object.assign(defaults(), durable.read(FILE));
 }
 
 const state = load();
@@ -41,9 +42,7 @@ state.projects = (state.projects || []).filter((p) => !p.auto || (state.sessions
 let timer = null;
 
 function writeNow() {
-  const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 1));
-  fs.renameSync(tmp, FILE);
+  durable.write(FILE, JSON.stringify(state, null, 1));
 }
 function save(now) {
   if (now) { clearTimeout(timer); timer = null; writeNow(); return; }

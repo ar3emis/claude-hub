@@ -1,9 +1,11 @@
 # One queue for everything heavy (2026-12-30): a job starts only when RAM (and VRAM) has room for it and a floor of RAM
 # stays free. Jobs that do not fit wait in line and start one after another. Nothing running is ever stopped.
 $script:JobDir = if ($env:CLAUDEHUB_JOBDIR) { $env:CLAUDEHUB_JOBDIR } else { Join-Path $PSScriptRoot 'jobs' }
-# GB left free beside what runs: a tenth of the PC's RAM, at most 10 (10 on a 32 GB PC left hardly anything able to start).
+# GB left free beside what runs: 10 on a PC of 48 GB or more (the user's rule), a tenth of the RAM on smaller ones.
 $script:JobFloor = if ($env:CLAUDEHUB_RAM_FLOOR) { [double]$env:CLAUDEHUB_RAM_FLOOR }
-  else { try { [math]::Min(10.0, [math]::Round((Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 10MB, 1)) } catch { 4.0 } }
+  else { try { $gb = (Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1MB; if ($gb -ge 48) { 10.0 } else { [math]::Round($gb / 10, 1) } } catch { 4.0 } }
+# Heavy jobs at once, Unreal included: the user wants as few as possible.
+$script:JobMax = if ($env:CLAUDEHUB_JOB_MAX) { [int]$env:CLAUDEHUB_JOB_MAX } else { 2 }
 # With no other heavy job running, waiting frees nothing: after a short wait one may start when this much is free. The
 # wait stays under the Unreal slot's 3 idle minutes, so the slot is not given away meanwhile.
 $script:JobAlone = 4.0
@@ -54,6 +56,7 @@ function Test-JobRoom([string]$id) {
   $first = @($script:Jobs | Where-Object { -not $_.running })[0]
   if ($first.id -ne $id) { return "$(@($script:Jobs | Where-Object { -not $_.running }).Count - 1) job(s) in line, '$($first.name)' is next" }
   $running = @($script:Jobs | Where-Object { $_.running })
+  if ($running.Count -ge $script:JobMax) { return "$($running.Count) heavy job(s) running, $($script:JobMax) at most" }
   $procs = @(); if ($running.Count -and -not $env:CLAUDEHUB_FAKE_FREE_GB) { $procs = @(Get-CimInstance Win32_Process) }
   $kept = 0.0; foreach ($j in $running) { $kept += [math]::Max(0, $j.ram - (Get-JobUsedRam ([int]$j.pid) $procs)) }
   $room = (Get-JobFreeRam) - $kept - $script:JobFloor

@@ -6,10 +6,11 @@ const fs = require('fs');
 const path = require('path');
 const store = require('./store');
 
+const durable = require('./durable');
 const FILE = path.join(store.DIR, 'schedules.json');
 const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const D = (() => { try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); return { paused: !!j.paused, tasks: j.tasks || [], log: j.log || [] }; } catch { return { paused: false, tasks: [], log: [] }; } })();
-const save = () => { D.log = D.log.slice(-100); try { fs.writeFileSync(FILE, JSON.stringify(D, null, 1)); } catch {} };
+const D = (() => { try { const j = durable.read(FILE); return { paused: !!j.paused, tasks: j.tasks || [], log: j.log || [] }; } catch { return { paused: false, tasks: [], log: [] }; } })();
+const save = () => { D.log = D.log.slice(-100); try { durable.write(FILE, JSON.stringify(D, null, 1)); } catch {} };
 let runnerRef = null, timer = null, busy = false;
 
 const hm = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim()); if (!m) return null; const h = +m[1], mi = +m[2]; return h < 24 && mi < 60 ? [h, mi] : null; };

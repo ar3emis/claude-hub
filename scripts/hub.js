@@ -12,14 +12,20 @@ const DATA = process.env.CLAUDEHUB_DATA || path.join(process.env.APPDATA || os.h
 const INFO = path.join(DATA, 'source.json'), LOCK = path.join(DATA, 'source.lock'), LOG = path.join(DATA, 'update.log');
 const PROGRAMS = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs', 'claude-hub');
 const APP = 'Claude Hub.exe';
+const durable = require('../src/engine/durable');
+// Copied program files are flushed to the disk: a crash right after an update left them full of zeros (2026-12-30).
+function flush(p) {
+  if (fs.statSync(p).isDirectory()) { for (const n of fs.readdirSync(p)) flush(path.join(p, n)); return; }
+  const fd = fs.openSync(p, 'r+'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['syntax', 'hands', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'companion', 'companionear', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'slotlock', 'autoclean', 'jobslot', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'onecopy', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup'];
+const TESTS = ['syntax', 'hands', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'companion', 'companionear', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'slotlock', 'autoclean', 'jobslot', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'onecopy', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup', 'durable'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
 const info = () => readJson(INFO);
-function setInfo(patch) { fs.mkdirSync(DATA, { recursive: true }); const j = Object.assign(info(), patch); fs.writeFileSync(INFO + '.tmp', JSON.stringify(j, null, 2)); fs.renameSync(INFO + '.tmp', INFO); return j; }
+function setInfo(patch) { fs.mkdirSync(DATA, { recursive: true }); const j = Object.assign(info(), patch); durable.write(INFO, JSON.stringify(j, null, 2)); return j; }
 function run(cmd, args, o) {
   const r = cp.spawnSync(cmd, args, Object.assign({ cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28 }, o));
   if (r.error) throw r.error;
@@ -50,6 +56,7 @@ async function locked(fn) { // one install, ship or sync at a time
 function setupGit() {
   if (!fs.existsSync(path.join(ROOT, '.git'))) return false;
   git('config', 'core.hooksPath', '.githooks');
+  git('config', 'core.fsync', 'committed,reference'); // git keeps what it says it wrote, also through a power cut
   const me = quiet(() => JSON.parse(run('gh', ['api', 'user'])), null);
   if (me && me.login) { git('config', 'user.name', me.login); git('config', 'user.email', `${me.id}+${me.login}@users.noreply.github.com`); }
   const owner = (/github\.com[/:]([^/]+)\//.exec(quiet(() => git('remote', 'get-url', 'origin'), '')) || [])[1];
@@ -153,7 +160,7 @@ async function replace(first, show) {
   const engine = (d) => quiet(() => crypto.createHash('sha1').update(fs.readFileSync(path.join(d, 'v8_context_snapshot.bin'))).digest('hex'), '');
   const asar = path.join(res, 'app.asar'), prev = path.join(DATA, 'previous-build');
   const full = engine(from) !== engine(to);
-  const put = async (src, dst) => { for (let i = 0; ; i++) { try { fs.cpSync(src, dst, { recursive: true, force: true }); return; } catch (e) { if (i > 15) throw e; await sleep(1000); } } };
+  const put = async (src, dst) => { for (let i = 0; ; i++) { try { fs.cpSync(src, dst, { recursive: true, force: true }); flush(dst); return; } catch (e) { if (i > 15) throw e; await sleep(1000); } } };
   show(35, 'Keeping a copy of the current version');
   if (!full) { fs.rmSync(prev, { recursive: true, force: true }); fs.mkdirSync(prev, { recursive: true }); for (const n of ['app.asar', 'app.asar.unpacked']) if (fs.existsSync(path.join(res, n))) await put(path.join(res, n), path.join(prev, n)); }
   show(55, 'Installing the new version');
