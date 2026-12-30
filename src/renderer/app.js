@@ -2551,10 +2551,27 @@ async function renameHere(sid) {
   if (renameRow(sid)) return;
   if (sid !== cur) await openSession(sid); const t = $('title'); t.focus(); t.select(); // sidebar hidden or the chat folded away: use the name above the chat
 }
+// Choosing a folder of another computer: its drives and folders, or a typed path. list(path) gives { path, parent, dirs }.
+function pickFolder(title, list) {
+  return new Promise((res) => {
+    const m = el(`<div class="cm-back"><div class="cm sm pf"><div class="cm-h"><b>${esc(title)}</b></div><input class="pf-p" placeholder="Folder path" spellcheck="false"><div class="pf-l"></div><div class="cm-f"><button class="btn ghost" data-pf="no">Cancel</button><button class="btn" data-pf="ok">Use this folder</button></div></div></div>`);
+    const box = m.querySelector('input'), out = m.querySelector('.pf-l'); let tok = 0;
+    const done = (v) => { ++tok; m.remove(); res(v || null); };
+    const go = async (p) => {
+      const t = ++tok; if (p) box.value = p; out.textContent = 'Loading…';
+      const r = await Promise.resolve(list(p || '')).catch((e) => ({ error: String(e.message || e) })); if (t !== tok) return;
+      if (!r || r.error) { out.textContent = ((r && r.error) || 'No answer.') + ' You can type the full path above.'; return; }
+      box.value = r.path; out.innerHTML = (r.parent != null && r.path ? `<button data-d="${esc(r.parent)}">${ic('arrowUp', 13)}<span>Up</span></button>` : '') + r.dirs.map((d) => `<button data-d="${esc(d.path)}">${ic('folder', 13)}<span>${esc(d.name)}</span></button>`).join('') + (r.dirs.length ? '' : '<div class="cm-hint">No folders inside.</div>'); out.scrollTop = 0;
+    };
+    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.pf === 'no') done(null); else if (b.dataset.pf) { if (box.value.trim()) done(box.value.trim()); } else go(b.dataset.d); };
+    m.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } else if (e.key === 'Enter' && e.target === box) go(box.value.trim()); };
+    document.body.appendChild(m); box.focus(); go('');
+  });
+}
 async function forkTo(sid, accountId) { const id = await hub.sessionFork(sid, { accountId }); if (id && id.error) return toast('Fork failed\n' + id.error); await refreshState(); openSession(id); }
 if (window.HUB_REMOTE) {
   document.documentElement.classList.add('remote');
-  const pa = hub.projectAdd; hub.projectAdd = async (p) => { if (!p) p = await askText('Folder path on ' + HUB_REMOTE.host); return p ? pa(p) : null; };
+  const pa = hub.projectAdd; hub.projectAdd = async (p) => { if (!p) p = await pickFolder('Choose a folder on ' + HUB_REMOTE.host, (d) => hub.fsDirs(d)); if (!p) return null; const r = await pa(p); if (r && r.error) { toast(r.error); return null; } return r; };
   hub.mediaOpen = async (p) => { window.open(mediaUrl(p), '_blank'); };
   hub.mediaReveal = async () => toast('Show in folder works on ' + HUB_REMOTE.host + ' itself.');
   hub.openPath = async () => toast('Opening files works on ' + HUB_REMOTE.host + ' itself.');

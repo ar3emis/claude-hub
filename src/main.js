@@ -184,7 +184,12 @@ H('account:cancelLogin', (id) => {
 H('account:logout', async (id) => { const a = store.account(id); if (!a) return; await claude.run(a, ['auth', 'logout'], { timeout: 20000 }); await runner.refreshAccount(a); });
 H('usage:refresh', async () => { await runner.refreshAll(); return snapshot(); });
 
+H('fs:dirs', (p) => require('./engine/dirs').list(p)); // choosing a folder of this computer from another one
 H('project:add', async (p) => {
+  if (p) { // typed or chosen elsewhere: a spelling mistake must not become a folder in the list
+    p = path.resolve(String(p).trim().replace(/^"|"$/g, ''));
+    if (!(await fs.promises.stat(p).then((x) => x.isDirectory(), () => false))) return { error: 'There is no folder ' + p };
+  }
   let picked = p ? [p] : [];
   if (!p) {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'multiSelections'], title: 'Add project folders' });
@@ -408,7 +413,8 @@ H('machines:chats', () => Promise.all(machines().map(async (x) => {
     const r = await fetch(x.url + 'api/rpc', { method: 'POST', headers: { 'x-hub-key': x.key, 'content-type': 'application/json' }, body: JSON.stringify({ ch: 'state', args: [] }), signal: AbortSignal.timeout(6000) });
     if (r.status === 401) return Object.assign(base, { ok: false, error: 'The key was changed on that computer: paste its new link.' });
     const st = (await r.json()).result || {};
-    return Object.assign(base, { ok: true, sessions: st.sessions || [], projects: st.projects || [], sections: st.sections || [], sched: st.sched || [] });
+    return Object.assign(base, { ok: true, sessions: st.sessions || [], projects: st.projects || [], sections: st.sections || [], sched: st.sched || [],
+      accounts: (st.accounts || []).map((a) => ({ id: a.id, label: a.label, color: a.color, signedIn: !!a.signedIn })) });
   } catch (e) { return Object.assign(base, { ok: false, error: 'Not reachable: is it on, with Claude Hub open and Tailscale connected?' }); }
 })));
 H('machines:frame', (id) => { const x = machines().find((m) => m.id === id); return x ? { url: x.url, key: x.key } : null; });
