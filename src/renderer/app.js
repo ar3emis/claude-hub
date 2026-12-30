@@ -855,6 +855,7 @@ async function placeChat(sid, sp, from, fromSec) {
   if (first) toast((moved ? moved + '. ' : '') + 'Chats now stay in the order you give them.\nThe sort button above the list changes that.'); else if (moved) toast(moved);
 }
 $('tree').addEventListener('dragend', () => { DRAG.sid = null; DRAG.proj = null; DRAG.usecHdr = null; DRAG.sids = null; clearDrop(); $('tree').querySelectorAll('.dragging').forEach((x) => x.classList.remove('dragging')); renderTree(); });
+DragScroll.attach($('tree'), () => !!(DRAG.sid || DRAG.usecHdr || DRAG.proj)); // near or past the top or bottom of the list while dragging
 // ---- delete: no system dialog or sound; the chat disappears with a few seconds to undo ----
 function deleteSoft(sid) {
   const s = sess(sid); if (!s || DEL.has(sid)) return;

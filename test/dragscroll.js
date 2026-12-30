@@ -1,0 +1,22 @@
+'use strict';
+// Dragging in the chat list: it scrolls near and beyond its top and bottom edge, also with the mouse held still, and stops with the drag.
+const assert = require('assert');
+const D = require('../src/renderer/dragscroll');
+assert.strictEqual(D.speed(300, 100, 600), 0, 'the middle does not scroll');
+assert.ok(D.speed(150, 100, 600) < 0 && D.speed(101, 100, 600) < D.speed(150, 100, 600), 'near the top: up, faster closer to it');
+assert.ok(D.speed(20, 100, 600) < D.speed(101, 100, 600), 'above the list (search box, buttons): still up, faster');
+assert.ok(D.speed(590, 100, 600) > 0 && D.speed(900, 100, 600) > D.speed(590, 100, 600)); assert.strictEqual(D.speed(-100, 100, 600), D.speed(-500, 100, 600), 'and never faster than the top speed');
+assert.strictEqual(D.speed(150, 100, 190), 0, 'a very low list keeps a middle');
+const on = {}, doc = { addEventListener: (t, f) => { (on[t] = on[t] || []).push(f); } }, frames = [];
+const list = { scrollTop: 1000, getBoundingClientRect: () => ({ top: 100, bottom: 600, left: 0, right: 270 }) };
+let clock = 0, drag = false; D.attach(list, () => drag, doc, (f) => frames.push(f), () => clock);
+const fire = (t, e) => on[t].forEach((f) => f(e)), run = (n) => { for (let i = 0; i < n; i++) { clock += 16; const f = frames.shift(); if (f) f(); } };
+fire('dragover', { clientX: 50, clientY: 40 }); run(5); assert.strictEqual(list.scrollTop, 1000, 'not without a drag of the list');
+drag = true; fire('dragover', { clientX: 50, clientY: 40 }); run(30);
+const a = list.scrollTop; assert.ok(a < 700, 'held still above the list it goes on scrolling: ' + a);
+fire('dragover', { clientX: 50, clientY: 300 }); run(10); assert.strictEqual(list.scrollTop, a, 'back in the middle it rests');
+fire('dragover', { clientX: 50, clientY: 598 }); run(10); assert.ok(list.scrollTop > a);
+const b = list.scrollTop; fire('dragover', { clientX: 900, clientY: 40 }); run(10); assert.strictEqual(list.scrollTop, b, 'over the chat itself: no scrolling');
+fire('dragover', { clientX: 50, clientY: 110 }); run(5); const c = list.scrollTop; assert.ok(c < b); fire('drop', {}); run(10); assert.strictEqual(list.scrollTop, c, 'the drop ends it'); assert.strictEqual(frames.length, 0);
+fire('dragover', { clientX: 50, clientY: 110 }); run(3); drag = false; run(3); const d = list.scrollTop; run(10); assert.strictEqual(list.scrollTop, d, 'a drag given up ends it');
+console.log('DRAGSCROLL OK');
