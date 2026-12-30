@@ -2,7 +2,7 @@
 // Claude turns that survive a Hub restart (asked 2026-12-22: "can't you update just the app without interrupting any of the
 // chats"). Each turn runs under its own small host process (turnhost.js); the Hub only reads the files it writes, and after
 // a restart reads on from where it was. The object returned here looks like a child process to the runner.
-const fs = require('fs'), path = require('path'), cp = require('child_process'), EventEmitter = require('events');
+const fs = require('fs'), path = require('path'), cp = require('child_process'), EventEmitter = require('events'), later = require('./later');
 const store = require('./store');
 const HOST = path.join(store.DIR, 'host');
 const SCRIPT = path.join(HOST, 'turnhost.js'), MCP = path.join(HOST, 'hub-mcp.js'), LAZY = path.join(HOST, 'lazy-mcp.js');
@@ -68,7 +68,7 @@ class HostedProc extends EventEmitter {
     let moved = false;
     for (let b; (b = this.read('out.jsonl', this.off, !final)); ) { this.off += b.length; this.stdout.emit('data', b); moved = true; }
     // Remember how far the chat has taken the output, so a restarted Hub reads on from there.
-    if (moved && !final) { try { writeAtomic(path.join(this.dir, 'state.json'), JSON.stringify(Object.assign({ offset: this.off }, this.state()))); } catch {} }
+    if (moved && !final) { try { later.save(path.join(this.dir, 'state.json'), JSON.stringify(Object.assign({ offset: this.off }, this.state()))); } catch {} }
   }
   tick() {
     if (this.closed) return;
@@ -89,9 +89,9 @@ class HostedProc extends EventEmitter {
     if (this.closed) return; this.closed = true; clearInterval(this.timer); this.release();
     this.emit('exit', code); this.emit('close', code);
   }
-  kill() { try { cp.spawn('taskkill', ['/pid', String(this.pid), '/t', '/f'], { windowsHide: true }); } catch { try { process.kill(this.pid); } catch {} } return true; }
+  kill() { require('./off').execFile('taskkill', ['/pid', String(this.pid), '/t', '/f'], { windowsHide: true }, () => {}); return true; }
   dispose() {
-    clearInterval(this.timer); this.release(); const rm = () => fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    clearInterval(this.timer); this.release(); later.drop(path.join(this.dir, 'state.json')); const rm = () => fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     try { rm(); } catch { setTimeout(() => { try { rm(); } catch {} }, 1500); } // the host may still be closing
   }
 }

@@ -56,14 +56,17 @@ async function mic() {
 }
 function close() { clearTimeout(retry); if (stream) stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); stream = null; orb.style.setProperty('--l', 0); }
 const again = () => { if (stream) { close(); mic(); } };
-navigator.mediaDevices.addEventListener('devicechange', () => { clearTimeout(again.t); again.t = setTimeout(again, 800); });
+navigator.mediaDevices.addEventListener('devicechange', () => { if (!live.size) drop(); clearTimeout(again.t); again.t = setTimeout(again, 800); });
 window.addEventListener('storage', (e) => { if (e.key === 'micId') again(); });
 
 // ---------- her voice ----------
-let guard = null, more = false; // more: the sentence is still being spoken
-const ended = () => { clearTimeout(guard); live.clear(); next = 0; comp.played(); };
+// The way to the loudspeaker is opened for each thing she says and closed when she is silent. One kept open for hours went
+// dead when the loudspeaker changed: it looked as if it played, and nothing was heard (2026-12-30).
+let guard = null, more = false, idle = null; // more: the sentence is still being spoken
+const drop = () => { clearTimeout(idle); const o = out; out = null; if (o && o.state !== 'closed') o.close().catch(() => {}); };
+const ended = () => { clearTimeout(guard); clearTimeout(idle); if (live.size) drop(); else idle = setTimeout(() => { if (!live.size && !more) drop(); }, 3000); live.clear(); next = 0; comp.played(); };
 comp.on('play', (m) => {
-  more = m.more; if (!m.pcm) { if (!live.size) ended(); return; }
+  clearTimeout(idle); more = m.more; if (!m.pcm) { if (!live.size) ended(); return; }
   if (!out || out.state === 'closed') { const o = out = new AudioContext({ latencyHint: 'interactive', sampleRate: m.rate }); o.onerror = () => { if (out === o) { out = null; ended(); } }; } if (out.state === 'suspended') out.resume();
   const raw = Uint8Array.from(atob(m.pcm), (c) => c.charCodeAt(0)), pcm = new Int16Array(raw.buffer), b = out.createBuffer(1, pcm.length, m.rate), d = b.getChannelData(0);
   for (let i = 0; i < pcm.length; i++) d[i] = pcm[i] / 32768;
@@ -72,7 +75,8 @@ comp.on('play', (m) => {
   live.add(s); s.onended = () => { if (live.delete(s) && !live.size && !more) ended(); };
   clearTimeout(guard); guard = setTimeout(ended, (next - out.currentTime) * 1000 + 2500); // a loudspeaker that vanished never says it is done
 });
-comp.on('hush', () => { clearTimeout(guard); for (const s of live) { s.onended = null; try { s.stop(); } catch {} } live.clear(); next = 0; });
+comp.on('hush', () => { clearTimeout(guard); for (const s of live) { s.onended = null; try { s.stop(); } catch {} } live.clear(); next = 0; idle = setTimeout(() => { if (!live.size) drop(); }, 3000); });
+comp.on('renew', () => { if (!live.size) drop(); });
 
 // ---------- the orb: click = microphone on or off, drag = move, right click = menu ----------
 document.addEventListener('mousemove', (e) => {

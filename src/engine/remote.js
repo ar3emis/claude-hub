@@ -17,7 +17,9 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 let server = null; let opts = null; const clients = new Set(); const fails = new Map(); let lastErr = '';
 
-function tailscaleIp() {
+let tsAt = 0, tsWas = null; // asking Windows for its networks can take a second
+function tailscaleIp() { if (Date.now() - tsAt > 20e3) { tsWas = findTailscale(); tsAt = Date.now(); } return tsWas; }
+function findTailscale() {
   for (const [name, list] of Object.entries(os.networkInterfaces())) {
     for (const a of list || []) {
       if (a.family !== 'IPv4' || a.internal) continue;

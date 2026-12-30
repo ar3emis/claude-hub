@@ -472,6 +472,8 @@ def main():
                 vad.reset()
             elif "learn" in m:
                 say({"ev": "learned", "ok": learn(m["learn"]), "learned": who["n"]})
+            elif "sound" in m:  # she spoke for so many seconds: did it come out of a loudspeaker?
+                say(dict(pc.level(m["sound"]) if pc else {"level": None}, ev="sound"))
             elif "adapt" in m:
                 adapt()
             elif "forget" in m:

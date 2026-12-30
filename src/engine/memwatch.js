@@ -2,7 +2,7 @@
 // Free RAM and graphics memory, watched all the time. The sidebar always shows both, and the Hub warns when less than
 // the floor of RAM is free (10 GB unless set) or the graphics card is over 93% full: a PC that runs into either starts
 // swapping and every chat, render and editor on it slows to a crawl.
-const os = require('os'), { execFile } = require('child_process');
+const os = require('os'), { execFile } = require('./off');
 const gb = (b) => Math.round((b / 2 ** 30) * 10) / 10;
 
 function gpu() {

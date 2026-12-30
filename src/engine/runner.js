@@ -1407,7 +1407,7 @@ class Runner extends EventEmitter {
   listClaudeProcs(strict = false) {
     return new Promise((resolve) => {
       const ps = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
-      require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 20000, maxBuffer: 16 << 20 }, (err, out) => {
+      require('./off').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 20000, maxBuffer: 16 << 20 }, (err, out) => {
         if (err) return resolve(strict ? null : []);
         if (!out.trim()) return resolve([]);
         try { const j = JSON.parse(out); resolve(Array.isArray(j) ? j : [j]); } catch { resolve(strict ? null : []); }
@@ -1440,7 +1440,7 @@ class Runner extends EventEmitter {
     const hits = procs.filter((x) => x.CommandLine && x.ProcessId !== process.pid && x.ParentProcessId !== process.pid && !ours.has(x.ProcessId) && !ours.has(x.ParentProcessId)
       && ids.some((id) => new RegExp(`--(resume|session-id)[= ]"?${id}\\b`).test(x.CommandLine)));
     for (const x of hits) {
-      try { require('child_process').spawnSync('taskkill', ['/pid', String(x.ProcessId), '/t', '/f'], { windowsHide: true }); } catch {}
+      await new Promise((r) => require('./off').execFile('taskkill', ['/pid', String(x.ProcessId), '/t', '/f'], { windowsHide: true, timeout: 60e3 }, () => r()));
       const prof = /ClaudeProfiles[\\/]([^\\/]+)/i.exec(x.ExecutablePath || x.CommandLine || '');
       const where = prof ? `the Claude desktop app (profile ${prof[1]})` : /AnthropicClaude|Claude[\\/]claude-code/i.test(x.ExecutablePath || '') ? 'the Claude desktop app' : 'another window';
       this.emitEv(s.id, { k: 'notice', text: `Stopped the copy of this chat that was still running in ${where}. It continues only here now; opening it there later shows everything done here.` });

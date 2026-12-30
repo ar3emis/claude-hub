@@ -180,7 +180,7 @@ class Tracker extends EventEmitter {
     if (!this.file) return;
     const o = { keys: {} };
     for (const [k, v] of this.keys) o.keys[k] = { meta: v.meta, root: v.root, known: [...v.known.values()].filter((x) => !x.dead || Date.now() - x.dead < 15 * 60e3) };
-    try { fs.writeFileSync(this.file + '.tmp', JSON.stringify(o)); fs.renameSync(this.file + '.tmp', this.file); } catch {}
+    require('./later').save(this.file, JSON.stringify(o));
   }
   schedule() {
     if (this.timer) return;

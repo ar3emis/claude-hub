@@ -13,7 +13,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawn, execFile } = require('child_process');
+const { spawn } = require('child_process'), { execFile } = require('./off');
 const store = require('./store');
 
 const DEF = { on: true, url: 'http://127.0.0.1:11434', model: 'auto', workModel: 'auto', where: 'auto', overseer: true, fallback: false };

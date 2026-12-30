@@ -5,7 +5,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile } = require('./off');
 const store = require('./store');
 const share = require('./share');
 const review = require('./review');
@@ -65,7 +65,7 @@ async function findTranscript(id) {
   const all = [];
   for (const r of review.roots()) {
     let subs = []; try { subs = await fsp.readdir(path.join(r.dir, 'projects')); } catch {}
-    for (const sub of subs) { const f = path.join(r.dir, 'projects', sub, id + '.jsonl'); if (fs.existsSync(f)) all.push(f); }
+    await Promise.all(subs.map(async (sub) => { const f = path.join(r.dir, 'projects', sub, id + '.jsonl'); try { await fsp.access(f); all.push(f); } catch {} })); // not in place: hundreds of looks on a busy disk stopped the app for 19 s (2026-12-30)
   }
   if (!all.length) return null;
   FILE_OF.set(id, { all, at: Date.now() });

@@ -139,7 +139,7 @@ async function status(a) {
 // is started with -cefdebug=<port>. The request is typed into that page's own chat box and its Send button pressed
 // inside the page (DOM only, nothing reaches Windows input), then the agent's transcript is checked for it.
 const http = require('http');
-const { execFile } = require('child_process');
+const { execFile } = require('./off');
 
 function editorPorts() {
   const cmd = "Get-CimInstance Win32_Process -Filter \"Name='UnrealEditor.exe'\" | ForEach-Object { [string]$_.ProcessId + ' ' + $_.CommandLine }";

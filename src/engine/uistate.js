@@ -5,9 +5,9 @@
 const fs = require('fs'), path = require('path');
 const file = (dir) => path.join(dir, 'ui-state.json');
 function save(dir, data) {
-  try { fs.writeFileSync(file(dir) + '.tmp', JSON.stringify(data)); fs.renameSync(file(dir) + '.tmp', file(dir)); return true; } catch { return false; }
+  return require('./later').save(file(dir), JSON.stringify(data));
 }
-function load(dir) { try { return JSON.parse(fs.readFileSync(file(dir), 'utf8')); } catch { return null; } }
+function load(dir) { try { return JSON.parse(require('./later').peek(file(dir)) || fs.readFileSync(file(dir), 'utf8')); } catch { return null; } }
 const IDLE_TYPING = 3 * 60e3, JUST_NOW = 20e3, BEAT = 20e3;
 // Dictating (and the window still reports it), text in the box touched in the last 3 minutes, or anything typed or sent
 // in the last 20 seconds. Older unsent text does not hold an update back: it is there again afterwards.

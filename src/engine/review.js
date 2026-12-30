@@ -126,9 +126,10 @@ async function mine(file, st, opts = {}) {
   return r;
 }
 
+const THERE = new Set(); // account folders seen on disk: they do not go away again, and roots() is asked for all the time
 function roots() {
   const seen = new Set(); const out = [];
-  const add = (dir, label, color, id) => { const k = dir.toLowerCase(); if (seen.has(k) || !fs.existsSync(path.join(dir, 'projects'))) return; seen.add(k); out.push({ dir, label, color, id }); };
+  const add = (dir, label, color, id) => { const k = dir.toLowerCase(); if (seen.has(k) || (!THERE.has(k) && !fs.existsSync(path.join(dir, 'projects')))) return; THERE.add(k); seen.add(k); out.push({ dir, label, color, id }); };
   for (const a of store.state.accounts) add(a.configDir, a.label, a.color, a.id);
   add(path.join(os.homedir(), '.claude'), 'Claude desktop', '#8a877f', null);
   return out;

@@ -125,6 +125,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.strictEqual(pass('hub_send', '{"error":"no single chat matches that"}', 'Which chat do you mean?').length, 1); assert.strictEqual(pass('hub_read', OK, 'Which one do you mean?').length, 1);
     assert.ok(/NEVER ask about it/.test(e.prompt())); }
 
+  // ---- does her voice reach the loudspeaker? Silence: opened again and said once more, then she writes it; low volume is written
+  { cfg({ on: false }); Object.assign(e, { queue: [], playing: false, hearing: false, turn: false, mute: 0, lowSaid: 0 }); cfg(); const says = (o) => { e.speak('The render is done now.'); const id = mouth.filter((m) => m.text).pop().id; mouth.length = 0; ear.length = 0; win.length = 0; e.voiced({ id, pcm: 'A'.repeat(160000), rate: 24000 }); e.voiced({ id, end: 1 }); e.played(); assert.ok(ear.some((m) => m.sound >= 0), 'asks the ear'); e.turn = false; e.heard(Object.assign({ ev: 'sound', name: 'Speakers', vol: 0.5, mute: false, sure: true }, o)); return texts(); };
+    assert.deepStrictEqual(says({ level: 0.3 }), []); assert.ok(!win.some((m) => m.k === 'renew'));
+    assert.deepStrictEqual(says({ level: 0, sure: false }), []); assert.ok(win.some((m) => m.k === 'renew'), 'not sure: only opened again');
+    assert.deepStrictEqual(says({ level: 0 }), ['The render is done now.'], 'said once more'); e.queue = []; assert.deepStrictEqual(says({ level: 0 }), [], 'only once'); assert.ok(win.some((m) => /No sound comes out/.test(m.her || '')));
+    says({ level: 0.3, vol: 0.06 }); assert.ok(win.some((m) => /at 6%/.test(m.her || ''))); says({ level: 0.3, vol: 0.06 }); assert.ok(!win.some((m) => /at 6%/.test(m.her || '')), 'not every time'); assert.deepStrictEqual(says({ level: null }), []); }
+
   // ---- a helper that hangs or dies comes back
   const log = [], py = path.join(process.env.CLAUDEHUB_DATA, 'part.js'); fs.writeFileSync(py, 'console.log(JSON.stringify({ready:true}));process.stdin.on("data",()=>{});');
   const spawnless = Object.assign(Object.create(H.Helper.prototype), {}); assert.ok(spawnless.check); const hp = new H.Helper({ python: process.execPath, file: py, env: {}, log: (l) => log.push(l) }); hp.start = ((o) => function () { this.starts = (this.starts || 0) + 1; return o.call(this); })(hp.start);

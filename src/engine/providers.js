@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawn, execFile } = require('child_process');
+const { spawn } = require('child_process'), { execFile } = require('./off');
 const store = require('./store');
 const ext = require('./extaccounts'); // the accounts of each AI (Accounts panel)
 

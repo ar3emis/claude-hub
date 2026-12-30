@@ -545,8 +545,8 @@ function docAbs(p, sid) {
 const DIRS = new Map();
 function chatDirs(sid) {
   const had = DIRS.get(sid); if (had && Date.now() - had.at < 5 * 60e3) return had.list;
-  const list = [], seen = new Set(), checked = new Map(); let stats = 0;
-  const isDir = (d) => { if (!checked.has(d)) { if (stats >= 250) { checked.set(d, false); return false; } stats++; let k = false; try { k = fs.statSync(d).isDirectory(); } catch {} checked.set(d, k); } return checked.get(d); };
+  const list = [], seen = new Set(), checked = new Map(); let stats = 0; const t0 = Date.now(); // a slow disk: what was found in half a second has to do
+  const isDir = (d) => { if (!checked.has(d)) { if (stats >= 250 || Date.now() - t0 > 500) { checked.set(d, false); return false; } stats++; let k = false; try { k = fs.statSync(d).isDirectory(); } catch {} checked.set(d, k); } return checked.get(d); };
   const take = (raw) => {
     const seg = raw.replace(/\\\\/g, '\\').replace(/\//g, '\\').split('\\').filter(Boolean); let cur = seg[0] + '\\';
     for (let i = 1; i < seg.length; i++) {
@@ -1840,5 +1840,5 @@ app.whenReady().then(async () => {
 });
 // You clicked the Start menu / desktop icon while it already runs (e.g. started at sign-in): bring that window up.
 app.on('second-instance', (_e, argv) => { if (win && !(argv || []).includes('--at-login')) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
-app.on('before-quit', () => { runner.shutdown(); if (!process.env.CLAUDEHUB_SELFTEST) slots.restarted(); try { require('./engine/proctrack').stopHelper(); } catch {} try { companion.stop(); } catch {} voice.cancel(); voice.unload(); store.save(true); });
+app.on('before-quit', () => { runner.shutdown(); if (!process.env.CLAUDEHUB_SELFTEST) slots.restarted(); try { require('./engine/proctrack').stopHelper(); } catch {} try { companion.stop(); } catch {} voice.cancel(); voice.unload(); store.save(true); require('./engine/later').flush(); });
 app.on('window-all-closed', () => app.quit());

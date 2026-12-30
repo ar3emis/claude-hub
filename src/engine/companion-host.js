@@ -153,6 +153,7 @@ class Engine {
     if (m.ev === 'learned') { this.learned = m.learned; return this.ui(); }
     if (m.error) return this.log('ear: ' + m.error);
     if (m.ev === 'mic') return this.others(m.who);
+    if (m.ev === 'sound') return this.sound(m);
     if (!this.live() || this.held) return;
     if (['me', 'words', 'part', 'draft', 'on', 'pause'].includes(m.ev)) { clearTimeout(this.deaf); this.deaf = setTimeout(() => this.heard({ ev: 'other', secs: 0 }), 40e3); }
     if (m.ev === 'me') { this.hearing = true; this.yours(); return this.ui(); } // you talk: she stops talking
@@ -408,13 +409,29 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     const q = this.queue.find((x) => x.id === m.id); if (!q) return; // hushed meanwhile
     if (m.pcm) { // it comes in pieces, while she is still working the sentence out
       if (q.at) { this.log(`first sound after ${Date.now() - q.at} ms`); q.at = 0; }
+      if (!this.playing) this.voiceOut = { at: Date.now(), secs: 0, texts: [] }; if (this.voiceOut) { this.voiceOut.secs += m.pcm.length * 0.375 / m.rate; if (!q.said) this.voiceOut.texts.push(q.text); }
       this.playing = true; this.link.window({ k: 'play', pcm: m.pcm, rate: m.rate, more: true }); if (!q.said) { q.said = true; this.ui({ her: shown(q.text) }); } return;
     }
     this.queue.splice(this.queue.indexOf(q), 1); if (m.error) this.log('voice: ' + m.error);
     if (!this.queue.length) this.link.window({ k: 'play', more: false }); this.ui();
   }
-  played() { this.playing = false; this.ui(); } // the window has nothing left to play
-  hush() { if (this.playing || this.queue.length) this.hushed = Date.now(); this.gen++; this.queue = []; this.playing = false; clearTimeout(this.musing); if (this.mouth) this.mouth.send({ hush: 1 }); this.link.window({ k: 'hush' }); }
+  // The window has nothing left to play. Did it reach the loudspeaker? The ear hears what the PC plays and knows.
+  played() {
+    const v = this.voiceOut; this.voiceOut = null; this.playing = false; this.ui();
+    if (v && v.secs >= 1.5 && this.ear) { this.checkOut = v; this.ear.send({ sound: (Date.now() - v.at) / 1000 }); }
+  }
+  sound(m) {
+    const v = this.checkOut; this.checkOut = null; if (!v || m.level == null) return;
+    if (m.level < 0.0005) {
+      this.link.window({ k: 'renew' }); if (!m.sure) return; const again = Date.now() - (this.mute || 0) < 120e3; this.mute = Date.now();
+      this.log(`no sound came out of the loudspeaker (${m.name || '?'}): ${again ? 'still not after opening it again' : 'opened again and said once more'}`);
+      if (again) this.ui({ her: 'No sound comes out of my loudspeaker. Please check the sound output in Windows.' });
+      else if (this.live() && !this.held && !this.hearing && !this.turn && !this.playing && !this.queue.length) for (const t of v.texts) this.utter(t);
+      return;
+    }
+    if (m.vol != null && (m.mute || m.vol <= 0.1) && Date.now() - (this.lowSaid || 0) > 10 * 60e3) { this.lowSaid = Date.now(); this.log(`Windows volume ${m.mute ? 'is off' : Math.round(m.vol * 100) + '%'} on ${m.name}`); this.ui({ her: `${m.name}: Windows volume is ${m.mute ? 'muted' : 'at ' + Math.round(m.vol * 100) + '%'}, you may not hear me` }); }
+  }
+  hush() { if (this.playing || this.queue.length) this.hushed = Date.now(); this.gen++; this.queue = []; this.playing = false; this.voiceOut = null; clearTimeout(this.musing); if (this.mouth) this.mouth.send({ hush: 1 }); this.link.window({ k: 'hush' }); }
 }
 module.exports = { Engine, Helper, named, short, sentences, firstPiece, spoken, VOICES };
 

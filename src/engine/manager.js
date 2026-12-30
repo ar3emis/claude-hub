@@ -6,7 +6,7 @@
 // pause/resume/reorder the Unreal queue, review videos frame by frame, and keep the lessons list that every chat gets.
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile } = require('./off');
 const store = require('./store');
 const slots = require('./slots');
 const review = require('./review');

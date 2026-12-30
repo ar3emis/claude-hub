@@ -86,6 +86,7 @@ class Tape:
     """The last moments of one loudspeaker, by the clock."""
 
     def __init__(self, rate):
+        self.born = time.perf_counter()
         self.rate, self.parts, self.lock = rate, collections.deque(), threading.Lock()
 
     def put(self, at, x):
@@ -115,6 +116,7 @@ class Speakers:
 
     def __init__(self, read):
         self.read, self.tapes = read, {}
+        self.works, self.out = False, None  # listening in works here; (name, volume 0..1, muted) of the Windows default
 
     def sound(self, start, end):  # the loudest loudspeaker in that time, or None when all were quiet
         best, top = None, QUIET
@@ -124,6 +126,19 @@ class Speakers:
             if r > top:
                 best, top = x, r
         return best
+
+    def level(self, secs):
+        """The loudest moment any loudspeaker had in the last `secs` seconds. sure: it was listened to from the start."""
+        if not self.works:
+            return {"level": None}
+        now, top, sure = time.perf_counter(), 0.0, False
+        for t in list(self.tapes.values()):
+            sure = sure or t.born <= now - secs + 1.0
+            x = t.get(now - secs, now)
+            if len(x):
+                top = max(top, float(np.abs(x).max()))
+        name, vol, mute = self.out or ("", None, False)
+        return {"level": round(top, 5), "sure": sure, "name": name, "vol": vol, "mute": mute}
 
     def early(self, mic, end):
         """While the sentence is still going on: is this plainly the PC's own sound?"""
@@ -176,9 +191,35 @@ def watch(speakers, tell=lambda m: None):
         _methods_ = [_m("Initialize", _in(ctypes.c_int), _in(U), _in(ctypes.c_int64), _in(ctypes.c_int64), _in(ctypes.c_void_p), _in(ctypes.c_void_p)), _m("a"), _m("b"), _m("c"), _m("d"), _m("GetMixFormat", _out(ctypes.c_void_p)), _m("e"),
                      _m("Start"), _m("Stop"), _m("Reset"), _m("f"), _m("GetService", _in(POINTER(GUID)), _out(POINTER(IUnknown)))]
 
+    class Key(ctypes.Structure):
+        _fields_ = [("group", GUID), ("n", U)]
+
+    class Value(ctypes.Structure):
+        _fields_ = [("kind", ctypes.c_uint16), ("x", ctypes.c_uint16 * 3), ("text", ctypes.c_void_p), ("y", ctypes.c_void_p)]
+
+    class Store(IUnknown):  # IPropertyStore
+        _iid_ = GUID("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+        _methods_ = [_m("a"), _m("b"), _m("GetValue", _in(POINTER(Key)), _in(POINTER(Value)))]
+
     class Named(IUnknown):  # IMMDevice, as far as its name
         _iid_ = mw.Device._iid_
-        _methods_ = mw.Device._methods_ + [_m("OpenPropertyStore"), _m("GetId", _out(ctypes.c_void_p))]
+        _methods_ = mw.Device._methods_ + [_m("OpenPropertyStore", _in(U), _out(POINTER(Store))), _m("GetId", _out(ctypes.c_void_p))]
+
+    class Volume(IUnknown):  # IAudioEndpointVolume
+        _iid_ = GUID("{5CDF2C82-841E-4546-9722-0CF74078229A}")
+        _methods_ = [_m(c) for c in "abcdef"] + [_m("GetVolume", _out(ctypes.c_float))] + [_m(c) for c in "ghijk"] + [_m("GetMute", _out(ctypes.c_int))]
+
+    class Default(IUnknown):  # IMMDeviceEnumerator, with the default device
+        _iid_ = mw.Enumerator._iid_
+        _methods_ = mw.Enumerator._methods_ + [_m("GetDefault", _in(U), _in(U), _out(POINTER(mw.Device)))]
+
+    def default():  # name, volume and mute of the loudspeaker Windows uses
+        d, v = found.QueryInterface(Default).GetDefault(0, 0), Value()
+        d.QueryInterface(Named).OpenPropertyStore(0).GetValue(Key(GUID("{A45C254E-DF1C-4EFD-8020-67D146A850E0}"), 14), ctypes.byref(v))
+        name = ctypes.wstring_at(v.text) if v.kind == 31 and v.text else "Loudspeaker"
+        ctypes.windll.ole32.PropVariantClear(ctypes.byref(v))
+        e = d.Activate(Volume._iid_, 23, None).QueryInterface(Volume)
+        return name, round(e.GetVolume(), 2), bool(e.GetMute())
 
     free = ctypes.windll.ole32.CoTaskMemFree
     free.argtypes = [ctypes.c_void_p]
@@ -237,8 +278,14 @@ def watch(speakers, tell=lambda m: None):
             looked = now
             try:
                 live = playing()
+                speakers.works = True
             except (OSError, comtypes.COMError):
-                live = {}
+                live, speakers.works = {}, False
+            if live:
+                try:
+                    speakers.out = default()
+                except (OSError, comtypes.COMError):
+                    speakers.out = None
             for name, d in live.items():
                 if name not in on and bad.get(name, 0) < now:
                     try:

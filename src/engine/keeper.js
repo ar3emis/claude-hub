@@ -38,7 +38,7 @@ function place() {
   if (up && K.placed !== K.parent) { s.parentId = up.id; s.pinned = false; delete s.sectionId; K.placed = K.parent; save(); store.save(); R.emit('state'); }
   else if (s.parentId && !store.session(s.parentId)) { s.parentId = null; s.pinned = true; store.save(); R.emit('state'); }
 }
-const git = (dir, args) => new Promise((res) => cp.execFile('git', args, { cwd: dir, windowsHide: true, timeout: 30e3, maxBuffer: 1 << 24 }, (e, out) => res(e ? null : String(out))));
+const git = (dir, args) => new Promise((res) => require('./off').execFile('git', args, { cwd: dir, windowsHide: true, timeout: 30e3, maxBuffer: 1 << 24 }, (e, out) => res(e ? null : String(out))));
 // Uncommitted files with the time each was last touched (a deleted file counts from its folder).
 async function changes(dir) {
   const out = await git(dir, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']); if (out == null) return null;

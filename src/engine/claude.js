@@ -31,6 +31,7 @@ function envFor(account, extra) {
 }
 
 function run(account, args, opts = {}) {
+  if (!opts.onSpawn) return new Promise((resolve) => require('./off').execFile(CLAUDE, args, { cwd: opts.cwd || os.homedir(), env: envFor(account), timeout: opts.timeout || 0, maxBuffer: 64 << 20, input: opts.stdin }, (e, out, err) => resolve({ code: !e ? 0 : typeof e.code === 'number' ? e.code : e.killed ? null : -1, out, err: err || (e ? e.message : '') })));
   return new Promise((resolve) => {
     let out = '', err = '';
     const p = spawn(CLAUDE, args, { cwd: opts.cwd || os.homedir(), env: envFor(account), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
