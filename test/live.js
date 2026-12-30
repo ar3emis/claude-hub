@@ -16,7 +16,7 @@ setTimeout(()=>{out({type:'result',result:'done'});busy=false;run()},300)},50)};
 process.stdin.on('data',(d)=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.type==='control_request')q=q.filter((x)=>x.uuid!==m.request.message_uuid);else{q.push(m);setTimeout(run,20)}}}).on('end',()=>{ended=true;run()});`);
 (async () => {
   assert.ok(hosted.install()); runner.hosting = true; runner.hostCmd = () => [process.execPath, [FAKE]];
-  runner.scheduleUsage = () => {}; runner.syncHomeCopy = async () => {}; runner.stopOutsideCopies = async () => [];
+  runner.scheduleUsage = () => {}; runner.syncHomeCopy = async () => {}; runner.stopOutsideCopies = async () => []; runner.listClaudeProcs = async () => [];
   store.state.accounts.push({ id: 'a', label: 'a', color: '#fff', configDir: path.join(D, 'acct'), enabled: true, signedIn: true, cooldownUntil: 0, usage: { five: { pct: 0 }, week: { pct: 0 }, scoped: {} } });
   const s = runner.createSession({ modelMode: 'sonnet', title: 't' }); s.titleManual = s.autoTitled = true; s.cwd = D;
   const got = () => { try { return fs.readFileSync(GOT, 'utf8').trim().split('\n').map((x) => JSON.parse(x)); } catch { return []; } };

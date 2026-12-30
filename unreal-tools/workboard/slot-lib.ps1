@@ -79,7 +79,10 @@ function Save-Slot($s) {
 # Runs a change while holding the machine-wide mutex, so two chats never take the slot together.
 function Invoke-Slot([scriptblock]$Body) {
   $m = New-Object Threading.Mutex($false, "Global\ClaudeUnrealSlot$(if ($env:SLOT_DRYRUN) { 'Test' })")
-  try { try { $got = $m.WaitOne(60000) } catch [Threading.AbandonedMutexException] { $got = $true }
+  # A lock that stays busy (an overloaded disk) is tried again instead of ending the caller's wait.
+  $ms = if ($env:SLOT_LOCK_MS) { [int]$env:SLOT_LOCK_MS } else { 60000 }
+  try { $got = $false
+    for ($i = 0; -not $got -and $i -lt 10; $i++) { try { $got = $m.WaitOne($ms) } catch [Threading.AbandonedMutexException] { $got = $true } }
     if (-not $got) { throw 'the slot is locked by another process' }
     $s = Read-Slot; $r = & $Body $s; Save-Slot $s; $r
   } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }

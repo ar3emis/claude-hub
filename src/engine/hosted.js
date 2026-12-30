@@ -76,7 +76,10 @@ class HostedProc extends EventEmitter {
       let x = ++this.ticks % 4 === 0 ? readJson(path.join(this.dir, 'exit.json')) : null; // twice a second is soon enough
       if (!x && this.ticks % 8 === 0) {
         let age = 0; try { age = Date.now() - fs.statSync(path.join(this.dir, 'beat')).mtimeMs; } catch {}
-        if (!alive(this.pid) || age > 60000) x = readJson(path.join(this.dir, 'exit.json')) || { code: -1 }; // the host was ended from outside
+        // A late heartbeat alone is no end: on an overloaded disk a working host fell silent for over a minute, the chat was
+        // continued and ran twice (2026-12-30). A host that is stuck for good is ended first, then reported.
+        if (!alive(this.pid)) x = readJson(path.join(this.dir, 'exit.json')) || { code: -1 }; // the host was ended from outside
+        else if (age > (this.stuckMs || 15 * 60000)) this.kill();
       }
       this.drain(false);
       if (x) { this.drain(true); this.close(x.code); }
@@ -103,6 +106,11 @@ function start(exe, args, { cwd, env, meta }) {
   writeAtomic(path.join(dir, 'meta.json'), JSON.stringify(Object.assign({ pid: c.pid }, meta)));
   return new HostedProc(dir, c.pid, meta);
 }
+// A silent host after a restart: still ours, or has the number gone to another program?
+function isHost(pid) {
+  try { return cp.execFileSync('tasklist', ['/FI', 'PID eq ' + Number(pid), '/FO', 'CSV', '/NH'], { windowsHide: true, encoding: 'utf8', timeout: 30000 }).toLowerCase().includes('"' + path.basename(EXE).toLowerCase() + '"'); }
+  catch { return true; } // cannot tell: keeping it never makes a second copy
+}
 // Turns left running (or finished meanwhile) by the previous Hub. Folders whose host is gone without a result are removed.
 function survivors() {
   let names = []; try { names = fs.readdirSync(LIVE); } catch {}
@@ -110,7 +118,7 @@ function survivors() {
   for (const n of names) {
     const dir = path.join(LIVE, n), meta = readJson(path.join(dir, 'meta.json'));
     let age = Infinity; try { age = Date.now() - fs.statSync(path.join(dir, 'beat')).mtimeMs; } catch {}
-    if (meta && (fs.existsSync(path.join(dir, 'exit.json')) || (alive(meta.pid) && age < 60000))) out.push(new HostedProc(dir, meta.pid, meta, readJson(path.join(dir, 'state.json'))));
+    if (meta && (fs.existsSync(path.join(dir, 'exit.json')) || (alive(meta.pid) && (age < 60000 || isHost(meta.pid))))) out.push(new HostedProc(dir, meta.pid, meta, readJson(path.join(dir, 'state.json'))));
     else { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
   }
   return out;

@@ -236,6 +236,20 @@ class Runner extends EventEmitter {
       return { queued: true };
     }
     if (this.rewinds) this.rewinds.delete(sid); // a new message makes the last rewind final
+    // Nothing continues or wakes a chat by itself while a claude process of its session still works: two copies drove the
+    // same Unreal (2026-12-30). It waits for that one to end.
+    if (opts.auto && s.cliSessionId) {
+      this.checking = this.checking || new Set();
+      if (this.checking.has(sid)) { this.enqueue(s, prompt, opts); store.save(); this.emit('state'); return { queued: true }; }
+      this.checking.add(sid);
+      let clear = false;
+      // It counts as running while it is checked: a restart now picks the message up again instead of losing it.
+      const before = s.status; s.currentPrompt = opts.killReq || prompt; this.setStatus(s, 'running');
+      try { clear = await this.waitForCopies(s); } finally { this.checking.delete(sid); }
+      if (!this.quitting && !this.procs.has(sid)) { s.currentPrompt = null; this.setStatus(s, before === 'running' ? 'idle' : before); }
+      if (!clear) return { error: opts.recovery ? 'recovery cancelled' : 'cancelled while waiting for the running copy' };
+      if (this.procs.has(sid)) return this.send(sid, prompt, opts); // you wrote meanwhile: it goes into that turn
+    }
     // What the chat shows for this turn: the user's own message as theirs; anything automatic as a note that says who sent it.
     if (opts.parts) for (const pt2 of opts.parts) this.emitEv(sid, { k: 'auto', by: pt2.from, text: pt2.text, at: pt2.at || undefined });
     else if (opts.from) this.emitEv(sid, { k: 'auto', by: opts.from, text: prompt, at: opts.at || undefined });
@@ -1389,6 +1403,24 @@ class Runner extends EventEmitter {
         try { const j = JSON.parse(out); resolve(Array.isArray(j) ? j : [j]); } catch { resolve(strict ? null : []); }
       });
     });
+  }
+  // Resolves true once no claude process of this chat's session runs apart from the turns this Hub follows; false when the
+  // chat was stopped, paused or the Hub is quitting meanwhile. Without a process list it gives up after some 10 minutes.
+  async waitForCopies(s) {
+    const was = [!!s.userStopped, !!s.paused, !!s.archived];
+    const ids = [s.cliSessionId, s.desktopId].filter(Boolean);
+    for (let n = 0, blind = 0, told = false; ; n++) {
+      const procs = await this.listClaudeProcs(true);
+      if (this.quitting || (s.userStopped && !was[0]) || (s.paused && !was[1]) || (s.archived && !was[2])) return false;
+      if (this.procs.has(s.id)) return true;
+      const ours = new Set([...this.procs.values()].map((p) => p.pid));
+      const copy = (procs || []).find((x) => x.CommandLine && !ours.has(x.ProcessId) && !ours.has(x.ParentProcessId)
+        && ids.some((id) => new RegExp(`--(resume|session-id)[= ]"?${id}\\b`).test(x.CommandLine)));
+      if (procs) { blind = 0; if (!copy) return true; }
+      else if (++blind >= 20) return true;
+      if (copy && !told && n >= 2) { told = true; this.emitEv(s.id, { k: 'notice', text: `This chat is still working in another process (claude ${copy.ProcessId}). It is continued when that one has ended.` }); }
+      await new Promise((r) => setTimeout(r, (this.copyWait || 2000) * Math.min(n + 1, 15)));
+    }
   }
   async stopOutsideCopies(s, ids) {
     ids = [...new Set(ids.filter(Boolean))]; if (!ids.length) return [];
