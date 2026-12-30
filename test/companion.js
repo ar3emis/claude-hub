@@ -116,6 +116,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     // "stop" needs no name while she talks or works
     said('Tell me about the project from last week'); init(); tool('mcp__hub__hub_read'); ctl.length = 0; said('Stop.'); assert.deepStrictEqual(ctl, ['interrupt']); cut(); texts(); }
 
+  // ---- a request went to a chat: she asks nothing more about it, only a yes she really needs
+  { const pass = (text, res, ask) => { e.pending = null; e.turn = false; e.queue = []; e.playing = false; e.t0 = 0; said('Tell the trailer chat to draft a reply and just tell him that the ice can get in'); init(); ev({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'mcp__hub__' + text, id: 't1' } }); clearTimeout(e.acking); e.acking = null; e.reply({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: res }] } }); block(ask); done(); return texts(); };
+    const OK = '{"ok":true,"chat":"Trailer"}';
+    assert.deepStrictEqual(pass('hub_send', OK, 'Okay, the trailer chat has it. What did you mean with the ice? I missed that.'), ['Okay, the trailer chat has it.']); assert.ok(!/ice/.test(e.recent[e.recent.length - 1].text) && !e.question);
+    assert.deepStrictEqual(pass('hub_send', OK, 'What was that last bit?'), ['Okay.']);
+    assert.strictEqual(pass('hub_send', OK, "It has it. Should I delete the folder too? Say 'Iris, yes'.").length, 3, 'a yes she needs is asked');
+    assert.strictEqual(pass('hub_send', '{"error":"no single chat matches that"}', 'Which chat do you mean?').length, 1); assert.strictEqual(pass('hub_read', OK, 'Which one do you mean?').length, 1);
+    assert.ok(/NEVER ask about it/.test(e.prompt())); }
+
   // ---- a helper that hangs or dies comes back
   const log = [], py = path.join(process.env.CLAUDEHUB_DATA, 'part.js'); fs.writeFileSync(py, 'console.log(JSON.stringify({ready:true}));process.stdin.on("data",()=>{});');
   const spawnless = Object.assign(Object.create(H.Helper.prototype), {}); assert.ok(spawnless.check); const hp = new H.Helper({ python: process.execPath, file: py, env: {}, log: (l) => log.push(l) }); hp.start = ((o) => function () { this.starts = (this.starts || 0) + 1; return o.call(this); })(hp.start);

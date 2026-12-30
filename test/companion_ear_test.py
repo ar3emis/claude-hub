@@ -91,6 +91,14 @@ assert abs(mine(said[1][1]) - 2) < 0.1, said
 said, out, reads, longest = run([(NO, 1), (ME, 100), (NO, 3)])
 parts = [m for _, m in out if m.get("ev") == "part"]
 assert len(said) == 1 and said[0][0] > 101 and 3 <= len(parts) <= 4 and longest <= 26 and abs(sum(mine(m) for m in parts + [said[0][1]]) - 100) < 1, (parts, said)
+# a long request is cut between two words, not where the 25 s are full: every word (0.5 s, a breath of 0.1 s after it) stays whole
+words_, cuts = [(ME, 0.5), (0.02, 0.1)] * 75, []
+ear = ce.Ear(lambda w: True, lambda x: 0.5, lambda x: cuts.append(x.copy()) or "x", lambda m: None, direct=True)
+sound = np.concatenate([np.full(int(s * R), v, np.float32) for v, s in words_])
+for i in range(0, len(sound), 512):
+    ear.feed(sound[i:i + 512])
+assert len(cuts) == 1 and 17 * R < len(cuts[0]) <= 25 * R and abs(cuts[0][-1]) < 0.03 and abs(ear.buf[0]) < 0.03, (len(cuts), cuts[0][-1])
+assert abs(len(cuts[0]) + ear.len + len(ear.rest) - len(sound)) < 1, "nothing lost, nothing twice"
 # sound that arrives late and in one lump is worked off
 said, *_ = run([(NO, 1), (ME, 2), (NO, 1.6), (ME, 2), (NO, 3)], block=9 * R)
 assert len(said) == 2, said

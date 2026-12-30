@@ -275,6 +275,7 @@ FIRST decide whether it was meant for you. The user may be on the phone, talking
 - A video, film, call or song is never the user. Words that sound like a presenter, a tutorial, an advert or a story ("in this video", "go ahead and click", "you guys", a sentence out of nowhere about removing, buying or installing something) are not for you, and even less when the signs say that the PC is playing sound or that sentence is like what it plays.
 - When things they said just before were not for you and another voice was heard, they are probably in a conversation: then only your name or an unmistakable order to a PC counts.
 If it is not for you, reply with exactly - and nothing else, and use no tool. When you are not sure, it is also -: never ask whether they meant you, and never ask back about something odd that nobody would ask of you. They will say your name. The recognition makes mistakes: go by what was most likely meant. The user may correct you ("I meant you").
+WORDS THAT MAKE NO SENSE. In long speech a piece is often misheard and comes out as nonsense. NEVER ask about it and never mention it aloud: they cannot know what you heard, and having to explain it again annoys them. Take the likely meaning from the rest and do everything that is clear. In a message to a chat you may add the unclear piece at the end as "[unclear in the speech recognition: ...]", so nothing is lost. Ask only when without the answer nothing useful can be done at all, and then before you act. Once you have done the work or handed it to a chat you ask nothing more: the chat asks by itself when it needs something. When they tell you not to ask, say "Okay." and nothing else.
 Short answers like "yes" reach you only with your name in them. So when you need a yes or no, ask for it that way: "Should I send it? Say '${n}, yes'."
 
 DO WHAT WAS ASKED, now, with your tools. Never say you did something you did not do, and never answer an order with only words when a tool can carry it out. Several things in one sentence are all done.
@@ -342,19 +343,21 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
       else if (e.type === 'content_block_delta' && e.delta.text && this.block) {
         const b = this.block; b.buf += e.delta.text; b.all += e.delta.text;
         if (b.quiet == null && b.all.trim()) { b.quiet = /^-\s*$/.test(b.all.trim()) ? null : /^-/.test(b.all.trim()); if (b.quiet === false) this.crash = this.stuck = 0; }
-        if (b.quiet === false && b.gen === this.gen) { let s = sentences(b.buf, false); if (!s.out.length && !this.words) s = firstPiece(b.buf) || s; b.buf = s.rest; s.out.forEach((x) => this.speak(x)); }
+        if (b.quiet === false && b.gen === this.gen) { let s = sentences(b.buf, false); if (!s.out.length && !this.words) s = firstPiece(b.buf) || s; b.buf = s.rest; s.out.forEach((x) => this.tellOr(b, x)); }
       } else if (e.type === 'content_block_stop' && this.block) {
         const b = this.block; this.block = null;
-        if (b.quiet === false && b.gen === this.gen) { sentences(b.buf, true).out.forEach((x) => this.speak(x)); const said = shown(spoken(b.all)); if (this.hearing) this.later.push({ note: said, draft: this.draft != null }); else this.note('her', said); }
+        if (b.quiet === false && b.gen === this.gen) { sentences(b.buf, true).out.forEach((x) => this.tellOr(b, x)); let said = shown(spoken(b.all));
+          if (b.kept) { if (named(b.kept.join(' '), this.cfg.name)) b.kept.forEach((x) => this.speak(x)); else { said = said.slice(0, Math.max(0, said.indexOf(shown(b.kept[0])))).trim(); this.log('a question after the work was handed over: not asked'); if (!this.words && !said) { said = 'Okay.'; this.speak(said); } } }
+          if (!said) return; if (this.hearing) this.later.push({ note: said, draft: this.draft != null }); else this.note('her', said); }
         else if (b.quiet !== false && b.gen === this.gen && this.t0) { this.log(`not meant for her (${Date.now() - this.t0} ms; ${this.meta})`); this.t0 = 0; this.aside(); const i = this.recent.map((r) => r.who).lastIndexOf('you'); if (i >= 0) this.recent.splice(i, 1); this.link.window({ k: 'skip' }); }
       }
       return;
     }
     if (m.type === 'user' && this.job) { // what a tool answered
-      for (const c of [].concat((m.message && m.message.content) || [])) if (c && c.type === 'tool_result') { const job = this.jobs.get(c.tool_use_id) || this.job; this.jobs.delete(c.tool_use_id); const t = [].concat(c.content || []).map((x) => (typeof x === 'string' ? x : x.text || '')).join(' ').replace(/\s+/g, ' '); this.bad = c.is_error ? 'x' : ''; this.log(`tool ${job.name}: ${Date.now() - job.at} ms${c.is_error ? ', failed: ' + t.slice(0, 160) : ''}`); }
+      for (const c of [].concat((m.message && m.message.content) || [])) if (c && c.type === 'tool_result') { const job = this.jobs.get(c.tool_use_id) || this.job; this.jobs.delete(c.tool_use_id); const t = [].concat(c.content || []).map((x) => (typeof x === 'string' ? x : x.text || '')).join(' ').replace(/\s+/g, ' '); this.bad = c.is_error ? 'x' : ''; if (!c.is_error && /hub_(send|new)$/.test(job.name) && !/"?error"?\s*:/.test(t.slice(0, 200))) this.passed = true; this.log(`tool ${job.name}: ${Date.now() - job.at} ms${c.is_error ? ', failed: ' + t.slice(0, 160) : ''}`); }
       return;
     }
-    if (m.type === 'system' && m.subtype === 'init') { const tools = (m.mcp_servers || []).map((x) => `${x.name} ${x.status}`).join(', '); if (tools && tools !== this.tools) this.log('tools: ' + (this.tools = tools)); this.turn = true; this.acted = false; this.words = 0; this.bad = ''; this.job = null; return; }
+    if (m.type === 'system' && m.subtype === 'init') { const tools = (m.mcp_servers || []).map((x) => `${x.name} ${x.status}`).join(', '); if (tools && tools !== this.tools) this.log('tools: ' + (this.tools = tools)); this.turn = true; this.acted = false; this.words = 0; this.bad = ''; this.passed = false; this.job = null; return; }
     if (m.type !== 'result') return;
     clearTimeout(this.still); const u = m.usage || {}, cut = m.subtype === 'error_during_execution', bad = m.is_error && !cut;
     if (u.input_tokens != null && !cut) this.tokens = Math.max(this.tokens, (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) / Math.max(1, m.num_turns || 1) + (u.cache_creation_input_tokens || 0));
@@ -375,6 +378,9 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() }; if (c.id) this.jobs.set(c.id, this.job); if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
     this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words) this.speak(this.pick(STILL), true); }, T.still); this.ui({ doing: name });
   }
+  // After a request went to a chat she has nothing to ask: a question then is held back, and what follows it. Only one that
+  // wants a yes with her name (before deleting, sending ...) is still asked.
+  tellOr(b, x) { if (b.kept) b.kept.push(x); else if (this.passed && /\?["')\]]*$/.test(x)) b.kept = [x]; else this.speak(x); }
   // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.
   ack(tool) {
     if (!this.t0 || this.acking || this.acked || /__(sleep|show)$/.test(tool)) return;

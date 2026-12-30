@@ -52,6 +52,18 @@ def needs(secs):
     return 0.3 if secs < 1 else 0.35 if secs < 1.5 else 0.38
 
 
+def gap(x):
+    """Where to cut speech that goes on: the last spot as quiet as any in the final 8 s, so between two words. The cut used
+    to fall where the 25 s were full, also inside a word, and the words around it came out as nonsense (2026-12-30)."""
+    n, k = int(0.02 * RATE), min(len(x), 8 * RATE) // int(0.02 * RATE)
+    if k < 20:
+        return len(x)
+    e = np.square(x[len(x) - k * n:]).reshape(k, n).mean(1)
+    e = np.convolve(e, np.ones(5) / 5, "valid")  # 0.1 s of it: a short breath
+    low = np.where(e <= e.min() * 1.3 + 1e-9)[0][-1]
+    return len(x) - k * n + (int(low) + 3) * n if low + 5 < k else len(x)
+
+
 def silence(text, done=None, voiced=0):
     """How long to wait before the sentence counts as finished. done: 0..1 from the melody of the voice."""
     more = MORE if voiced > 6 * RATE else 0
@@ -205,7 +217,7 @@ class Ear:
                 self.drop()
             return
         if self.len >= FULL:
-            return self.finish(self.len, True)
+            return self.finish(max(self.base + RATE, gap(self.buf)), True)
         if self.quiet >= READ and self.text is None and not self.asked and not self.before and not self.owner():
             return self.drop()  # not written down, not sent
         if self.quiet >= READ and self.text is None and not self.asked:
@@ -270,10 +282,13 @@ class Ear:
             return
         x, sim, secs, before = self.mem[min(self.base, end):end].copy(), self.last, self.voiced / RATE, self.before
         played, at = self.played, time.perf_counter() - (self.len - end) / RATE
+        tail = self.mem[end:self.len].copy() if full else None
         self.clear()
         self.on, self.bg = True, not full
-        if full:
+        if full:  # what came after the cut belongs to the next piece
             self.mine, self.asked = True, False
+            self.mem[:len(tail)] = tail
+            self.len = self.voiced = self.seen = len(tail)
         job = (x, sim, secs, before, full, played, at)
         if self.direct:
             self.cut(*job)
