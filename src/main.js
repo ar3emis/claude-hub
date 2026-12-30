@@ -1797,6 +1797,7 @@ app.whenReady().then(async () => {
   store.seedAccounts();
   require('./engine/models').start(() => pushState());
   runner.pruneEmpty(); for (const s of store.state.sessions) delete s.titling;
+  require('./engine/relink').run(store, bootLog); // sub-chats that lost their parent go back under it
   // Which chats are waiting for an answer they asked with buttons (from what they already said).
   for (const s of store.state.sessions) { if (s.kind === 'subagent') continue; delete s.asking; try { for (const e of store.readEvents(s.id, 400)) runner.trackAsk(s.id, e); } catch {} }
   try { tasks.start(runner); } catch (e) { console.error('task tracker failed', e); } // every running task's process tree, for Stop / Pause
