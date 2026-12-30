@@ -75,7 +75,8 @@ function Test-JobRoom([string]$id) {
   $others = @($running | Where-Object { "$($_.name)" -notlike 'Unreal *' }).Count
   if (-not $isUnreal -and $others -ge [math]::Max(1, $script:JobMax - 1)) { return "$others heavy job(s) running beside Unreal, $([math]::Max(1, $script:JobMax - 1)) at most" }
   $procs = @(); if ($running.Count -and -not $env:CLAUDEHUB_FAKE_FREE_GB) { $procs = @(Get-CimInstance Win32_Process) }
-  $kept = 0.0; foreach ($j in $running) { $kept += [math]::Max(0, $j.ram - (Get-JobUsedRam ([int]$j.pid) $procs)) }
+  # After 10 minutes a job has shown what it uses (that is already gone from the free RAM); children started through Git Bash are not found below it, so at most 4 GB more is kept for it.
+  $kept = 0.0; foreach ($j in $running) { $rest = [math]::Max(0, $j.ram - (Get-JobUsedRam ([int]$j.pid) $procs)); if (((Get-Date) - [datetime]$j.since).TotalMinutes -ge 10) { $rest = [math]::Min(4, $rest) }; $kept += $rest }
   $room = (Get-JobFreeRam) - $kept - $script:JobFloor
   $alone = -not $running.Count -and (Get-JobFreeRam) -ge $script:JobAlone -and ((Get-Date) - [datetime]$me.since).TotalMinutes -ge $script:JobPatience
   if ($me.ram -gt $room -and -not $alone) { return ("needs {0} GB of RAM, {1:N1} GB can be used ({2} GB stays free, {3} job(s) running)" -f $me.ram, [math]::Max(0, $room), $script:JobFloor, $running.Count) }
