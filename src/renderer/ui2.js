@@ -683,6 +683,10 @@ function settingsRender() {
       ${row('Continue stopped chats by themselves', 'A chat that was cut off (limit reached, crash, restart) is sent “continue” when its account has room again.', chk('autoContinue', s.autoContinue !== false))}
       ${row('Manager', 'A chat that watches the others, answers their routine questions and keeps a log of its decisions.', `<span class="set-zoom">${sel('accountId', 'auto', [['auto', 'Any account']].concat(S.accounts.map((a) => [a.id, a.label])), 'mgr')}${chk('on', false, 'mgr')}</span>`)}
       ${row('Unreal autopilot', 'Starts the next chat in the Unreal queue when the editor is free.', chk('unrealAutopilot', s.unrealAutopilot !== false))}
+      ${row('Chats working at the same time', 'More than this wait for a free place. What you write yourself always starts. Automatic: one per 10 GB of RAM.', sel('maxChats', s.maxChats == null ? '' : s.maxChats, [['', 'Automatic'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], [8, '8'], [10, '10'], [12, '12'], [0, 'No limit']]))}
+      ${row('Start tool servers only when used', 'Blender, Houdini, desktop and other tool servers start when a chat first calls them. Saves a lot of memory per chat.', chk('lazyTools', s.lazyTools !== false))}
+      ${row('Warn when free RAM is under', 'Chats that start by themselves and heavy jobs also wait below this.', sel('ramFloorGb', s.ramFloorGb || 10, [[4, '4 GB'], [6, '6 GB'], [8, '8 GB'], [10, '10 GB'], [12, '12 GB'], [16, '16 GB']]))}
+      ${row('Warn when graphics memory is over', '', sel('vramWarnPct', s.vramWarnPct || 93, [[85, '85%'], [90, '90%'], [93, '93%'], [95, '95%'], [97, '97%']]))}
       ${row('Chats per account in a split', 'How many workers one account runs at the same time.', sel('maxPerAccount', s.maxPerAccount || 3, [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']]))}
     </div>
     ${REMOTE ? '' : `<h3>Voice companion</h3><div class="set-card">
@@ -803,7 +807,7 @@ $('view-settings').addEventListener('change', (e) => {
   else if (w === 'loc') hub.localSet({ [key]: val }).then(() => setTimeout(() => locRefresh(), 400));
   else if (w === 'cmp') hub.companionSet({ [key]: key === 'speed' ? +val : val }).then(() => setTimeout(compRefresh, 400));
   else if (w === 'ext') hub.extSet(key === 'order' ? { order: String(val).split(',') } : { [key]: val }).then(() => extRefresh());
-  else if (w === 'hub') { if (key === 'maxPerAccount') val = +val; hub.settingsSet({ [key]: val }).then(() => { if (key === 'hotkey' || key === 'tray') setTimeout(settingsRender, 300); }); }
+  else if (w === 'hub') { if (key === 'maxPerAccount' || key === 'ramFloorGb' || key === 'vramWarnPct') val = +val; if (key === 'maxChats') val = val === '' ? null : +val; hub.settingsSet({ [key]: val }).then(() => { if (key === 'hotkey' || key === 'tray') setTimeout(settingsRender, 300); }); }
 });
 $('view-settings').addEventListener('click', async (e) => {
   const t = e.target, s = st();

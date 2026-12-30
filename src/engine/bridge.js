@@ -180,4 +180,4 @@ function oldPorts(server) {
   });
 }
 
-module.exports = { start, release };
+module.exports = { start, release, isHolding: (id) => !!(holding.get(id) && holding.get(id).size) };

@@ -2680,3 +2680,14 @@ async function flowSteps(d, id) {
   d['_s' + id] = html;
   const box = d.querySelector('.fl-steps[data-for="' + id + '"]'); if (box) box.innerHTML = html;
 }
+
+// Free RAM and graphics memory, always in view at the foot of the sidebar; red when under the floor or over the limit.
+(function memLine() {
+  const el = document.getElementById('memLine'); if (!el || !hub.onMem) return;
+  const show = (m) => {
+    if (!m) return; el.hidden = false;
+    const v = m.vram ? `<span class="${m.highVram ? 'bad' : ''}" title="Graphics memory: ${m.vram.usedGb} of ${m.vram.totalGb} GB in use. Warns over ${m.vramCapPct}%.">VRAM ${m.vram.pct}%</span>` : '';
+    el.innerHTML = `<span class="${m.lowRam ? 'bad' : ''}" title="${m.freeGb} of ${m.totalGb} GB of RAM is free. Warns under ${m.floorGb} GB.">RAM ${m.freeGb} GB free</span>${v}`;
+  };
+  hub.onMem(show); if (hub.memInfo) hub.memInfo().then(show).catch(() => {});
+})();

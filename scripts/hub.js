@@ -19,7 +19,7 @@ function flush(p) {
   const fd = fs.openSync(p, 'r+'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['syntax', 'copylink', 'remotetab', 'fartheme', 'relink', 'dragscroll', 'hands', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'companion', 'companionear', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'slotlock', 'autoclean', 'jobslot', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'onecopy', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup', 'durable'];
+const TESTS = ['syntax', 'lazytools', 'memlimit', 'copylink', 'remotetab', 'fartheme', 'relink', 'dragscroll', 'hands', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'companion', 'companionear', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'slotlock', 'autoclean', 'jobslot', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'onecopy', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup', 'durable'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -149,10 +149,21 @@ async function whenNotTyping() {
   }
 }
 const idleSeconds = () => quiet(() => +ps("Add-Type 'using System;using System.Runtime.InteropServices;public class I{[StructLayout(LayoutKind.Sequential)]public struct L{public uint s;public uint t;}[DllImport(\"user32.dll\")]public static extern bool GetLastInputInfo(ref L l);public static uint S(){L l=new L();l.s=8;GetLastInputInfo(ref l);return ((uint)Environment.TickCount-l.t)/1000;}}'; [I]::S()"), 1e9);
+// Heavy jobs that run now (Unreal, renders: the list job-run.ps1 keeps). The Hub is not restarted under them: a restart
+// costs memory at the worst moment and the chat that drives the job loses touch with it for a while.
+function heavyJobs() {
+  try {
+    const f = path.join(process.env.CLAUDEHUB_JOBDIR || path.join(os.homedir(), '.claude', 'tools', 'jobs'), 'jobs.json');
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+    return [].concat(JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''))).filter((j) => j && j.running && +j.pid && alive(+j.pid)).map((j) => String(j.name || 'a heavy job'));
+  } catch { return []; }
+}
+const FORCE = process.argv.includes('--force');
 async function swap(first) {
   // Installed already: no restart (2026-12-23: the state stayed "ready" after an update, so the Hub put the same build in place
   // again and again while nobody was at the keyboard). "install" does it anyway.
   { const j = info(); if (!first && j.buildCommit && j.installedCommit === j.buildCommit) { setInfo({ state: 'current', text: 'Up to date.' }); say('This version is already installed.'); return; } }
+  if (!first && !FORCE) { const h = heavyJobs(); if (h.length) { setInfo({ state: 'ready', text: `A new version is ready. It installs when the running jobs are done (${h.length} now: Unreal or a render).` }); say('Not restarting the Hub now: heavy jobs are running. It installs by itself when they are done.'); return; } }
   const show = first ? () => {} : progressWindow();
   try { await replace(first, show); } catch (e) { show(100, 'The update did not go through: ' + e.message, { done: true, failed: true }); throw e; }
 }
@@ -201,7 +212,8 @@ async function ship(msg) {
     git('add', '-A'); say(run(process.execPath, [path.join(__dirname, 'check-private.js'), '--staged'])); git('commit', '-q', '-m', msg);
   }
   build(); git('push', '-q', 'origin', 'HEAD:main'); say(`Pushed ${head().slice(0, 7)} to GitHub.`);
-  if (WIN) { swapLater(); say('The Hub restarts with this version in about 10 seconds. Claude chats keep running.'); }
+  if (WIN && !FORCE && heavyJobs().length) { setInfo({ state: 'ready', text: 'A new version is ready. It installs when the running Unreal and render jobs are done.' }); say('Unreal or a render is running: the Hub is not restarted now. This version installs by itself when they are done and you are away from the keyboard.'); }
+  else if (WIN) { swapLater(); say('The Hub restarts with this version in about 10 seconds. Claude chats keep running.'); }
 }
 async function sync() {
   const st = (state, text) => { setInfo({ checkedAt: Date.now(), state, text }); return state; };

@@ -454,6 +454,7 @@ H('ui:theme', (t) => { // the window's own title bar follows the colour theme (c
   Object.assign(store.state.settings, { themeBg: bg, themeSym: sym }); store.save();
   if (win && !win.isDestroyed()) { try { win.setTitleBarOverlay({ color: bg, symbolColor: sym }); win.setBackgroundColor(bg); } catch {} }
 });
+H('mem:info', () => require('./engine/memwatch').last());
 H('image:info', () => require('./engine/imagegen').status(store.state.settings)); // GPT pictures: is the Codex app there and signed in
 H('image:folder', () => { const d = path.join(store.DIR, 'images'); fs.mkdirSync(d, { recursive: true }); shell.openPath(d); });
 H('session:order', (map) => { for (const [id, n] of Object.entries(map || {})) { const x = store.session(id); if (x && Number.isFinite(+n)) x.ord = +n; } store.save(); pushState(); }); // the user's own chat order (drag)
@@ -1831,6 +1832,7 @@ app.whenReady().then(async () => {
   const tidy = () => require('./engine/share').dedupe([...new Set(store.state.accounts.map((a) => a.configDir).filter(Boolean))], (id) => store.state.sessions.some((s) => s.cliSessionId === id && (runner.procs.has(s.id) || s.status === 'running')), (m) => fs.appendFile(path.join(app.getPath('appData'), 'ClaudeHub', 'startup.log'), `${new Date().toISOString()} ${m}\n`, () => {})).catch(() => {});
   setTimeout(tidy, 3 * 60e3); setInterval(tidy, 24 * 3600e3);
   require('./engine/disk').start((n) => send('hub:notify', n));
+  if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/memwatch').start(() => store.state.settings, (m) => send('hub:mem', m), (n) => send('hub:notify', n)); // free RAM and graphics memory, always shown
   require('./engine/keeper').start(runner); // the GitHub chat
   // Hosted Claude turns outlive a restart; any other running turn would be cut off, so an update waits for it.
   require('./engine/source').start((n) => send('hub:notify', n), () => require('electron').powerMonitor.getSystemIdleTime() >= 180 && [...runner.procs.values()].every((p) => p && p.meta && p.dir) && !store.state.sessions.some((s) => s.recovering) && !(((slots.raw() || {}).ue || []).length)); // and between Unreal jobs
