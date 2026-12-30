@@ -14,6 +14,20 @@ function Get-JobFreeRam {
   if ($env:CLAUDEHUB_FAKE_FREE_GB) { return [double]$env:CLAUDEHUB_FAKE_FREE_GB }
   return [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)
 }
+# Memory Windows can still promise: what is left now, and what a page file it manages itself can grow by on its drive.
+# 3 GB of the drive stay free: on 2026-12-30 one run took C: from 8 GB to 0.2, where every chat fails.
+$script:JobDriveFloor = 3.0
+function Get-JobCommit {
+  if ($env:CLAUDEHUB_FAKE_COMMIT_GB) { return [double]$env:CLAUDEHUB_FAKE_COMMIT_GB }
+  if ($env:CLAUDEHUB_FAKE_FREE_GB) { return 9999.0 }
+  try {
+    $left = (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB; $grow = @()
+    if ((Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile) { $grow = @($env:SystemDrive[0]) }
+    else { $grow = @(Get-CimInstance Win32_PageFileSetting | Where-Object { -not $_.MaximumSize } | ForEach-Object { $_.Name[0] }) }
+    foreach ($d in $grow) { $left += [math]::Max(0, (New-Object IO.DriveInfo "$d").AvailableFreeSpace / 1GB - $script:JobDriveFloor) }
+    return [math]::Round($left, 1)
+  } catch { return 9999.0 }
+}
 function Get-JobCards {
   if ($env:CLAUDEHUB_FAKE_GPUS) { return @($env:CLAUDEHUB_FAKE_GPUS | ConvertFrom-Json | ForEach-Object { $_ }) }
   try {
@@ -47,8 +61,8 @@ function Invoke-Jobs([scriptblock]$body) {
     return $r
   } finally { $lock.Close() }
 }
-function New-Job([string]$id, [int]$procId, [double]$ram, [double]$vram, [string]$name) {
-  [pscustomobject]@{ id = $id; pid = $procId; start = (Get-JobStart $procId); ram = $ram; vram = $vram; name = $name; running = $false; card = -1; since = (Get-Date).ToString('s') }
+function New-Job([string]$id, [int]$procId, [double]$ram, [double]$vram, [string]$name, [double]$commit = 0) {
+  [pscustomobject]@{ id = $id; pid = $procId; start = (Get-JobStart $procId); ram = $ram; commit = [math]::Max($ram, $commit); vram = $vram; name = $name; running = $false; card = -1; since = (Get-Date).ToString('s') }
 }
 # '' = it may start now (and is marked running), else why it waits. First come, first served.
 function Test-JobRoom([string]$id) {
@@ -62,6 +76,8 @@ function Test-JobRoom([string]$id) {
   $room = (Get-JobFreeRam) - $kept - $script:JobFloor
   $alone = -not $running.Count -and (Get-JobFreeRam) -ge $script:JobAlone -and ((Get-Date) - [datetime]$me.since).TotalMinutes -ge $script:JobPatience
   if ($me.ram -gt $room -and -not $alone) { return ("needs {0} GB of RAM, {1:N1} GB can be used ({2} GB stays free, {3} job(s) running)" -f $me.ram, [math]::Max(0, $room), $script:JobFloor, $running.Count) }
+  $promise = (Get-JobCommit) - $kept; $want = [math]::Max($me.ram, [double]$me.commit)
+  if ($want -gt $promise) { return ("needs {0} GB of memory in all, Windows can give {1:N1} GB before the page file fills its drive" -f $want, [math]::Max(0, $promise)) }
   if ($me.vram -gt 0) {
     $cards = @(Get-JobCards)
     if ($cards.Count) {
@@ -79,9 +95,9 @@ function Test-JobRoom([string]$id) {
   return ''
 }
 # Stands in line until there is room. $true = it may start (call Remove-Job2 when done); $false = not in time.
-function Wait-JobRoom([string]$id, [double]$ram, [double]$vram, [string]$name, [double]$minutes) {
+function Wait-JobRoom([string]$id, [double]$ram, [double]$vram, [string]$name, [double]$minutes, [double]$commit = 0) {
   $deadline = (Get-Date).AddMinutes($minutes)
-  Invoke-Jobs { $script:Jobs = @($script:Jobs) + @(New-Job $id $PID $ram $vram $name) } | Out-Null
+  Invoke-Jobs { $script:Jobs = @($script:Jobs) + @(New-Job $id $PID $ram $vram $name $commit) } | Out-Null
   while ($true) {
     $script:JobWhy = Invoke-Jobs { Test-JobRoom $id }
     if (-not $script:JobWhy) { return $true }

@@ -137,6 +137,12 @@ if ($action -eq 'parallel') {
   exit ([int]($failed -gt 0))
 }
 
+# Said with every grant: a slow run is then not taken for a fault of the project.
+function Get-DeadNote {
+  $d = Read-Json (Join-Path $SlotState 'dead-procs.json')
+  if ($d.count) { " $($d.count) ended Unreal process(es) (pid $(@($d.pids) -join ', ')) still hold $($d.gb) GB of memory, and graphics memory too, until the PC restarts: rendering may be very slow. Tell the user; do not restart the PC yourself." }
+}
+if (Get-DeadNote) { "NOTE:$(Get-DeadNote)" }
 if ($action -eq 'editor') {
   $open = Get-UeProcs | Where-Object { $_.gui -and (Get-Norm $_.project) -eq (Get-Norm $project) } | Select-Object -First 1
   if ($open) { "REUSE: the editor is already open (pid $($open.pid)). You hold the slot."; exit 0 }
@@ -145,7 +151,7 @@ if ($action -eq 'editor') {
   $ram = ''
   if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
     $ram = "$PID-ue-$(Get-Random)"
-    if (-not (Wait-JobRoom $ram 12 0 "Unreal editor $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
+    if (-not (Wait-JobRoom $ram 12 0 "Unreal editor $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Call again in a few minutes and do other work meanwhile."; exit 3 }
   }
   $p = Start-Process "$bin\UnrealEditor.exe" -ArgumentList $line -PassThru
   if ($ram) { Move-JobEntry $ram $p.Id }
@@ -161,16 +167,19 @@ if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
   # As much as this project's runs have really used, when some are on record.
   $peaks = @((Read-Lean $project).runs | ForEach-Object { $_.peakMb } | Where-Object { $_ })
   $size = if ($peaks.Count) { [math]::Round(($peaks | Measure-Object -Maximum).Maximum / 1024 + 1, 1) } else { 8 }
-  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy). Call again in a few minutes and do other work meanwhile."; exit 3 }
+  # RAM is not all of it: a run also reserves memory that Windows backs with the page file.
+  $commits = @((Read-Lean $project).runs | ForEach-Object { $_.commitMb } | Where-Object { $_ })
+  $all = if ($commits.Count) { [math]::Round(($commits | Measure-Object -Maximum).Maximum / 1024 + 1, 1) } else { 0 }
+  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5 $all)) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Call again in a few minutes and do other work meanwhile."; exit 3 }
 }
 $p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $line -PassThru -NoNewWindow
 if ($ram) { Move-JobEntry $ram $p.Id }
 $null = $p.Handle
 Add-Started $p.Id
-$peak = 0
-while (-not $p.WaitForExit(2000)) { try { $p.Refresh(); $peak = [math]::Max($peak, [int]($p.PeakWorkingSet64 / 1MB)) } catch {} }
+$peak = 0; $commit = 0
+while (-not $p.WaitForExit(2000)) { try { $p.Refresh(); $peak = [math]::Max($peak, [int]($p.PeakWorkingSet64 / 1MB)); $commit = [math]::Max($commit, [int]($p.PeakPagedMemorySize64 / 1MB)) } catch {} }
 $p.WaitForExit()
-try { Add-LeanRun $project $peak $p.ExitCode ([bool]$lean.Count) } catch { "LEAN: not recorded: $($_.Exception.Message)" }
+try { Add-LeanRun $project $peak $p.ExitCode ([bool]$lean.Count) $commit } catch { "LEAN: not recorded: $($_.Exception.Message)" }
 if ($peak) { 'Peak memory {0:n1} GB. ue-guard.ps1 lean <project> shows what else can be switched off.' -f ($peak / 1024) }
 Set-Used
 try { Update-Adapters $project } catch {}

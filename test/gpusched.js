@@ -21,6 +21,9 @@ const slot = () => JSON.parse(fs.readFileSync(path.join(state, 'unreal-slot.json
 const engine = fs.existsSync('C:\\Program Files\\Epic Games\\UE_5.7\\Engine\\Binaries\\Win64');
 const A = project('A'), B = project('B'), C = project('C');
 if (engine) {
+  const dead = path.join(state, 'dead-procs.json'); fs.writeFileSync(dead, JSON.stringify({ count: 3, gb: 20.3, pids: [7, 8, 9] }));
+  const n = ps('ue-guard.ps1', ['headless', A, '-run=x', '-Owner', 'n']); assert.ok(n.code === 0 && /NOTE: 3 ended Unreal process\(es\) \(pid 7, 8, 9\) still hold 20\.3 GB/.test(n.out), 'ended processes that hold memory are named: ' + n.out);
+  ps('ue-guard.ps1', ['stop', A, '-Owner', 'n']); fs.unlinkSync(dead);
   const a = ps('ue-guard.ps1', ['headless', A, '-run=x', '-Owner', 'a']); assert.strictEqual(a.code, 0, a.out); assert.ok(/graphicsadapter=1/.test(a.out), 'the first gets the big card: ' + a.out);
   const b = ps('ue-guard.ps1', ['headless', B, '-run=x', '-Owner', 'b']); assert.strictEqual(b.code, 0, b.out); assert.ok(/graphicsadapter=0/.test(b.out), 'the second project runs beside it: ' + b.out);
   const c = ps('ue-guard.ps1', ['headless', C, '-run=x', '-Owner', 'c']); assert.strictEqual(c.code, 3, 'no third card: ' + c.out);

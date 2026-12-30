@@ -36,14 +36,14 @@ function Get-LogText($project) {
   try { $s.ReadToEnd() -split "`n" } finally { $s.Dispose() }
 }
 # A run that failed naming something that was off gets it back for good on this project.
-function Add-LeanRun($project, $peakMb, $exit, $applied) {
+function Add-LeanRun($project, $peakMb, $exit, $applied, $commitMb = 0) {
   $l = Read-Lean $project; $back = @()
   if ($exit -ne 0 -and $applied) {
     $errors = @(Get-LogText $project | Where-Object { $_ -match 'Error:|Fatal|missing|Unable to load' }) -join "`n"
     $back = @($l.off | Where-Object { $errors -match "\b$([regex]::Escape($_))\b" })
     if ($back.Count) { $l.off = @($l.off | Where-Object { $back -notcontains $_ }); $l.keep = @(@($l.keep) + $back | Select-Object -Unique) }
   }
-  $l.runs = @(@($l.runs) + @{ at = (Get-Date).ToString('s'); peakMb = $peakMb; exit = $exit; off = $(if ($applied) { @(Get-LeanOff $l).Count } else { 0 }) } | Select-Object -Last 20)
+  $l.runs = @(@($l.runs) + @{ at = (Get-Date).ToString('s'); peakMb = $peakMb; commitMb = $commitMb; exit = $exit; off = $(if ($applied) { @(Get-LeanOff $l).Count } else { 0 }) } | Select-Object -Last 20)
   Save-Lean $l
   if ($back.Count) { "LEAN: switched back on for this project, the failed run names it: $($back -join ', ')" }
 }

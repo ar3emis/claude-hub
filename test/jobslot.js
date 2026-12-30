@@ -19,6 +19,10 @@ assert.ok(r.status === 3 && /needs 8 GB of RAM/.test(r.stdout) && !/^ran/m.test(
 const patient = (free) => cp.spawnSync('powershell.exe', args(['-Ram', '8', '-Wait', '0', '--', process.execPath, job]), { env: Object.assign(env(free), { CLAUDEHUB_JOB_PATIENCE: '0' }), encoding: 'utf8', timeout: 120000 });
 assert.strictEqual(patient(5).status, 0, 'a lone job is not kept waiting for ever');
 assert.strictEqual(patient(3).status, 3);
+// Plenty of RAM, but the page file would fill its drive.
+const drive = (gb) => cp.spawnSync('powershell.exe', args(['-Ram', '8', '-Wait', '0', '--', process.execPath, job]), { env: Object.assign(env(40), { CLAUDEHUB_FAKE_COMMIT_GB: gb }), encoding: 'utf8', timeout: 120000 });
+r = drive('5'); assert.ok(r.status === 3 && /page file/.test(r.stdout), r.stdout + r.stderr);
+assert.strictEqual(drive('9').status, 0);
 r = run(40, ['-Ram', '8', '-Vram', '22', '-Wait', '0', '--', process.execPath, job]);
 assert.ok(r.status === 3 && /VRAM/.test(r.stdout), r.stdout);
 const first = cp.spawn('powershell.exe', args(['-Ram', '20', '-Wait', '1', '--', process.execPath, hold]), { env: env(40), stdio: 'ignore' });
