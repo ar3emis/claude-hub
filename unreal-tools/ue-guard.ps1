@@ -108,6 +108,8 @@ if ($gpus.Count -gt 1 -and $action -ne 'parallel' -and "$extra" -notmatch '(?i)g
 }
 
 function Add-Started($id) { Invoke-Slot { param($s) foreach ($h in (Get-Holders $s)) { if ($h.owner -eq $owner) { $h.pid = $id; $h.started = @($h.started) + @($id); $h.lastUse = Get-Now } } } | Out-Null }
+# Waiting for memory is not leaving Unreal unused: the slot is not lent meanwhile (it was, after 3 minutes).
+function Set-Waiting { Invoke-Slot { param($s) foreach ($h in (Get-Holders $s)) { if ($h.owner -eq $owner) { $h.lastUse = Get-Now } } } | Out-Null }
 function Set-Used { Invoke-Slot { param($s) foreach ($h in (Get-Holders $s)) { if ($h.owner -eq $owner) { $h.lastUse = Get-Now; $h.pid = 0 } } } | Out-Null }
 
 if ($action -eq 'parallel') {
@@ -151,7 +153,7 @@ if ($action -eq 'editor') {
   $ram = ''
   if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
     $ram = "$PID-ue-$(Get-Random)"
-    if (-not (Wait-JobRoom $ram 12 0 "Unreal editor $(Split-Path $project -Leaf)" 5)) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Call again in a few minutes and do other work meanwhile."; exit 3 }
+    if (-not (Wait-JobRoom $ram 12 0 "Unreal editor $(Split-Path $project -Leaf)" 5 0 { Set-Waiting })) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Call again in a few minutes and do other work meanwhile."; exit 3 }
   }
   $p = Start-Process "$bin\UnrealEditor.exe" -ArgumentList $line -PassThru
   if ($ram) { Move-JobEntry $ram $p.Id }
@@ -170,7 +172,7 @@ if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
   # RAM is not all of it: a run also reserves memory that Windows backs with the page file.
   $commits = @((Read-Lean $project).runs | ForEach-Object { $_.commitMb } | Where-Object { $_ })
   $all = if ($commits.Count) { [math]::Round(($commits | Measure-Object -Maximum).Maximum / 1024 + 1, 1) } else { 0 }
-  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5 $all)) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Call again in a few minutes and do other work meanwhile."; exit 3 }
+  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5 $all { Set-Waiting })) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Call again in a few minutes and do other work meanwhile."; exit 3 }
 }
 $p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $line -PassThru -NoNewWindow
 if ($ram) { Move-JobEntry $ram $p.Id }

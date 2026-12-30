@@ -4,7 +4,8 @@ $script:JobDir = if ($env:CLAUDEHUB_JOBDIR) { $env:CLAUDEHUB_JOBDIR } else { Joi
 # GB left free beside what runs: 10 on a PC of 48 GB or more (the user's rule), a tenth of the RAM on smaller ones.
 $script:JobFloor = if ($env:CLAUDEHUB_RAM_FLOOR) { [double]$env:CLAUDEHUB_RAM_FLOOR }
   else { try { $gb = (Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1MB; if ($gb -ge 48) { 10.0 } else { [math]::Round($gb / 10, 1) } } catch { 4.0 } }
-# Heavy jobs at once, Unreal included: the user wants as few as possible.
+# Heavy jobs at once: the user wants as few as possible. One place is always left for Unreal (its queue lets one run at a
+# time and passes the turn on when nothing starts), so other jobs may take one less.
 $script:JobMax = if ($env:CLAUDEHUB_JOB_MAX) { [int]$env:CLAUDEHUB_JOB_MAX } else { 2 }
 # With no other heavy job running, waiting frees nothing: after a short wait one may start when this much is free. The
 # wait stays under the Unreal slot's 3 idle minutes, so the slot is not given away meanwhile.
@@ -67,10 +68,12 @@ function New-Job([string]$id, [int]$procId, [double]$ram, [double]$vram, [string
 # '' = it may start now (and is marked running), else why it waits. First come, first served.
 function Test-JobRoom([string]$id) {
   $me = @($script:Jobs | Where-Object { $_.id -eq $id })[0]
-  $first = @($script:Jobs | Where-Object { -not $_.running })[0]
+  $isUnreal = "$($me.name)" -like 'Unreal *'
+  $line = @($script:Jobs | Where-Object { -not $_.running }); $first = @(@($line | Where-Object { "$($_.name)" -like 'Unreal *' }) + $line)[0]
   if ($first.id -ne $id) { return "$(@($script:Jobs | Where-Object { -not $_.running }).Count - 1) job(s) in line, '$($first.name)' is next" }
   $running = @($script:Jobs | Where-Object { $_.running })
-  if ($running.Count -ge $script:JobMax) { return "$($running.Count) heavy job(s) running, $($script:JobMax) at most" }
+  $others = @($running | Where-Object { "$($_.name)" -notlike 'Unreal *' }).Count
+  if (-not $isUnreal -and $others -ge [math]::Max(1, $script:JobMax - 1)) { return "$others heavy job(s) running beside Unreal, $([math]::Max(1, $script:JobMax - 1)) at most" }
   $procs = @(); if ($running.Count -and -not $env:CLAUDEHUB_FAKE_FREE_GB) { $procs = @(Get-CimInstance Win32_Process) }
   $kept = 0.0; foreach ($j in $running) { $kept += [math]::Max(0, $j.ram - (Get-JobUsedRam ([int]$j.pid) $procs)) }
   $room = (Get-JobFreeRam) - $kept - $script:JobFloor
@@ -95,14 +98,16 @@ function Test-JobRoom([string]$id) {
   return ''
 }
 # Stands in line until there is room. $true = it may start (call Remove-Job2 when done); $false = not in time.
-function Wait-JobRoom([string]$id, [double]$ram, [double]$vram, [string]$name, [double]$minutes, [double]$commit = 0) {
+# $tick runs while it waits (every 10 s): the Unreal guard uses it to say that its chat is still there, waiting for memory.
+function Wait-JobRoom([string]$id, [double]$ram, [double]$vram, [string]$name, [double]$minutes, [double]$commit = 0, [scriptblock]$tick = $null) {
   $deadline = (Get-Date).AddMinutes($minutes)
   Invoke-Jobs { $script:Jobs = @($script:Jobs) + @(New-Job $id $PID $ram $vram $name $commit) } | Out-Null
   while ($true) {
     $script:JobWhy = Invoke-Jobs { Test-JobRoom $id }
     if (-not $script:JobWhy) { return $true }
     if ((Get-Date) -ge $deadline) { Remove-JobEntry $id; return $false }
-    Start-Sleep -Seconds 10
+    if ($tick) { try { & $tick } catch {} }
+    Start-Sleep -Seconds $(if ($env:CLAUDEHUB_JOB_POLL) { [double]$env:CLAUDEHUB_JOB_POLL } else { 10 })
   }
 }
 function Remove-JobEntry([string]$id) { Invoke-Jobs { $script:Jobs = @($script:Jobs | Where-Object { $_.id -ne $id }) } | Out-Null }
