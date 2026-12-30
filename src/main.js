@@ -422,6 +422,11 @@ H('machines:do', (id, ch, args) => require('./engine/farcall').call(machines().f
 H('machines:remove', (id) => { store.state.settings.machines = machines().filter((x) => x.id !== id); store.save(); return true; });
 H('machines:ping', (id) => { const x = machines().find((m) => m.id === id); return x ? pingMachine(x) : { ok: false }; });
 const remoteWins = new Map();
+function farTheme() { // this computer's colours on the pages of the others
+  const frames = [];
+  for (const w of [win, ...remoteWins.values()]) if (w && !w.isDestroyed()) frames.push(...w.webContents.mainFrame.framesInSubtree);
+  return require('./engine/fartheme').paint(frames, machines().map((m) => m.url), store.state.settings.themeId);
+}
 H('machines:open', (id) => {
   const x = machines().find((m) => m.id === id); if (!x) return false;
   const w0 = remoteWins.get(id); if (w0 && !w0.isDestroyed()) { if (w0.isMinimized()) w0.restore(); w0.show(); w0.focus(); return true; } // the user clicked Open
@@ -431,6 +436,7 @@ H('machines:open', (id) => {
   const w = new BrowserWindow({ show: !process.env.CLAUDEHUB_SELFTEST, width: 1440, height: 900, minWidth: 980, minHeight: 600, backgroundColor: '#1a1816', title: `Claude Hub · ${x.name}`, autoHideMenuBar: true, icon: path.join(__dirname, '..', 'build', 'icon.ico'), webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, partition: part } });
   w.on('page-title-updated', (e) => { e.preventDefault(); });
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  w.webContents.on('dom-ready', () => farTheme());
   w.loadURL(`${x.url}#k=${x.key}`);
   remoteWins.set(id, w); w.on('closed', () => remoteWins.delete(id));
   return true;
@@ -442,6 +448,7 @@ H('source:chat', () => require('./engine/keeper').open());
 H('sync:run', (force) => sync.syncAll({ force }));
 H('settings:set', (patch) => { Object.assign(store.state.settings, patch); store.save(); if ('openAtLogin' in patch) applyLogin(); if ('zoom' in patch) store.state.settings.zoom = applyZoom(patch.zoom); if (typeof ui2Settings === 'function') ui2Settings(patch); pushState(); });
 H('ui:theme', (t) => { // the window's own title bar follows the colour theme (colours come from the page, so they are checked)
+  if (t && require('./engine/fartheme').ok(t.id)) { store.state.settings.themeId = t.id; store.save(); farTheme(); }
   const hex = /^#[0-9a-f]{6}$/i, bg = String((t && t.bg) || ''), sym = String((t && t.sym) || '');
   if (!hex.test(bg) || !hex.test(sym)) return;
   Object.assign(store.state.settings, { themeBg: bg, themeSym: sym }); store.save();
@@ -673,6 +680,8 @@ function createWindow() {
     setTimeout(reveal, 8000);
   }
   if (process.env.CLAUDEHUB_SELFTEST) selfTest();
+  win.webContents.on('frame-created', (_e, d) => { if (d.frame && d.frame.parent) d.frame.on('dom-ready', () => farTheme()); }); // the Remote tab's pages
+  win.webContents.on('did-frame-finish-load', (_e, main) => { if (!main) farTheme(); });
   // Microphone (dictation), fullscreen and copying (perms.js), and only for the app's own page.
   const ours = (wc) => wc && /^file:/.test(wc.getURL());
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(!!ours(wc) && require('./engine/perms').own(perm, details)));

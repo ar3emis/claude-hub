@@ -37,7 +37,7 @@ function applyTheme(id, save) {
   if (!THEMES.some((x) => x[0] === id)) id = 'sky';
   document.documentElement.dataset.theme = id; if (save) LS.setItem('theme', id);
   if (REMOTE) return; // a browser on another PC only recolours its own page, never this PC's title bar
-  requestAnimationFrame(() => { const cs = getComputedStyle(document.documentElement); hub.uiTheme({ bg: cs.getPropertyValue('--bg').trim(), sym: cs.getPropertyValue('--tb-sym').trim() }).catch(() => {}); });
+  requestAnimationFrame(() => { const cs = getComputedStyle(document.documentElement); hub.uiTheme({ id, bg: cs.getPropertyValue('--bg').trim(), sym: cs.getPropertyValue('--tb-sym').trim() }).catch(() => {}); });
 }
 function sideToggle(force) {
   const off = typeof force === 'boolean' ? force : !B.classList.contains('side-off');
