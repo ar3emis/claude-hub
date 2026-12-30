@@ -905,6 +905,7 @@ function setComposer(key, text) { editedAt = Date.now(); if (key === curKey()) {
 // ---------- navigation ----------
 let homeFolder = null, homeSec = null; // the folder and the section a new chat goes to
 function goHome(pid, secId) {
+  if (typeof RemoteTab !== 'undefined' && RemoteTab) RemoteTab.close(); // its panel lies over this page
   saveDraft(); ++openTok; if (cur) { setEffort('medium'); setUltra(false); } cur = null; homeFolder = pid || null; homeSec = secId || null; if (secId && !pid) $('selFolder').value = ''; setView('session');
   renderTree(); syncControls(); renderTranscript();
   $('input').value = draft.new || ''; autosize(); renderAtt(); updateRoute(); $('input').focus();
@@ -1698,7 +1699,9 @@ $('title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preve
 $('btnStop').onclick = () => { if (!cur) return; $('btnStop').classList.add('busy'); hub.sessionStop(cur).finally(() => $('btnStop').classList.remove('busy')); };
 hub.onRename((sid) => renameHere(sid));
 hub.onDeleted(async (sid) => { delete EV[sid]; setDraft(sid, ''); await refreshState(); if (sid === cur) goHome(); });
-$('btnNew').onclick = () => goHome();
+// With the Remote tab open, a new chat starts on that computer.
+const newChat = () => { if (typeof RemoteTab !== 'undefined' && RemoteTab && RemoteTab.create()) return; goHome(); };
+$('btnNew').onclick = newChat;
 $('btnAddProject').onclick = () => addFolderForNew();
 
 $('btnRefresh').onclick = async () => { toast('Refreshing quota…', 1500); await hub.usageRefresh(); };
@@ -1867,7 +1870,7 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'm') { e.preventDefault(); MIC.on ? micFinish() : micStart(); }
   else if (e.key === 'Escape' && MIC.finishing && !MIC.on) hub.voiceFinish(); // stop waiting: keep the text on screen
   else if (e.key === 'Escape' && MIC.on) micCancel();
-  else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); goHome(); }
+  else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
   else if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (typeof paletteOpen === 'function') paletteOpen(); else $('search').focus(); }
   else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); if (typeof sideToggle === 'function') sideToggle(); }
 });

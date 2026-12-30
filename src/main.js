@@ -412,6 +412,7 @@ H('machines:chats', () => Promise.all(machines().map(async (x) => {
   } catch (e) { return Object.assign(base, { ok: false, error: 'Not reachable: is it on, with Claude Hub open and Tailscale connected?' }); }
 })));
 H('machines:frame', (id) => { const x = machines().find((m) => m.id === id); return x ? { url: x.url, key: x.key } : null; });
+H('machines:do', (id, ch, args) => require('./engine/farcall').call(machines().find((m) => m.id === id), ch, args));
 H('machines:remove', (id) => { store.state.settings.machines = machines().filter((x) => x.id !== id); store.save(); return true; });
 H('machines:ping', (id) => { const x = machines().find((m) => m.id === id); return x ? pingMachine(x) : { ok: false }; });
 const remoteWins = new Map();
@@ -1771,7 +1772,7 @@ app.whenReady().then(async () => {
   protocol.handle('hubmedia', (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })));
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_REMOTE || process.env.CLAUDEHUB_SELFTEST_SERVE) remote.init({
     map: require('./api-map'), handlers: HANDLERS,
-    hostOnly: new Set(['companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'remote:copy', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'project:open']),
+    hostOnly: new Set(['companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'remote:copy', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'machines:do', 'project:open']),
     pair: pairFrom,
     senders: { 'voice:chunk': (ab) => voice.push(Buffer.from(ab)) },
     media: (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })),

@@ -538,6 +538,9 @@ body.dense .upend .bub{font-size:14px;padding:8px 14px;border-radius:16px 16px 5
 .far-link{margin-top:10px}
 body.embed #side,body.embed #sideResizer{display:none}
 .cm-hint{display:block;color:var(--dim);margin:2px 0 6px}
-#tree.far [data-addsec],#tree.far .sec-act,#tree.far [data-uact],#tree.far .proj button{display:none}
+#tree.far .sec-act,#tree.far [data-uact]:not([data-uact="chat"]),#tree.far .proj button:not([data-act="new"]){display:none}
+.far-m{display:contents}
+.far-pc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.far-pc button{width:22px;height:22px;flex:none;border-radius:6px;display:grid;place-items:center;color:var(--mut)}.far-pc button:hover{background:var(--hover);color:var(--acc)}
 #tree.far [data-pin]{visibility:hidden}
 .set-row input[data-w="cmp"]:not([type=checkbox]){background:rgb(var(--ov)/.04);border:1px solid var(--line2);border-radius:8px;color:var(--fg);padding:6px 10px;font:inherit;font-size:13px}
