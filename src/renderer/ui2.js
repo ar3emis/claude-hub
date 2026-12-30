@@ -690,7 +690,7 @@ function settingsRender() {
       ${row('Chats per account in a split', 'How many workers one account runs at the same time.', sel('maxPerAccount', s.maxPerAccount || 3, [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']]))}
     </div>
     ${REMOTE ? '' : `<h3>Voice companion</h3><div class="set-card">
-      ${row('Always listening', 'Just talk, there is no wake word: Claude works out whether you meant the companion. It answers aloud, writes to your chats and can use your mouse and keyboard. While it is on, the text of what you say near the microphone goes to Claude; the sound stays on this PC. The mic button for dictation always comes first.<div class="set-st" id="setComp"></div>', chk('on', false, 'cmp'))}
+      ${row('Always listening', 'Just talk: Claude works out whether you meant the companion. Short things like “yes” or “hello” need its name, so a phone call is left alone, and what the PC itself plays (videos, music) is recognised and ignored. It answers aloud, writes to your chats and can use your mouse and keyboard. While it is on, the text of what you say near the microphone goes to Claude; the sound stays on this PC. The mic button for dictation always comes first.<div class="set-st" id="setComp"></div>', chk('on', false, 'cmp'))}
       ${row('Name', '', '<input data-set="name" data-w="cmp" maxlength="24" style="width:140px">')}
       ${row('Voice', '', '<span class="set-zoom"><select data-set="voice" data-w="cmp" id="setCompVoice"></select><button class="btn" id="setCompTest">Hear it</button></span>')}
       ${row('Speaking speed', '', sel('speed', '1', [['0.9', 'Slow'], ['1', 'Natural'], ['1.1', 'Brisk'], ['1.25', 'Fast']], 'cmp'))}

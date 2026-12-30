@@ -94,4 +94,58 @@ assert len(said) == 1 and said[0][0] > 101 and 3 <= len(parts) <= 4 and longest 
 # sound that arrives late and in one lump is worked off
 said, *_ = run([(NO, 1), (ME, 2), (NO, 1.6), (ME, 2), (NO, 3)], block=9 * R)
 assert len(said) == 2, said
+# what the PC itself plays: compared by words and by loudness
+import speaker_watch as sw  # noqa: E402
+
+assert sum(sw.matched(sw.words("Find Claude AI and choose application delete"), sw.words("then find Claude AI, and choose Application Delete to remove it"))) == 7
+assert sum(sw.matched(sw.words("open the trailer and make it louder"), sw.words("the best way to make a cake is to open it slowly"))) <= 2
+assert sw.verdict([None, None]) is None and sw.verdict([None, {"hit": 6, "all": 7, "loud": 0.2, "text": "x"}])["echo"] and not sw.verdict([{"hit": 2, "all": 9, "loud": 0.73, "text": "x"}])["echo"]
+rng = np.random.default_rng(3)
+
+
+def babble(secs):  # noise that rises and falls like speech
+    n = int(secs * R)
+    x = rng.normal(size=n)
+    env = np.interp(np.arange(n), np.arange(0, n + R // 6, R // 6), rng.random(n // (R // 6) + 2) ** 2)
+    return (x * env * 0.2).astype(np.float32)
+
+
+a, b = babble(8), babble(8)
+s = sw.Speakers(lambda x: "one two three four")
+s.tapes["x"] = sw.Tape(48000)
+for i in range(0, 8 * 48000, 480):  # it arrives in pieces of 10 ms
+    s.tapes["x"].put(100 + i / 48000, np.repeat(a, 3)[i:i + 480])
+late = np.concatenate([np.zeros(int(0.15 * R), np.float32), a])  # it reaches the microphone 0.15 s later
+got = s.check(late[3 * R:7 * R] * 0.3, "one two three four", 107)
+assert got["hit"] == 4 and got["loud"] > 0.9, got
+assert s.early(late[3 * R:5 * R] * 0.3, 105) and not s.early(b[3 * R:5 * R], 105)
+assert s.check(b[3 * R:7 * R], "quite something else here", 107)["loud"] < 0.6
+assert s.check(b[:2 * R], "after the video", 200) is None  # nothing played then
+
+
+class Pc:  # a loudspeaker that says everything the microphone hears (or nothing of it)
+    def __init__(self, hit):
+        self.hit = hit
+
+    def early(self, x, end):
+        return False
+
+    def check(self, x, text, end):
+        return {"hit": self.hit, "all": 10, "loud": 0.5, "text": "the video"}
+
+
+def with_pc(hit, parts, over=None):
+    out, t = [], [0]
+    ear = ce.Ear(lambda w: float(np.abs(w).mean()) > 0.01, lambda x: 0.5, lambda x: "Can you open it?", out.append, direct=True, over=over, pc=Pc(hit))
+    x = np.concatenate([np.full(int(n * R), v, np.float32) for v, n in parts])
+    for i in range(0, len(x), 512):
+        ear.feed(x[i:i + 512])
+    return [m["ev"] for m in out if m.get("ev") in ("draft", "said", "part", "echo")], out
+
+
+kinds_, out = with_pc(9, [(NO, 1), (ME, 3), (NO, 3)], lambda x: 0.97)
+assert kinds_ == ["echo"], kinds_  # a video in a voice like the owner's: no draft, not said
+kinds_, out = with_pc(1, [(NO, 1), (ME, 3), (NO, 3)], lambda x: 0.97)
+assert kinds_ == ["draft", "said"] and out[-1]["pc"] == "the video", out  # the owner while a video plays
+assert "said" not in with_pc(9, [(NO, 1), (ME, 60), (NO, 3)])[0]  # also when it goes on for a minute
 print("EAR OK")

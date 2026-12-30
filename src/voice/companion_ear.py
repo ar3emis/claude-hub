@@ -4,6 +4,7 @@
 # stdin, one JSON per line: {"pcm": base64 16 kHz int16} {"only": bool} {"reset": 1} {"learn": wav path} {"forget": 1} {"adapt": 1} {"ping": n}
 # A finished-sounding sentence is handed over early as a "draft" (the answer is prepared, unheard); "on" takes it back when
 # you go on; "said" comes only after a real silence. "pause": a longer stop in the middle of a thought. "part": you talk on and on.
+# "echo": it was this PC's own sound, a video for example (speaker_watch.py).
 # stdout: {"ready"} {"ev": "me", "sim"} {"ev": "words", "text"} (so far, while you talk) {"ev": "said", "text", "secs", "sim", "front", "ms"} {"ev": "other", "sim", "secs"} {"pong"}
 #
 # A room is not quiet: a video, music with singing or a call can go on for minutes. So the voice is judged on the last
@@ -23,6 +24,8 @@ import time
 import wave
 
 import numpy as np
+
+from speaker_watch import Speakers, verdict
 
 RATE, WIN = 16000, 512
 PRE = int(0.45 * RATE)  # kept from before the speech, so the first sound is not cut
@@ -64,8 +67,9 @@ def silence(text, done=None, voiced=0):
 class Ear:
     """Fed with sound. speech(window) -> bool, alike(samples) -> float or None (no profile), write(samples) -> text."""
 
-    def __init__(self, speech, alike, write, out, front=lambda: "", direct=False, over=None):
+    def __init__(self, speech, alike, write, out, front=lambda: "", direct=False, over=None, pc=None):
         self.speech, self.alike, self.write, self.out, self.front, self.direct, self.over = speech, alike, write, out, front, direct, over
+        self.pc = pc  # speaker_watch.Speakers: what this PC is playing itself
         self.only, self.gen, self.rest = True, 0, np.zeros(0, np.float32)
         self.mem = np.zeros(FULL + 8 * RATE, np.float32)
         self.jobs = queue.Queue()
@@ -80,6 +84,7 @@ class Ear:
         self.text, self.asked, self.ms, self.melody = None, False, None, None
         self.base, self.before, self.shown, self.reading = 0, "", 0, False
         self.drafted, self.nodded, self.best = False, 0, None
+        self.played, self.whole = [], None  # what the PC played during the pieces read so far; the voice of the whole sentence
 
     def reset(self):
         self.rest = np.zeros(0, np.float32)
@@ -107,13 +112,20 @@ class Ear:
     def read(self, x):
         self.gen += 1
         self.text = None
-        job = (self.gen, x.copy())
+        job = (self.gen, x.copy(), time.perf_counter())
         if self.direct:
             self.take(*job)
         else:
             self.jobs.put(job)
 
-    def take(self, gen, x):
+    def compare(self, x, text, end):
+        try:
+            return self.pc.check(x, text, end) if self.pc and text else None
+        except Exception as e:  # noqa: BLE001 - without it the voice alone decides, as before
+            self.out({"error": "comparing with the PC's sound: " + repr(e)})
+            return None
+
+    def take(self, gen, x, end=0):
         if gen is None:  # so far, while you are still talking
             if self.mine and self.quiet < READ and self.jobs.empty():
                 now = self.gen
@@ -130,9 +142,11 @@ class Ear:
         except Exception as e:  # noqa: BLE001
             self.out({"error": repr(e)})
             text = ""
+        ms = round((time.perf_counter() - t) * 1000)
+        pc = self.compare(x, text, end) if gen == self.gen else None
         if gen == self.gen:
-            self.ms = round((time.perf_counter() - t) * 1000)
-            self.text = (gen, text)
+            self.ms = ms
+            self.text = (gen, text, pc)
 
     def reader(self):
         while True:
@@ -166,6 +180,7 @@ class Ear:
                 self.out({"ev": "on"})
             if self.quiet >= READ:  # going on after a short stop: read again later
                 if self.text is not None and self.text[1] and self.len - self.base >= LONG:
+                    self.played.append(self.text[2])
                     self.before, self.base = self.before + self.text[1] + " ", self.len - int(0.1 * RATE)
                 self.gen += 1
                 self.text = None
@@ -203,7 +218,7 @@ class Ear:
             text, wait = self.text[1], silence(self.text[1], self.melody, self.voiced)
             if self.quiet >= wait:
                 self.done(self.before + text)
-            elif not self.drafted and text and wait <= LIKELY + MORE and ((self.melody or 0) > 0.8 or text.rstrip().endswith("?")):
+            elif not self.drafted and text and not self.foreign() and wait <= LIKELY + MORE and ((self.melody or 0) > 0.8 or text.rstrip().endswith("?")):
                 self.drafted = True
                 self.out(dict(self.about(self.before + text), ev="draft"))
             elif wait >= OPEN and self.quiet >= NOD and self.voiced - self.nodded >= 3 * RATE:
@@ -217,6 +232,8 @@ class Ear:
         secs = min(self.voiced, LOOK) / RATE
         s = self.score(self.buf[-LOOK:])
         ok = s is None or s >= needs(secs)
+        if ok and not self.mine and self.pc and self.pc.early(self.buf[-LOOK:], time.perf_counter()):
+            ok, self.best = False, None  # it sounds like the owner, but it is what the PC is playing
         if ok and not self.mine:
             if self.bg:
                 self.trim(LOOK + PRE)
@@ -252,29 +269,53 @@ class Ear:
             self.on = self.bg = True
             return
         x, sim, secs, before = self.mem[min(self.base, end):end].copy(), self.last, self.voiced / RATE, self.before
+        played, at = self.played, time.perf_counter() - (self.len - end) / RATE
         self.clear()
         self.on, self.bg = True, not full
         if full:
             self.mine, self.asked = True, False
-        job = (x, sim, secs, before, full)
+        job = (x, sim, secs, before, full, played, at)
         if self.direct:
             self.cut(*job)
         else:
             threading.Thread(target=self.cut, args=job, daemon=True).start()
 
-    def cut(self, x, sim, secs, before="", full=False):
+    def cut(self, x, sim, secs, before="", full=False, played=(), at=0):
         try:
-            text = before + self.write(x)
+            text = self.write(x)
+            pc = verdict([*played, self.compare(x, text, at)])
+            text = before + text
         except Exception as e:  # noqa: BLE001
             return self.out({"error": repr(e)})
-        self.out({"ev": "part" if full else "said", "text": text, "secs": round(secs, 2), "sim": sim, "front": self.front(), "cut": True})
+        if pc and pc["echo"]:
+            return self.out({"ev": "echo", "part": full, "secs": round(secs, 2), "sim": sim, "share": pc["share"], "loud": pc["loud"]})
+        self.out({"ev": "part" if full else "said", "text": text, "pc": pc and pc["text"], "secs": round(secs, 2), "sim": sim, "front": self.front(), "cut": True})
+
+    def heard_pc(self):
+        return verdict([*self.played, self.text[2] if self.text else None])
+
+    def foreign(self):
+        """Read and finished: was it the PC's own sound, or on the whole not the owner's voice? The reason, or None.
+        (One moment that sounded like the owner used to be enough for a sentence of ten seconds.)"""
+        pc = self.heard_pc()
+        if pc and pc["echo"]:
+            return {"ev": "echo", "share": pc["share"], "loud": pc["loud"]}
+        if self.only and self.voiced >= 2 * RATE:
+            if self.whole is None or self.whole[0] != self.gen:
+                self.whole = (self.gen, self.alike(self.buf[-10 * RATE:]))
+            s = self.whole[1]
+            if s is not None and s < (0.38 if self.voiced >= 4 * RATE else 0.3):  # the owner: 0.37 or more over 2 s, 0.59 over 4 s, 0.8 over 10 s
+                return {"ev": "other", "sim": s}
+        return None
 
     def done(self, text):
-        self.out(self.about(text))
+        no = self.foreign()
+        self.out(dict(no, secs=round(self.voiced / RATE, 2), sim=no.get("sim", self.last)) if no else self.about(text))
         self.fresh()
 
     def about(self, text):
-        return {"ev": "said", "text": text, "secs": round(self.voiced / RATE, 2), "sim": self.last, "front": self.front(), "ms": self.ms, "wait": round(self.quiet / 16), "over": None if self.melody is None else round(self.melody, 2)}
+        pc = self.heard_pc()
+        return {"ev": "said", "text": text, "pc": pc and pc["text"], "like": self.whole and self.whole[1], "secs": round(self.voiced / RATE, 2), "sim": self.last, "front": self.front(), "ms": self.ms, "wait": round(self.quiet / 16), "over": None if self.melody is None else round(self.melody, 2)}
 
     def drop(self):
         self.out({"ev": "other", "secs": round(self.voiced / RATE, 2), "sim": self.last})
@@ -380,7 +421,8 @@ def main():
     over = TurnEnd(over) if os.path.exists(over) else None
     if over:
         over(np.zeros(RATE, np.float32))
-    ear = Ear(speech, alike, write, say, front, over=over)
+    pc = Speakers(lambda x: write(x)) if os.name == "nt" else None
+    ear = Ear(speech, alike, write, say, front, over=over, pc=pc)
     embed(np.zeros(2 * RATE, np.float32))
     write(np.zeros(3 * RATE, np.float32))
     try:  # another program has the microphone: the user is talking to that one
@@ -388,6 +430,17 @@ def main():
         threading.Thread(target=mic_watch.watch, args=(lambda who: say({"ev": "mic", "who": who}), os.environ.get("HUB_COMPANION_EXE", "")), daemon=True).start()
     except Exception as e:  # noqa: BLE001
         say({"error": "cannot see who uses the microphone: " + repr(e)})
+    if pc:
+        def hear_pc():
+            import speaker_watch
+            while True:
+                try:
+                    speaker_watch.watch(pc, say)
+                except Exception as e:  # noqa: BLE001
+                    say({"error": "cannot hear what the PC plays: " + repr(e)[:160]})
+                    pc.tapes.clear()
+                    time.sleep(30)
+        threading.Thread(target=hear_pc, daemon=True).start()
     pinned = pin()
     say({"ready": True, "learned": who["n"], "pinned": pinned})
     for line in sys.stdin:

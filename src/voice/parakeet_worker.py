@@ -23,6 +23,7 @@ import sherpa_onnx  # noqa: E402
 # "Name = sounds like, or like this" writes the name wherever one of the others was heard.
 WORDS = ["Claude", "Claude Code", "Claude Hub", "Claude desktop app", "Haiku", "Sonnet", "Opus", "subagent", "GitHub", "Unreal Engine",
          "Blender", "Gemini", "GPT", "Codex", "Antigravity", "dropdown", "PowerShell", "JSON", "API", "MCP"]
+WORDS += [w for w in [os.environ.get("HUB_COMPANION_NAME", "").strip()] if w]  # the companion listens for its own name
 ALIAS = [(re.compile(r"\bsub agent(s?)\b", re.I), r"subagent\1")]
 try:
     with open(os.path.join(DATA, "voice-words.txt"), encoding="utf-8-sig") as f:
