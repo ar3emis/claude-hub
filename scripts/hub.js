@@ -70,9 +70,17 @@ function deps() {
 }
 async function test() {
   say(`Running ${TESTS.length} tests...`);
+  // Everything the tests write goes into one folder that is removed afterwards: left behind, it was 0.6 GB a run and
+  // helped fill the drive (2026-12-30: 21.7 GB). A folder of a run that was cut off goes at the next one.
+  const tmp = os.tmpdir(), wipe = (d) => quiet(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }));
+  for (const n of quiet(() => fs.readdirSync(tmp), [])) if (/^hub-tests-/.test(n) && Date.now() - quiet(() => fs.statSync(path.join(tmp, n)).mtimeMs, Date.now()) > 6 * 3600e3) wipe(path.join(tmp, n));
+  const own = fs.mkdtempSync(path.join(tmp, 'hub-tests-'));
+  try { await testIn(Object.assign({}, process.env, { TEMP: own, TMP: own, TMPDIR: own })); } finally { wipe(own); }
+}
+async function testIn(env) {
   let bad = [];
   const left = TESTS.slice();
-  const one = (t, limit) => new Promise((res) => cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, windowsHide: true, timeout: limit, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push({ t, why: `${t}: ${e.killed ? `stopped after ${limit / 1000} s. ` : ''}${String(err || out || e.message).trim().slice(-600)}` }); res(); }));
+  const one = (t, limit) => new Promise((res) => cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, env, windowsHide: true, timeout: limit, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push({ t, why: `${t}: ${e.killed ? `stopped after ${limit / 1000} s. ` : ''}${String(err || out || e.message).trim().slice(-600)}` }); res(); }));
   await Promise.all(Array.from({ length: 6 }, async () => { while (left.length) { const t = left.shift(); await one(t, t === 'renderguard' ? 900e3 : 180e3); } }));
   // A busy computer makes tests run out of time. What failed runs again, one at a time; only a second failure counts.
   if (bad.length) {
