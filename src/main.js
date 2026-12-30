@@ -359,6 +359,13 @@ H('paste:save', (bytes, ext) => {
 H('remote:info', () => remote.info());
 H('remote:set', (on) => remote.setEnabled(on));
 H('remote:newkey', () => remote.newKey());
+// Copied here, not in the page: the key need not pass through it, and it is known whether it arrived.
+H('remote:copy', () => {
+  const { clipboard } = require('electron'), { link } = remote.info();
+  if (!link) return { error: 'There is no link yet: turn on "Let my other computers use this hub" and check that Tailscale is connected.' };
+  clipboard.writeText(link);
+  return clipboard.readText() === link ? { ok: true } : { error: 'Another program is holding the clipboard. Try again.' };
+});
 const machines = () => (store.state.settings.machines = store.state.settings.machines || []);
 function parseLink(link) {
   const m = /^(https?:\/\/[^\/#\s]+)\/?(?:[^#\s]*)#?k=([0-9a-f]{64})/i.exec(String(link || '').trim());
@@ -413,7 +420,7 @@ H('machines:open', (id) => {
   const w0 = remoteWins.get(id); if (w0 && !w0.isDestroyed()) { if (w0.isMinimized()) w0.restore(); w0.show(); w0.focus(); return true; } // the user clicked Open
   const part = 'persist:remote';
   const ses = session.fromPartition(part);
-  ses.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'media' || perm === 'notifications' || perm === 'fullscreen'));
+  ses.setPermissionRequestHandler((wc, perm, cb) => cb(require('./engine/perms').far(perm)));
   const w = new BrowserWindow({ show: !process.env.CLAUDEHUB_SELFTEST, width: 1440, height: 900, minWidth: 980, minHeight: 600, backgroundColor: '#1a1816', title: `Claude Hub · ${x.name}`, autoHideMenuBar: true, icon: path.join(__dirname, '..', 'build', 'icon.ico'), webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, partition: part } });
   w.on('page-title-updated', (e) => { e.preventDefault(); });
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -659,10 +666,10 @@ function createWindow() {
     setTimeout(reveal, 8000);
   }
   if (process.env.CLAUDEHUB_SELFTEST) selfTest();
-  // Only the microphone (for dictation) is allowed, and only for the app's own page.
+  // Microphone (dictation), fullscreen and copying (perms.js), and only for the app's own page.
   const ours = (wc) => wc && /^file:/.test(wc.getURL());
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(ours(wc) && (perm === 'fullscreen' || (perm === 'media' && !(details.mediaTypes || []).includes('video')))));
-  session.defaultSession.setPermissionCheckHandler((wc, perm) => ours(wc) && (perm === 'media' || perm === 'fullscreen'));
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(!!ours(wc) && require('./engine/perms').own(perm, details)));
+  session.defaultSession.setPermissionCheckHandler((wc, perm) => !!ours(wc) && require('./engine/perms').own(perm));
 }
 const { session } = require('electron');
 
@@ -1764,7 +1771,7 @@ app.whenReady().then(async () => {
   protocol.handle('hubmedia', (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })));
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_REMOTE || process.env.CLAUDEHUB_SELFTEST_SERVE) remote.init({
     map: require('./api-map'), handlers: HANDLERS,
-    hostOnly: new Set(['companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'project:open']),
+    hostOnly: new Set(['companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'remote:copy', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'project:open']),
     pair: pairFrom,
     senders: { 'voice:chunk': (ab) => voice.push(Buffer.from(ab)) },
     media: (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })),

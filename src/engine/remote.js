@@ -38,7 +38,7 @@ function okKey(k) {
 function info() {
   const ts = tailscaleIp();
   const url = ts ? `http://${ts.ip}:${port()}/` : null;
-  return { on: !!server, enabled: !!settings().remoteOn, tailscale: !!ts, ip: ts && ts.ip, port: port(), url, link: url && settings().remoteKey ? `${url}#k=${settings().remoteKey}` : null, name: os.hostname(), clients: clients.size, error: lastErr };
+  return { on: !!server, enabled: !!settings().remoteOn, tailscale: !!ts, ip: ts && ts.ip, port: port(), url, link: url && settings().remoteOn ? `${url}#k=${key()}` : null, name: os.hostname(), clients: clients.size, error: lastErr };
 }
 
 // Server-sent events: every message the window gets (state, chat events, notifications…) goes to remote pages too.
