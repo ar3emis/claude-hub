@@ -35,15 +35,46 @@ function Get-LogText($project) {
   $s = New-Object IO.StreamReader((New-Object IO.FileStream($f, 'Open', 'Read', 'ReadWrite')))
   try { $s.ReadToEnd() -split "`n" } finally { $s.Dispose() }
 }
+# What kind of run this is: UE_RUN_KIND when the caller says it, else read from the command (its script, -game, -run=).
+function Get-RunKind($extra) {
+  $k = "$env:UE_RUN_KIND".Trim().ToLower() -replace '[^\w.-]', ''
+  if ($k) { return $k }
+  $all = "$($extra -join ' ')"
+  if ($all -match '(?i)([\w.-]+)\.py\b') { return "py:$($Matches[1])".ToLower() }
+  if ($all -match '(?i)(^| )-game( |$)') { return '-game' }
+  if ($all -match '(?i)-run=(\w+)') { return "run:$($Matches[1])".ToLower() }
+  ''
+}
+# How much a run of this kind needs, in GB (ram; all = with what the page file backs, 0 = not known), from earlier runs of
+# the same kind. One size for every run of a project locked it out for good (2026-12-30): its biggest job did not fit any
+# more, so nothing ran, and that job never left the list. A kind not seen yet goes by the last day's runs without a kind,
+# then by the middle of what is on record.
+function Get-RunNeed($project, $kind) {
+  $runs = @((Read-Lean $project).runs); $middle = $false
+  $use = @(if ($kind) { $runs | Where-Object { $_.kind -eq $kind } })
+  if (-not $use.Count) { $use = @($runs | Where-Object { -not $_.kind -and ((Get-Date) - [datetime]$_.at).TotalHours -lt 24 }) }
+  if (-not $use.Count) { $use = $runs; $middle = $true }
+  $pick = { param($name, $none)
+    $v = @($use | ForEach-Object { $_.$name } | Where-Object { $_ } | Sort-Object)
+    if (-not $v.Count) { return $none }
+    $mb = if ($middle) { $v[[math]::Floor($v.Count / 2)] } else { $v[-1] }
+    $gb = [math]::Round($mb / 1024 + 1, 1)
+    if ($middle) { [math]::Max(8, $gb) } else { $gb }
+  }
+  @{ ram = (& $pick 'peakMb' 8); all = (& $pick 'commitMb' 0) }
+}
 # A run that failed naming something that was off gets it back for good on this project.
-function Add-LeanRun($project, $peakMb, $exit, $applied, $commitMb = 0) {
+function Add-LeanRun($project, $peakMb, $exit, $applied, $commitMb = 0, $kind = '') {
   $l = Read-Lean $project; $back = @()
   if ($exit -ne 0 -and $applied) {
     $errors = @(Get-LogText $project | Where-Object { $_ -match 'Error:|Fatal|missing|Unable to load' }) -join "`n"
     $back = @($l.off | Where-Object { $errors -match "\b$([regex]::Escape($_))\b" })
     if ($back.Count) { $l.off = @($l.off | Where-Object { $back -notcontains $_ }); $l.keep = @(@($l.keep) + $back | Select-Object -Unique) }
   }
-  $l.runs = @(@($l.runs) + @{ at = (Get-Date).ToString('s'); peakMb = $peakMb; commitMb = $commitMb; exit = $exit; off = $(if ($applied) { @(Get-LeanOff $l).Count } else { 0 }) } | Select-Object -Last 20)
+  $new = @{ at = (Get-Date).ToString('s'); peakMb = $peakMb; commitMb = $commitMb; exit = $exit; off = $(if ($applied) { @(Get-LeanOff $l).Count } else { 0 }) }
+  if ($kind) { $new.kind = $kind }
+  # The last ten of every kind: many small runs do not push out what a rare big one needs.
+  $l.runs = @(@(@($l.runs) + $new) | Group-Object { "$($_.kind)" } | ForEach-Object { $_.Group | Select-Object -Last $(if ($_.Name) { 10 } else { 20 }) } | Sort-Object { "$($_.at)" } | Select-Object -Last 100)
   Save-Lean $l
   if ($back.Count) { "LEAN: switched back on for this project, the failed run names it: $($back -join ', ')" }
 }

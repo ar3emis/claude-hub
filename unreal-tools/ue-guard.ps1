@@ -7,6 +7,8 @@
 #       one argument line per run. Only runs that do not save the same assets: separate shots, frame ranges, checks.
 #   ue-guard.ps1 lean     <project.uproject> [off A,B | on A,B | reset]   what runs of it switch off to save memory
 #   -Need: the Unreal time this job still needs. Up to 20 min goes ahead of long jobs, and the turn is cut to about it.
+#   UE_RUN_KIND=<name> (environment): the kind of this headless run (import, film ...). Its memory is then judged by earlier
+#       runs of that kind only; without it the kind is read from the command.
 # Exit 3 = BLOCKED: another chat has Unreal; your place in the queue is kept.
 . (Join-Path $PSScriptRoot 'workboard\slot-lib.ps1')
 . (Join-Path $PSScriptRoot 'workboard\lean-lib.ps1')
@@ -97,7 +99,7 @@ if (-not (Test-Path $bin)) { "Engine for this project not found ($ver). Installe
 $line = @("`"$project`"") + @($extra | ForEach-Object { if ($_ -match '\s' -and $_ -match '^(-[^=]+=)(.*)$') { "$($Matches[1])`"$($Matches[2])`"" } elseif ($_ -match '\s') { "`"$_`"" } else { $_ } })
 
 $runsFile = ''; if ($action -eq 'parallel') { $runsFile = "$($extra | Select-Object -First 1)"; $extra = @(); $line = @("`"$project`"") }
-$lean = @(Get-LeanArgs $project $extra)
+$lean = @(Get-LeanArgs $project $extra); $kind = Get-RunKind $extra
 $line += $lean
 # With more than one card, this project stays on the card it was given.
 $gpus = @(Get-Gpus)
@@ -166,13 +168,9 @@ if ($env:SLOT_DRYRUN) { "EXIT 0 (dry run) $($line | Select-Object -Skip 1)"; exi
 $ram = ''
 if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
   $ram = "$PID-ue-$(Get-Random)"
-  # As much as this project's runs have really used, when some are on record.
-  $peaks = @((Read-Lean $project).runs | ForEach-Object { $_.peakMb } | Where-Object { $_ })
-  $size = if ($peaks.Count) { [math]::Round(($peaks | Measure-Object -Maximum).Maximum / 1024 + 1, 1) } else { 8 }
-  # RAM is not all of it: a run also reserves memory that Windows backs with the page file.
-  $commits = @((Read-Lean $project).runs | ForEach-Object { $_.commitMb } | Where-Object { $_ })
-  $all = if ($commits.Count) { [math]::Round(($commits | Measure-Object -Maximum).Maximum / 1024 + 1, 1) } else { 0 }
-  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5 $all { Set-Waiting })) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Call again in a few minutes and do other work meanwhile."; exit 3 }
+  # As much as runs of this kind have really used: RAM, and all they reserve (Windows backs that with the page file).
+  $need1 = Get-RunNeed $project $kind; $size = $need1.ram; $all = $need1.all
+  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5 $all { Set-Waiting })) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Sized as a run of the kind '$kind' (set UE_RUN_KIND to name it yourself: each kind is sized from its own runs). Call again in a few minutes and do other work meanwhile."; exit 3 }
 }
 $p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $line -PassThru -NoNewWindow
 if ($ram) { Move-JobEntry $ram $p.Id }
@@ -181,7 +179,7 @@ Add-Started $p.Id
 $peak = 0; $commit = 0
 while (-not $p.WaitForExit(2000)) { try { $p.Refresh(); $peak = [math]::Max($peak, [int]($p.PeakWorkingSet64 / 1MB)); $commit = [math]::Max($commit, [int]($p.PeakPagedMemorySize64 / 1MB)) } catch {} }
 $p.WaitForExit()
-try { Add-LeanRun $project $peak $p.ExitCode ([bool]$lean.Count) $commit } catch { "LEAN: not recorded: $($_.Exception.Message)" }
+try { Add-LeanRun $project $peak $p.ExitCode ([bool]$lean.Count) $commit $kind } catch { "LEAN: not recorded: $($_.Exception.Message)" }
 if ($peak) { 'Peak memory {0:n1} GB. ue-guard.ps1 lean <project> shows what else can be switched off.' -f ($peak / 1024) }
 Set-Used
 try { Update-Adapters $project } catch {}
