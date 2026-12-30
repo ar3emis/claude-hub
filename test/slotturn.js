@@ -66,4 +66,10 @@ const room = (ram, usage) => {
 };
 const freed = (min) => [{ project: A, min: 5, at: new Date(Date.now() - min * 60e3).toISOString() }];
 assert.deepStrictEqual([room('9,20', freed(0)), room('5,20', freed(1)), room('5,20', freed(6)), room('3,20', freed(6)), room('5,5', freed(6))], ['True', 'False', 'True', 'False', 'False']);
+// An engine on another drive is found, and a missing one is reported with where the others are.
+const eng = path.join(D, 'Other', 'Epic Games'), exe = path.join(eng, 'UE_9.9', 'Engine', 'Binaries', 'Win64'); fs.mkdirSync(exe, { recursive: true }); fs.writeFileSync(path.join(exe, 'UnrealEditor-Cmd.exe'), '');
+const P9 = path.join(D, 'N', 'N.uproject'); fs.mkdirSync(path.dirname(P9)); fs.writeFileSync(P9, '{"EngineAssociation":"9.9"}');
+const start = (roots) => { fs.writeFileSync(file, '{}'); const x = cp.spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(T, 'ue-guard.ps1'), 'headless', P9, '-run=x', '-Owner', 'n'], { env: Object.assign({}, process.env, { SLOT_DRYRUN: '1', CLAUDEHUB_FAKE_GPUS: '[]', UE_ENGINE_ROOTS: roots }), encoding: 'utf8', timeout: 120000 }); return { out: x.stdout + x.stderr, code: x.status }; };
+r = start(eng); assert.ok(r.code === 0 && /EXIT 0 \(dry run\)/.test(r.out), 'an engine outside the usual folder is used: ' + r.out);
+r = start(''); assert.ok(r.code === 2 && /not found \(9\.9\)\. Installed: /.test(r.out), r.out); assert.ok(!slot().holder, 'and the slot is given back');
 console.log('SLOTTURN OK'); process.exit(0);

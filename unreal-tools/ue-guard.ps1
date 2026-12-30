@@ -93,8 +93,22 @@ while ($true) {
 }
 
 $ver = (Get-Content $project -Raw | ConvertFrom-Json).EngineAssociation
-$bin = "C:\Program Files\Epic Games\UE_$ver\Engine\Binaries\Win64"
-if (-not (Test-Path $bin)) { "Engine for this project not found ($ver). Installed: $((Get-ChildItem 'C:\Program Files\Epic Games' -Filter 'UE_*').Name -join ', ')"; Invoke-Slot { param($s) Remove-Holder $s $owner }; exit 2 }
+# Where engines are: the launcher's usual folder, what Windows has on record (also engines built from source, by their
+# id), and an "Epic Games" folder on any other drive (an engine installed on a second or external drive).
+# UE_ENGINE_ROOTS (folders that hold UE_<version>, separated by ;) adds more.
+function Get-Engines {
+  $found = [ordered]@{}
+  $add = { param($name, $dir) if ($name -and $dir -and -not $found.Contains("$name") -and (Test-Path (Join-Path $dir 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'))) { $found["$name"] = Join-Path $dir 'Engine\Binaries\Win64' } }
+  $roots = @("$env:UE_ENGINE_ROOTS" -split ';' | Where-Object { $_ }) + @("$env:ProgramFiles\Epic Games")
+  foreach ($d in [IO.DriveInfo]::GetDrives()) { if ($d.IsReady -and $d.DriveType -in 'Fixed', 'Removable') { $roots += "$($d.Name)Epic Games", "$($d.Name)Program Files\Epic Games" } }
+  foreach ($r in $roots | Select-Object -Unique) { foreach ($e in @(Get-ChildItem $r -Directory -Filter 'UE_*' -ErrorAction SilentlyContinue)) { & $add ($e.Name -replace '^UE_', '') $e.FullName } }
+  foreach ($k in @(Get-ChildItem 'HKLM:\SOFTWARE\EpicGames\Unreal Engine' -ErrorAction SilentlyContinue)) { & $add $k.PSChildName (Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).InstalledDirectory }
+  $b = Get-ItemProperty 'HKCU:\Software\Epic Games\Unreal Engine\Builds' -ErrorAction SilentlyContinue
+  if ($b) { foreach ($p in $b.PSObject.Properties) { if ($p.Name -notlike 'PS*') { & $add $p.Name ("$($p.Value)" -replace '/', '\') } } }
+  $found
+}
+$engines = Get-Engines; $bin = $engines["$ver"]
+if (-not $bin) { "Engine for this project not found ($ver). Installed: $(@($engines.GetEnumerator() | ForEach-Object { "$($_.Key) ($($_.Value -replace '\\Engine\\Binaries\\Win64$', ''))" }) -join ', ')"; Invoke-Slot { param($s) Remove-Holder $s $owner }; exit 2 }
 # Quote the value of an argument that holds spaces: -ExecCmds="py script.py"
 $line = @("`"$project`"") + @($extra | ForEach-Object { if ($_ -match '\s' -and $_ -match '^(-[^=]+=)(.*)$') { "$($Matches[1])`"$($Matches[2])`"" } elseif ($_ -match '\s') { "`"$_`"" } else { $_ } })
 

@@ -74,7 +74,10 @@ function Add-LeanRun($project, $peakMb, $exit, $applied, $commitMb = 0, $kind = 
   $new = @{ at = (Get-Date).ToString('s'); peakMb = $peakMb; commitMb = $commitMb; exit = $exit; off = $(if ($applied) { @(Get-LeanOff $l).Count } else { 0 }) }
   if ($kind) { $new.kind = $kind }
   # The last ten of every kind: many small runs do not push out what a rare big one needs.
-  $l.runs = @(@(@($l.runs) + $new) | Group-Object { "$($_.kind)" } | ForEach-Object { $_.Group | Select-Object -Last $(if ($_.Name) { 10 } else { 20 }) } | Sort-Object { "$($_.at)" } | Select-Object -Last 100)
+  # (Counted from the newest back, keeping the order: sorting by time mixed up runs of the same second.)
+  $all = @(@($l.runs) + $new); $seen = @{}; $keep = @()
+  for ($i = $all.Count - 1; $i -ge 0; $i--) { $k = "$($all[$i].kind)"; $seen[$k] = 1 + $seen[$k]; if ($seen[$k] -le $(if ($k) { 10 } else { 20 })) { $keep = @($all[$i]) + $keep } }
+  $l.runs = @($keep | Select-Object -Last 100)
   Save-Lean $l
   if ($back.Count) { "LEAN: switched back on for this project, the failed run names it: $($back -join ', ')" }
 }
