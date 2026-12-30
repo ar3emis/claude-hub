@@ -42,7 +42,7 @@ const git = (dir, args) => new Promise((res) => require('./off').execFile('git',
 // Uncommitted files with the time each was last touched (a deleted file counts from its folder).
 async function changes(dir) {
   const out = await git(dir, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']); if (out == null) return null;
-  return out.split('\0').filter(Boolean).map((l) => { const f = l.slice(3); let at = 0; for (const p of [path.join(dir, f), path.dirname(path.join(dir, f))]) { try { at = fs.statSync(p).mtimeMs; break; } catch {} } return { f, how: l.slice(0, 2).trim(), at }; });
+  return Promise.all(out.split('\0').filter(Boolean).map(async (l) => { const f = l.slice(3); let at = 0; for (const p of [path.join(dir, f), path.dirname(path.join(dir, f))]) { try { at = (await fs.promises.stat(p)).mtimeMs; break; } catch {} } return { f, how: l.slice(0, 2).trim(), at }; }));
 }
 // Is a chat still working in the folder? Then the changes are its own to publish.
 function inUse(dir) {

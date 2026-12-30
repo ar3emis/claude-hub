@@ -19,15 +19,18 @@ function wanted() {
   if (process.platform !== 'win32' || path.resolve(store.DIR) !== path.resolve(REAL) || /^d:/i.test(process.env.SystemDrive || 'C:')) return null; // tests stay in their own folder
   try { const s = fs.statfsSync('D:\\'); return s.blocks * s.bsize > 200 * GB ? 'D:\\ClaudeTemp' : null; } catch { return null; }
 }
+// Found in order once, a folder is not checked again on every call: on a slow disk each check held up the whole Hub for seconds.
+const GOOD = new Set();
 function root() {
   const r = wanted(); if (!r || path.dirname(r) === r) return null; // never a whole drive
+  if (GOOD.has(r)) { fs.promises.access(path.join(r, MARK)).catch(() => GOOD.delete(r)); return r; }
   try {
     if (!isDir(r)) fs.mkdirSync(r, { recursive: true });
     if (!fs.existsSync(path.join(r, MARK))) {
       const has = fs.readdirSync(r); if (has.length && !/claude.?temp/i.test(path.basename(r))) return null; // someone's own folder: never cleaned, so never used
       fs.writeFileSync(path.join(r, MARK), 'Claude Hub keeps temporary files here and removes the oldest ones when the folder is full.\n');
     }
-    return r;
+    GOOD.add(r); return r;
   } catch { return null; }
 }
 const old = () => path.join(store.DIR, 'disposable');
@@ -38,8 +41,9 @@ const bases = () => [...new Set([base(), old()])];
 function forChat(sid) {
   if (!UUID.test(sid)) return null;
   for (const b of bases()) {
-    const dir = path.join(b, sid);
-    try { fs.mkdirSync(path.join(dir, 'tmp'), { recursive: true }); if (isDir(b) && isDir(dir) && isDir(path.join(dir, 'tmp'))) return dir; } catch {}
+    const dir = path.join(b, sid), t = path.join(dir, 'tmp');
+    if (GOOD.has(t)) { fs.promises.mkdir(t, { recursive: true }).catch(() => GOOD.delete(t)); return dir; } // it may have been cleaned up since
+    try { fs.mkdirSync(t, { recursive: true }); if (isDir(b) && isDir(dir) && isDir(t)) { GOOD.add(t); return dir; } } catch {}
   }
   return null;
 }
@@ -67,14 +71,16 @@ function limitGb() {
 const rest = () => new Promise((r) => setTimeout(r, 15));
 // Size and last change of a folder. Links are counted as nothing and never followed.
 async function measure(dir) {
-  let bytes = 0, newest = 0, n = 0, keep = false; const todo = [dir];
+  let bytes = 0, newest = 0, n = 0, keep = false, slow = 0; const todo = [dir];
   while (todo.length) {
     const d = todo.pop(); let list; try { list = await fs.promises.readdir(d, { withFileTypes: true }); } catch { continue; }
     for (const e of list) {
       const p = path.join(d, e.name); if (e.isSymbolicLink()) continue;
       if (/^(README_KEEP|KEEP|\.keep)(\.|$)/i.test(e.name)) keep = true;
       if (e.isDirectory()) { todo.push(p); continue; }
-      try { const st = await fs.promises.lstat(p); bytes += st.size; newest = Math.max(newest, st.mtimeMs, st.birthtimeMs); } catch {}
+      const t0 = Date.now(); let st = null; try { st = await fs.promises.lstat(p); } catch {}
+      if (Date.now() - t0 > 250 && ++slow > 10) throw new Error('the disk is too busy to measure folders now'); // the next round tries again
+      try { bytes += st.size; newest = Math.max(newest, st.mtimeMs, st.birthtimeMs); } catch {}
       if (++n % 400 === 0) await rest();
     }
   }
