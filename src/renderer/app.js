@@ -2597,6 +2597,7 @@ if (window.HUB_REMOTE) {
 async function cmRender() {
   const i = await hub.remoteInfo();
   $('cmOn').checked = !!i.enabled;
+  hub.farmInfo().then((f) => { if (f) $('cmLend').checked = !!f.lend; }).catch(() => {});
   $('cmInfo').innerHTML = !i.tailscale ? `<div class="cm-warn">Tailscale is not connected on this computer. Install/sign in to Tailscale on both computers with the same account, then turn this on.</div>`
     : i.enabled && i.on ? `<div class="cm-ok">On · ${esc(i.name)} · ${esc(i.url)} · ${i.clients} connected</div><div class="cm-linkrow"><code title="The key is hidden here. Copying gives the whole link.">${esc(i.url)}#k=••••••••</code><button class="btn" id="cmCopy">Copy link</button><button class="btn ghost" id="cmNewKey" title="Disconnects every computer that has the old link">New key</button></div><div class="cm-hint">On the other computer: Claude Hub > Computers > paste this link. Or open it in any browser on a device signed in to your Tailscale.</div>`
     : i.enabled ? `<div class="cm-warn">Not running: ${esc(i.error || 'starting…')}</div>` : `<div class="cm-hint">Off. Nothing on this computer is reachable from elsewhere.</div>`;
@@ -2609,12 +2610,14 @@ async function cmRender() {
   const list = await hub.machinesList();
   $('cmList').innerHTML = list.length ? list.map((m) => `<div class="cm-m" data-id="${esc(m.id)}"><span class="cm-dot"></span><span class="cm-n"><b>${esc(m.name)}</b><small>${esc(m.url)}</small><small class="cm-s">checking…</small></span><button class="btn" data-act="open">Open</button><button class="icon" data-act="rm" title="Remove" data-i="x"></button></div>`).join('') : '<div class="cm-hint">None yet. Turn on "Let my other computers use this hub" on the other computer, copy its link and paste it below.</div>';
   hydrateIcons($('cmList'));
-  for (const m of list) hub.machinesPing(m.id).then((p) => { const r = $('cmList').querySelector(`[data-id="${m.id}"]`); if (!r) return; r.classList.toggle('up', !!p.ok); r.querySelector('.cm-s').textContent = p.ok ? `online · ${p.running} working · ${p.asking} waiting for you · ${p.chats} chats` : p.error || 'offline'; });
+  const power = (f) => (f && f.lend ? ` · renders here: ${(f.gpus || []).map((g) => g.name.replace('NVIDIA GeForce ', '')).join(', ') || 'CPU'}, ${f.diskFreeGb} GB free${f.jobs.length ? `, ${f.jobs.length} job(s)` : ''}` : '');
+  for (const m of list) Promise.all([hub.machinesPing(m.id), hub.farmInfo(m.id).catch(() => null)]).then(([p, f]) => { const r = $('cmList').querySelector(`[data-id="${m.id}"]`); if (!r) return; r.classList.toggle('up', !!p.ok); r.querySelector('.cm-s').textContent = p.ok ? `online · ${p.running} working · ${p.asking} waiting for you · ${p.chats} chats${power(f)}` : p.error || 'offline'; });
 }
 $('btnComputers').onclick = () => { $('compModal').hidden = false; cmRender(); };
 $('cmClose').onclick = () => { $('compModal').hidden = true; };
 $('compModal').addEventListener('mousedown', (e) => { if (e.target.id === 'compModal') $('compModal').hidden = true; });
 $('cmOn').onchange = async (e) => { const i = await hub.remoteSet(e.target.checked); if (e.target.checked && !i.on) toast('Could not start\n' + (i.error || '')); cmRender(); };
+$('cmLend').onchange = (e) => hub.farmLend(e.target.checked);
 $('cmAdd').onclick = async () => { const r = await hub.machinesAdd($('cmLink').value); if (r && r.error) return toast('Could not add it\n' + r.error); $('cmLink').value = ''; cmRender(); };
 $('cmList').addEventListener('click', async (e) => { const b = e.target.closest('button[data-act]'); if (!b) return; const id = b.closest('.cm-m').dataset.id; if (b.dataset.act === 'open') hub.machinesOpen(id); else { await hub.machinesRemove(id); cmRender(); } });
 // Composer pills show only their icon while left at the default; the label appears once you pick something else.

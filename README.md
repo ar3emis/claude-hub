@@ -39,6 +39,13 @@ Dictation and the voice companion (optional, needs Python 3.10 to 3.13 and about
 
 The voice companion (Settings > Voice companion, off until you switch it on) listens without a wake word, answers aloud in a natural voice (Phonon 31M, six to choose from, on your PC), writes to your chats and does things itself: apps you have connected, files, the command line, the web, and any app on the screen, in the background: your mouse stays yours. Speech is turned into text on your PC; the text of what is said near the microphone goes to Claude while it is on.
 
+## Render on your other computer
+
+Link two computers once (Computers panel) and each can use the other like a rented render machine. A chat (or you) sends a Blender, Unreal, ffmpeg, Python or Node job with its project folder; only changed files travel, it renders over there, and the results arrive while it works. Jobs run one at a time, survive a Hub update, and need that computer to be on with Claude Hub open and Tailscale connected. Switch it off per computer with "Let my other computers render on this one".
+
+    node farm.js status
+    node farm.js run --root <project> --out <results> -- blender -b {root}/scene.blend -o {out}/frame_ -a
+
 ## Updates
 
 The app checks this repository every half hour, builds a new version and installs it when nobody is using the computer. This is on by default only on the repository owner's computers. Everyone else can turn it on in **Settings > More > Updates from GitHub**.

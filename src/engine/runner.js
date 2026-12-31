@@ -37,6 +37,14 @@ const STATUS_PROMPT = `Status questions come first. When the user asks what beca
 Requests to another agent or app: "ask it / tell it / have it do X" means the user wants you to deliver X to that agent yourself when you have any way to (for the Unreal Canvas agent: mcp__hub__agent_send, never clicks, keystrokes or clipboard pastes into the editor). Do not hand them a prompt to paste as if that were the delivery; if you truly cannot deliver it, say so plainly with the reason the tool gave.
 "Continue" is a go-ahead: when the user writes "continue" (or "go on", "carry on"), it is always a yes. If you asked a question or proposed an action, take the answer as positive, do the option you recommended and do not ask again; otherwise carry on with the work where it stopped. This is about the user's own messages: an automatic resume notice from Claude Hub approves nothing new.`;
 
+// Told only where another computer is linked: its power is there for long renders.
+function farmNote(hosting) {
+  const list = store.state.settings.machines || []; if (!list.length || store.state.settings.farmUse === false) return '';
+  const script = hosting ? require('./hosted').FARM : path.join(__dirname, '..', 'mcp', 'farm.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+  return `Render power: the user's other computer${list.length > 1 ? 's' : ''} (${list.map((m) => m.name).join(', ')}) can run long renders and other temporary heavy jobs for this chat while the project and the results stay here. Use it for a long Blender, Unreal or ffmpeg job, or when this computer is busy. `
+    + `"node \"${script}\" status" shows whether it is on and what it has. Then: node \"${script}\" run --root <project folder> [--send <file or folder>]... --out <folder here> -- blender -b {root}/scene.blend -o {out}/frame_ -a (also unreal, ffmpeg, python, node; :version to insist on one). `
+    + 'Only changed files are sent; {root} and {out} are the folders over there; textures and caches must be inside --root (relative or packed paths). Results arrive while it renders. Run it in the background and stay in the turn until it ends. It needs no job queue or Unreal slot here. Exit 3 = no computer available now: render here as usual, or wait, and say which you did.';
+}
 const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your process exits. Monitors, background commands and agents you left behind are stopped or can no longer reach you, so a turn that ends "waiting for" something usually just stops the task.
 - Run subagents and long commands in the background (run_in_background) so you can answer the user while they work. A message that arrives while you work is an addition: answer it right away and carry on; never stop or redo running work because of it.
 - Wait inside the turn: run the long step in the foreground (up to 10 minutes per command, repeat as needed) and carry on when it is done.
@@ -396,6 +404,7 @@ class Runner extends EventEmitter {
       allow.push('mcp__hub__generate_image', 'mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send');
       sys = (sys ? sys + '\n\n' : '') + require('./peers').prompt(s);
     }
+    if (!LOCALRUN) { const F = farmNote(this.hosting); if (F) sys = (sys ? sys + '\n\n' : '') + F; }
     if (!LOCALRUN) { const L = require('./manager').lessonsPrompt(); if (L && s.role !== 'manager') sys = (sys ? sys + '\n\n' : '') + L; } // the user's standing corrections, for every chat
     const toolNote = tools.describe(Object.keys(servers).filter((n) => n !== 'hub'));
     if (toolNote) sys = toolNote + (sys ? '\n\n' + sys : '');

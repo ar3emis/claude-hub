@@ -5,7 +5,7 @@
 const fs = require('fs'), path = require('path'), cp = require('child_process'), EventEmitter = require('events'), later = require('./later');
 const store = require('./store');
 const HOST = path.join(store.DIR, 'host');
-const SCRIPT = path.join(HOST, 'turnhost.js'), MCP = path.join(HOST, 'hub-mcp.js'), LAZY = path.join(HOST, 'lazy-mcp.js');
+const SCRIPT = path.join(HOST, 'turnhost.js'), MCP = path.join(HOST, 'hub-mcp.js'), LAZY = path.join(HOST, 'lazy-mcp.js'), FARM = path.join(HOST, 'farm.js');
 // Its own copy of Node under its own name: an update that stops "Claude Hub" and a chat that stops "node" both miss it.
 const EXE = path.join(HOST, process.platform === 'win32' ? 'ClaudeHubTurn.exe' : 'ClaudeHubTurn');
 const LIVE = path.join(store.DIR, 'live');
@@ -19,7 +19,7 @@ function findNode() {
 function install() {
   try {
     fs.mkdirSync(HOST, { recursive: true }); fs.mkdirSync(LIVE, { recursive: true });
-    for (const [from, to] of [[path.join(__dirname, 'turnhost.js'), SCRIPT], [path.join(__dirname, '..', 'mcp', 'hub-mcp.js'), MCP], [path.join(__dirname, '..', 'mcp', 'lazy-mcp.js'), LAZY]]) {
+    for (const [from, to] of [[path.join(__dirname, 'turnhost.js'), SCRIPT], [path.join(__dirname, '..', 'mcp', 'hub-mcp.js'), MCP], [path.join(__dirname, '..', 'mcp', 'lazy-mcp.js'), LAZY], [path.join(__dirname, '..', 'mcp', 'farm.js'), FARM]]) {
       const src = fs.readFileSync(from);
       let cur = null; try { cur = fs.readFileSync(to); } catch {}
       if (!cur || !cur.equals(src)) fs.writeFileSync(to, src);
@@ -123,4 +123,4 @@ function survivors() {
   }
   return out;
 }
-module.exports = { findNode, install, start, survivors, EXE, MCP, LAZY, LIVE };
+module.exports = { SCRIPT, FARM, findNode, install, start, survivors, EXE, MCP, LAZY, LIVE };

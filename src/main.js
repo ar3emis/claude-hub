@@ -364,6 +364,8 @@ H('paste:save', (bytes, ext) => {
 H('remote:info', () => remote.info());
 H('remote:set', (on) => remote.setEnabled(on));
 H('remote:newkey', () => remote.newKey());
+H('farm:info', (id) => { if (!id) return require('./engine/farm').info(); const x = machines().find((m) => m.id === id); return x ? fetch(x.url + 'farm/info', { headers: { 'x-hub-key': x.key }, signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null; });
+H('farm:lend', (on) => { store.state.settings.farmLend = !!on; store.save(); return !!on; });
 // Copied here, not in the page: the key need not pass through it, and it is known whether it arrived.
 H('remote:copy', () => {
   const { clipboard } = require('electron'), { link } = remote.info();
@@ -371,6 +373,11 @@ H('remote:copy', () => {
   clipboard.writeText(link);
   return clipboard.readText() === link ? { ok: true } : { error: 'Another program is holding the clipboard. Try again.' };
 });
+function farmWorker() {
+  const farm = require('./engine/farm'), { powerSaveBlocker } = require('electron'); let id = null;
+  farm.onBusy((on) => { if (on && id === null) id = powerSaveBlocker.start('prevent-app-suspension'); else if (!on && id !== null) { powerSaveBlocker.stop(id); id = null; } });
+  farm.start(); return farm;
+}
 const machines = () => (store.state.settings.machines = store.state.settings.machines || []);
 function parseLink(link) {
   const m = /^(https?:\/\/[^\/#\s]+)\/?(?:[^#\s]*)#?k=([0-9a-f]{64})/i.exec(String(link || '').trim());
@@ -1790,6 +1797,7 @@ app.whenReady().then(async () => {
     map: require('./api-map'), handlers: HANDLERS,
     hostOnly: new Set(['companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'remote:copy', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'machines:do', 'project:open']),
     pair: pairFrom,
+    farm: farmWorker(),
     senders: { 'voice:chunk': (ab) => voice.push(Buffer.from(ab)) },
     media: (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })),
     ping: () => ({ ok: true, name: require('os').hostname(), running: store.state.sessions.filter((s) => s.status === 'running' && s.kind !== 'subagent').length, asking: store.state.sessions.filter((s) => s.asking).length, chats: store.state.sessions.filter((s) => s.kind !== 'subagent').length }),

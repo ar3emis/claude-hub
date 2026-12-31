@@ -621,6 +621,7 @@ table.plan{border-collapse:collapse;margin:8px 0;font-size:13px;width:100%}table
 .cm-row{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
 .cm-row small{display:block;color:var(--mut);font-size:12px;margin-top:2px;line-height:1.45}
 .cm-info{margin-top:10px;font-size:12.5px}
+.cm-lend{margin-top:12px}
 .cm-ok{color:var(--ok)}
 .cm-warn{color:var(--warn);line-height:1.45}
 .cm-hint{color:var(--mut);font-size:12px;line-height:1.5;margin-top:6px}

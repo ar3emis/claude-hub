@@ -140,6 +140,10 @@ async function handle(req, res) {
     opts.onClients(clients.size);
     return;
   }
+  if (u.pathname.startsWith('/farm/')) { // render jobs of another computer (farm.js)
+    if (!authed()) return deny();
+    return opts.farm ? opts.farm.handle(req, res, u) : (res.writeHead(404), res.end());
+  }
   if (u.pathname.startsWith('/media/')) {
     if (!authed()) return deny();
     const kind = u.pathname === '/media/t' ? 't' : u.pathname === '/media/d' ? 'd' : 'f';
@@ -166,6 +170,7 @@ function start() {
   key(); lastErr = '';
   const s = http.createServer((req, res) => handle(req, res).catch((e) => { try { res.writeHead(500); res.end(String(e.message || e)); } catch {} }));
   s.on('error', (e) => { lastErr = e.code === 'EADDRINUSE' ? `Port ${port()} is in use.` : String(e.message || e); server = null; opts.onClients(0); });
+  s.requestTimeout = 0; // a large file for a render job may take longer than 5 minutes to arrive
   s.listen(port(), ts.ip);
   server = s;
   return info();
