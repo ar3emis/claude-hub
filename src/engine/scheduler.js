@@ -91,6 +91,7 @@ function remove(id) {
 // For the left panel: every schedule that will still run, or repeats and is paused. Finished one-offs are on the Scheduled page only.
 const brief = () => D.tasks.filter((t) => t.enabled || t.schedule.kind !== 'once').map((t) => ({ id: t.id, title: t.title, when: describe(t.schedule), next: t.enabled && !D.paused ? t.next : null, on: t.enabled && !D.paused, sid: (t.target === 'chat' ? t.sid : t.chatSid) || null }));
 const list = () => ({ paused: D.paused, tasks: D.tasks.map(view), log: D.log.slice(-15) });
+function mapFolders(map) { let n = 0; for (const t of D.tasks) { const c = map(t.cwd); if (c !== t.cwd) { t.cwd = c; n++; } } if (n) save(); } // a working folder moved (workdir.js)
 function setPaused(p) { D.paused = !!p; save(); runnerRef && runnerRef.emit('state'); return list(); }
 
 async function fire(t, why) {
@@ -211,4 +212,4 @@ function start(runner) { runnerRef = runner; try { toScheduledGroup(); } catch {
 const PROMPT = `Scheduling: when the user asks you to do something later or repeatedly ("tomorrow at 3pm", "every weekday at 9", "every 2 hours", "remind me Friday"), call mcp__hub__schedule_task yourself instead of explaining how. Convert their words to a schedule in the computer's LOCAL time (current local time: {NOW}). Write "prompt" as a complete, self-contained instruction for the chat that will run it (it starts with no memory of this conversation unless target is "this_chat"). Use mcp__hub__list_schedules / cancel_schedule to show or remove them. After scheduling, say in one line what runs and when.`;
 const promptNote = () => PROMPT.replace('{NOW}', new Date().toLocaleString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
 
-module.exports = { brief, toScheduledGroup, tidy, tidyAll, runNow, start, add, update, remove, list, setPaused, tick, promptNote, normSchedule, nextRun };
+module.exports = { brief, toScheduledGroup, tidy, tidyAll, runNow, start, add, update, remove, list, setPaused, mapFolders, tick, promptNote, normSchedule, nextRun };

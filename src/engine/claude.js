@@ -17,7 +17,9 @@ function findClaude() {
   }
   return 'claude';
 }
-const CLAUDE = findClaude();
+// Looked up again when it is gone: an update replaces the file, and it can come back somewhere else.
+let found = null;
+const exe = () => (found && fs.existsSync(found) ? found : (found = findClaude()));
 
 // Each account's CLI must run as a clean, standalone Claude Code. If the hub was started from inside another
 // Claude session it inherits that session's variables (host-managed auth refresh, account/org ids, messaging
@@ -31,10 +33,10 @@ function envFor(account, extra) {
 }
 
 function run(account, args, opts = {}) {
-  if (!opts.onSpawn) return new Promise((resolve) => require('./off').execFile(CLAUDE, args, { cwd: opts.cwd || os.homedir(), env: envFor(account), timeout: opts.timeout || 0, maxBuffer: 64 << 20, input: opts.stdin }, (e, out, err) => resolve({ code: !e ? 0 : typeof e.code === 'number' ? e.code : e.killed ? null : -1, out, err: err || (e ? e.message : '') })));
+  if (!opts.onSpawn) return new Promise((resolve) => require('./off').execFile(exe(), args, { cwd: opts.cwd || os.homedir(), env: envFor(account), timeout: opts.timeout || 0, maxBuffer: 64 << 20, input: opts.stdin }, (e, out, err) => resolve({ code: !e ? 0 : typeof e.code === 'number' ? e.code : e.killed ? null : -1, out, err: err || (e ? e.message : '') })));
   return new Promise((resolve) => {
     let out = '', err = '';
-    const p = spawn(CLAUDE, args, { cwd: opts.cwd || os.homedir(), env: envFor(account), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(exe(), args, { cwd: opts.cwd || os.homedir(), env: envFor(account), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     if (opts.onSpawn) opts.onSpawn(p);
     const to = opts.timeout ? setTimeout(() => { try { p.kill(); } catch {} }, opts.timeout) : null;
     p.stdout.on('data', (d) => (out += d));
@@ -72,4 +74,6 @@ function renew(account) {
   });
 }
 
-module.exports = { CLAUDE, envFor, run, authStatus, renew, spawn };
+// False only while the program is really absent (Claude Code is being updated, or it was removed).
+const ready = () => process.platform !== 'win32' || exe() !== 'claude';
+module.exports = { ready, get CLAUDE() { return exe(); }, envFor, run, authStatus, renew, spawn };

@@ -48,7 +48,7 @@ function farmNote(hosting) {
 const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your process exits. Monitors, background commands and agents you left behind are stopped or can no longer reach you, so a turn that ends "waiting for" something usually just stops the task.
 - Run subagents and long commands in the background (run_in_background) so you can answer the user while they work. A message that arrives while you work is an addition: answer it right away and carry on; never stop or redo running work because of it.
 - Wait inside the turn: run the long step in the foreground (up to 10 minutes per command, repeat as needed) and carry on when it is done.
-- Unreal is shared by many chats, so hold it only while you run it: write the scripts, prepare the files and plan before you call ue-guard, run your Unreal steps back to back, review and document afterwards, then ue-guard.ps1 stop at once so the next chat gets it. When nothing of yours runs in Unreal for a few minutes while others wait, the slot is given to them; call ue-guard.ps1 again and you are first in line. Keep each project lean in memory: after your first run, see ue-guard.ps1 lean <project.uproject> (where the guard has it) and switch off the loaded plugins this job does not use, with: lean <project.uproject> off NameA,NameB (on NameA brings one back). Never switch off a plugin whose assets or code the project or the job uses; it applies to your runs only and changes no project file, and renders and cooks run complete. Stay in the turn until your Unreal steps are finished. An editor that nobody drives is closed.
+- Unreal is shared by many chats, so hold it only while you run it: write the scripts, prepare the files and plan before you call ue-guard, run your Unreal steps back to back, review and document afterwards, then ue-guard.ps1 stop at once so the next chat gets it. When nothing of yours runs in Unreal for a few minutes while others wait, the slot is given to them; call ue-guard.ps1 again and you are first in line. Keep each project lean in memory: after your first run, see ue-guard.ps1 lean <project.uproject> (where the guard has it) and switch off the loaded plugins this job does not use, with: lean <project.uproject> off NameA,NameB (on NameA brings one back). Never switch off a plugin whose assets or code the project or the job uses; it applies to your runs only and changes no project file, and renders and cooks run complete. Stay in the turn until your Unreal steps are finished. An editor that nobody drives is closed.
 - RAM and the graphics card are shared, and some RAM must always stay free. Start every heavy job outside Unreal (renders, bakes, AI generation, video encoding, builds, any script that may take 2 GB or more) through the one job queue: powershell -NoProfile -File ~/.claude/tools/job-run.ps1 -Ram <GB it needs> -Vram <GB on the graphics card, or 0> -Wait 9 -- <program> <arguments>. It starts the job when there is room and otherwise waits in line; say the RAM it needs honestly, run parts one after another rather than many processes at once, and on exit 3 call it again. Unreal started by ue-guard is in the same queue. Separate shots, frame ranges or checks of one project can run side by side with ue-guard.ps1 parallel <project.uproject> <file with one argument line per run>, never runs that save the same assets.
 - When ue-guard says BLOCKED (Unreal slot): do the parts that need no Unreal, then end your turn. Claude Hub keeps your place in the queue and wakes you when Unreal is yours. Do not poll for it and do not leave a waiting script or monitor behind.
 - Say how long you need: add -Need <minutes> to ue-guard.ps1 calls (the Unreal time your job still needs, honestly). Jobs of 20 minutes or less go ahead of long ones, and your turn is cut to about what you said. Do long work in short runs, and between turns do the parts that need no Unreal.
@@ -275,6 +275,7 @@ class Runner extends EventEmitter {
     if (r.error) { this.emitEv(sid, { k: 'error', text: r.error }); return { error: r.error }; }
     { const w = this.takeWaiting(s, prompt); if (w.length) prompt = live.withWaiting(prompt, w); }
     prompt = require('./openasks').begin(s, prompt, !opts.auto && !opts.silentUser && !opts.from && !opts.parts); // unfinished earlier requests stay part of the job
+    prompt = (await require('./workdir').ensure(s, (text) => this.emitEv(sid, { k: 'notice', text }))) + prompt; // its folder may have moved or be gone
     if (r.external) { // Gemini / GPT / Cursor: the chat keeps its Claude account and session for the next Claude turn
       s.turnBy = opts.by || (opts.auto ? 'Claude Hub (automatic)' : 'you');
       this.emitEv(sid, { k: 'route', tier: 'ext', model: r.model, account: r.account.label, accountId: r.account.id, color: r.account.color, reasons: r.reasons });
@@ -290,6 +291,11 @@ class Runner extends EventEmitter {
     s.turnBy = opts.by || (opts.auto ? 'Claude Hub (automatic)' : 'you'); // shown in Running: who started this turn
     this.emitEv(sid, { k: 'route', tier: r.tier, model: r.model, account: r.account.label, accountId: r.account.id, color: r.account.color, reasons: r.reasons, low: !!r.lowHeadroom });
     if (opts.recovery && (!s.recovering || s.paused || s.userStopped || s.archived || this.procs.has(sid) || this.quitting)) return { error: 'recovery cancelled' };
+    if (!this.hostCmd && !claude.ready()) { // an update swaps claude.exe: it is back within moments
+      for (let i = 0; i < 20 && !claude.ready(); i++) await new Promise((res) => setTimeout(res, 1000));
+      if (this.procs.has(sid)) return this.send(sid, prompt, Object.assign({}, opts, { silentUser: true }));
+      if (!claude.ready()) { this.emitEv(sid, { k: 'error', text: 'Claude Code is not installed on this PC any more (claude.exe was not found). Install it again, then write "continue".' }); return { error: 'claude.exe not found' }; }
+    }
     return this.spawnTurn(s, r.account, prompt, r, opts);
   }
 
@@ -344,8 +350,7 @@ class Runner extends EventEmitter {
 
   spawnTurn(s, account, prompt, r, opts) {
     const sid = s.id;
-    const proj = store.project(s.projectId);
-    const cwd = s.cwd || (proj && proj.path) || store.SCRATCH;
+    const workdir = require('./workdir'), cwd = workdir.cwdOf(s);
     const LOCALRUN = !!account.local; let stdinText = prompt; const liveIn = this.liveInput && !LOCALRUN;
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', r.model];
     if (liveIn) args.push('--input-format', 'stream-json', '--replay-user-messages');
@@ -369,7 +374,8 @@ class Runner extends EventEmitter {
       if (s.started) stdinText = `[Claude Hub: another AI worked on this chat so far. What happened:\n${loc.digest(s, 30).asText()}]\n\n` + stdinText;
       s.cliSessionId = s.cliSessionId || store.uid(); args.push('--session-id', s.cliSessionId);
     }
-    for (const d of s.addDirs || []) args.push('--add-dir', d);
+    { const id = args[args.indexOf('--resume') + 1], t = account.configDir && args.includes('--resume') && this.findTranscript(account, id); if (t) workdir.carryTalk(account.configDir, id, t.file, cwd); }
+    for (const d of s.addDirs || []) if (fs.existsSync(d)) args.push('--add-dir', d);
     args.push('--add-dir', path.join(store.DIR, 'pastes')); // screenshots pasted into the prompt box
     { const im = path.join(store.DIR, 'images'); try { fs.mkdirSync(im, { recursive: true }); } catch {} args.push('--add-dir', im); } // pictures made by mcp__hub__generate_image
     let sys = LOCALRUN ? loc.NOTE : s.appendPrompt || '';

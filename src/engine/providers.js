@@ -409,8 +409,7 @@ function untilFrom(t) {
 function run(runner, s, r, prompt, opts = {}) {
   const sid = s.id; const id = r.external; const p = P[id]; const f = p.find();
   if (!f) { runner.emitEv(sid, { k: 'error', text: `${p.name} is not installed on this PC.` }); return Promise.resolve({ ok: false }); }
-  const proj = store.project(s.projectId);
-  const cwd = s.cwd || (proj && proj.path) || store.SCRATCH;
+  const cwd = require('./workdir').cwdOf(s);
   const model = r.picked || modelOf(id), effort = effortFor(id, s.effort, model);
   let temp = null; try { temp = require('./tempstore').forChat(sid); if (temp) s.disposable = true; } catch {}
   const text = seed(s, prompt, p.name, temp);

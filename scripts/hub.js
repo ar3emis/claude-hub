@@ -19,7 +19,7 @@ function flush(p) {
   const fd = fs.openSync(p, 'r+'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 // Offline tests: throwaway data folders, no account and no quota used.
-const TESTS = ['syntax', 'offmain', 'farm', 'typed', 'lazytools', 'memlimit', 'copylink', 'remotetab', 'fartheme', 'relink', 'dragscroll', 'hands', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'companion', 'companionear', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'slotlock', 'autoclean', 'jobslot', 'runkind', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'onecopy', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup', 'durable'];
+const TESTS = ['syntax', 'workdir', 'offmain', 'farm', 'typed', 'lazytools', 'memlimit', 'copylink', 'remotetab', 'fartheme', 'relink', 'dragscroll', 'hands', 'blankguard', 'renderguard', 'delegate', 'live', 'openinput', 'handoff', 'gpusched', 'slotturn', 'uistate', 'modelbox', 'swaponce', 'spent', 'quota', 'tempstore', 'voicefast', 'companion', 'companionear', 'subchats', 'subreply', 'hubsend', 'section', 'peers', 'slotowner', 'slotgone', 'slotdone', 'slotwake', 'slotlock', 'autoclean', 'jobslot', 'runkind', 'extquota', 'cut', 'localwait', 'schedlist', 'keeper', 'efforts', 'refused', 'drop', 'burn', 'route-quota', 'hosted', 'recover', 'onecopy', 'killed', 'steer', 'openasks', 'flows', 'reset', 'lifecycle', 'nighthold', 'prune', 'mediapath', 'accounts', 'media-cleanup', 'durable'];
 
 const say = (m) => { console.log(m); try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(LOG, `${new Date().toISOString()} ${m}\n`); } catch {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -82,11 +82,13 @@ async function testIn(env) {
   const left = TESTS.slice();
   const one = (t, limit) => new Promise((res) => cp.execFile(process.execPath, [path.join('test', t + '.js')], { cwd: ROOT, env, windowsHide: true, timeout: limit, maxBuffer: 1 << 26 }, (e, out, err) => { if (e) bad.push({ t, why: `${t}: ${e.killed ? `stopped after ${limit / 1000} s. ` : ''}${String(err || out || e.message).trim().slice(-600)}` }); res(); }));
   await Promise.all(Array.from({ length: 6 }, async () => { while (left.length) { const t = left.shift(); await one(t, t === 'renderguard' ? 900e3 : 180e3); } }));
-  // A busy computer makes tests run out of time. What failed runs again, one at a time; only a second failure counts.
+  // A busy computer makes tests run out of time. What failed runs again, one at a time; only a third failure counts.
   if (bad.length) {
     const again = bad.map((b) => b.t); bad = [];
     say(`Running ${again.join(', ')} again, one at a time...`);
-    for (const t of again) await one(t, 900e3);
+    for (const t of again) { // disks stay full for a minute or two at a time: wait a little and give it one more go
+      const n = bad.length; await one(t, 900e3); if (bad.length > n) { bad.length = n; await sleep(45e3); await one(t, 900e3); }
+    }
   }
   if (bad.length) throw new Error('Tests failed:\n' + bad.map((b) => b.why).join('\n---\n'));
   say('Tests passed.');

@@ -31,6 +31,10 @@ if (phase) { // ---- the stand-in hub
     const events = () => { const d = path.join(D, 'sessions'); const f = fs.readdirSync(d)[0]; return f ? fs.readFileSync(path.join(d, f), 'utf8').trim().split('\n').map((x) => JSON.parse(x)) : []; };
     const one = hub('first'); const t0 = Date.now();
     for (;;) { await wait(200); try { if (events().some((e) => e.k === 'text' && /step 2/.test(e.text))) break; } catch {} assert.ok(Date.now() - t0 < 90000, 'never started'); }
+    // How far the chat was read is saved in the background (later.js). A normal quit writes it out; ended by force before that,
+    // the last step would show twice, so wait until it is on disk.
+    const saved = () => { const l = path.join(D, 'live'), d = path.join(l, fs.readdirSync(l)[0]); return JSON.parse(fs.readFileSync(path.join(d, 'state.json'), 'utf8')).offset === fs.statSync(path.join(d, 'out.jsonl')).size; };
+    for (const t1 = Date.now(); ; await wait(20)) { try { if (saved()) break; } catch {} assert.ok(Date.now() - t1 < 30000, 'position never saved'); }
     process.kill(one.pid); // like the installer: the app only, not what it started
     await wait(down);
     const two = hub('second'); const code = await new Promise((r) => { const k = setTimeout(() => { two.kill(); r('timeout'); }, 30000); two.on('exit', (c) => { clearTimeout(k); r(c); }); });
