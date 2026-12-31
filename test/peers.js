@@ -26,6 +26,12 @@ const bad = (r, re) => assert.ok(r.error && re.test(r.error), JSON.stringify(r))
   bad(await op('send', { chat: held.id, text: 'x' }), /only the user/); bad(await op('send', { chat: me.id, text: 'x' }), /no such chat/); bad(await op('set', { chat: near.id, model: 'opus' }), /may not manage/);
   // a task that asks the chat which is waiting for it does not wait, or neither would end
   runner.procs.set(child.id, {}); r = await op('send', { chat: far.id, text: 'q', wait: true, pollMs: 40 }, child); assert.ok(r.ok && !r.reply && /not waited/.test(r.note), JSON.stringify(r)); runner.procs.delete(child.id);
+  // clearing up the list: only when the user asked, never a running chat or a task
+  me.turnBy = 'Schedule'; bad(await op('archive', { chats: [near.id] }), /only when the user asks/); assert.ok(!near.archived);
+  me.turnBy = 'you'; runner.procs.set(far.id, {}); r = await op('archive', { chats: [near.id, 'Held', far.id, child.id, me.id] }); runner.procs.delete(far.id);
+  assert.deepStrictEqual(r.archived, ['Near', 'Held']); assert.strictEqual(r.refused.length, 3); assert.ok(near.archived && held.archived && !far.archived && !child.archived && !me.archived);
+  bad(await op('archive', { chats: [near.id] }, child), /not a task/);
+  r = await op('archive', { chats: [near.id], archived: false }); assert.ok(r.ok && !near.archived);
   me.peerSends = 20; bad(await op('send', { chat: near.id, text: 'x' }), /report to the user/);
   console.log('PEERS OK'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

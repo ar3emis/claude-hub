@@ -1,6 +1,7 @@
 'use strict';
 // Every chat can find, read and write to every other chat of the Hub: any section, task chats, subagents and forks.
-// Changing another chat (model, effort, archive) stays with the chats the user lets manage a section (section.js).
+// Changing another chat (model, effort) stays with the chats the user lets manage a section (section.js). Archiving, which
+// deletes nothing, any chat may do in a turn the user started: they asked a chat to clear up and it told them to do it themselves.
 const store = require('./store');
 const section = require('./section');
 
@@ -63,9 +64,27 @@ async function answer(runner, s, from, since, gone, poll) {
   return e && e.text ? { reply: e.text } : { note: 'it ended without a written reply: look with chat_read' };
 }
 
+function archive(runner, me, a) {
+  if (me.parentId || (me.kind || 'chat') !== 'chat') return { error: 'only a chat of its own can do this, not a task' };
+  if (!/^you\b/i.test(me.turnBy || '')) return { error: 'only when the user asks for it: this turn was started automatically. Say in your report which chats you would archive.' };
+  const on = a.archived !== false, done = [], refused = [];
+  for (const want of (Array.isArray(a.chats) ? a.chats : [a.chats]).slice(0, 60)) {
+    const f = find(me, want), s = f.s;
+    const why = f.error || (s.role || s.manages ? 'it manages other chats' : s.parentId ? 'it is a task of another chat' : on && busy(runner, s) ? 'it is running' : on && (s.queue || []).length ? 'a message is waiting in it' : on && s.asking ? 'it is asking the user something' : '');
+    if (why) { refused.push({ chat: (s && s.title) || String(want), why }); continue; }
+    s.archived = on; done.push(s.title);
+  }
+  if (done.length) {
+    store.save(); runner.emit('state');
+    runner.emitEv(me.id, { k: 'notice', text: `${on ? 'Moved to the Archive' : 'Taken out of the Archive'}: ${done.join(', ')}.` });
+  }
+  return Object.assign({ ok: done.length > 0, [on ? 'archived' : 'restored']: done }, refused.length ? { refused } : {});
+}
+
 async function op(runner, me, name, a, gone = () => false) {
   a = a || {};
   if (name === 'set') return section.op(runner, me, name, a);
+  if (name === 'archive') return archive(runner, me, a);
   if (name === 'list') {
     const want = String(a.section || (secId(me) ? 'mine' : 'all')).toLowerCase(), q = String(a.search || '').toLowerCase();
     const l = reachable(me).filter((s) => (a.archived || !(rootOf(s) || s).archived) && (a.tasks || q || !s.parentId)

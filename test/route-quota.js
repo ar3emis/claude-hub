@@ -6,9 +6,12 @@ const now = Date.now(), H = 3600e3;
 const acct = (id, week, five = 0, extra = {}) => Object.assign({ id, label: id, enabled: true, signedIn: true, cooldownUntil: 0,
   usage: { five: { pct: five, resetsAt: now + 2 * H }, week: { pct: week, resetsAt: now + 48 * H }, scoped: {} } }, extra);
 
-// 1) A low account is finished first, even against one with plenty, and down to its last percent.
-let r = router.plan({ prompt: 'fix the bug in app.js', accounts: [acct('fresh', 10), acct('almostOut', 99)], running: { almostOut: 3 }, now });
+// 1) An account whose week is nearly used up is finished first, down to its last percent, by one chat at a time.
+let r = router.plan({ prompt: 'fix the bug in app.js', accounts: [acct('fresh', 10), acct('almostOut', 99)], now });
 assert.strictEqual(r.account.id, 'almostOut', 'low account used up first'); assert.strictEqual(!!r.lowHeadroom, false); console.log('1 ok', r.reasons.join(' | '));
+r = router.plan({ prompt: 'fix the bug in app.js', accounts: [acct('fresh', 10), acct('almostOut', 99)], running: { almostOut: 1 }, now }); assert.strictEqual(r.account.id, 'fresh', 'not a second chat beside it');
+r = router.plan({ prompt: 'fix the bug in app.js', accounts: [acct('fresh', 10), acct('fullWindow', 30, 85)], now }); assert.strictEqual(r.account.id, 'fresh', 'not into a 5-hour window that is nearly full');
+r = router.plan({ prompt: 'fix the bug in app.js', accounts: [acct('gone', 100), acct('fullWindow', 30, 85)], now }); assert.strictEqual(r.account.id, 'fullWindow', 'still better than one that is out');
 
 // 2) The 2026-12-15 case: the chat's own account hit its weekly limit (cooling down), another still has ~5%.
 const out = acct('claude3', 100, 0, { cooldownUntil: now + 3 * H }), low = acct('claude2', 95), dead = acct('claude4', 100);
@@ -79,6 +82,13 @@ try {
   assert.strictEqual(rSw.move, true);
   assert.strictEqual(extCalled, 0, 'ext.pick skipped when switching onto pinned claude5');
   console.log('8 ok');
+  // 9) Between two turns a chat leaves an account whose 5-hour window is about to run out, unless the user picked it.
+  store.state.accounts = [acct('claude3', 20, 93), acct('claude4', 10, 5)];
+  const nine = { started: true, turns: 2, accountId: 'claude3', accountMode: 'auto', modelMode: 'auto', lastTier: 'sonnet' };
+  const r9 = runner.routeFor(nine, 'fix the bug'); assert.strictEqual(r9.account.id, 'claude4'); assert.ok(r9.move && /5-hour/.test(r9.moveWhy));
+  assert.strictEqual(runner.routeFor(Object.assign({}, nine, { accountMode: 'claude3' }), 'fix the bug').account.id, 'claude3');
+  store.state.accounts = [acct('claude3', 20, 93), acct('claude4', 10, 90)]; assert.strictEqual(runner.routeFor(nine, 'fix the bug').account.id, 'claude3', 'no point in moving to one that is just as full');
+  console.log('9 ok');
 } finally {
   store.state.accounts = origAccounts;
   providers.pick = origPick;

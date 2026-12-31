@@ -123,7 +123,9 @@ function scoreAccount(acct, tier, running, now = Date.now()) {
   if (h.blocked) return { score: -1000, ...h };
   if (h.avail <= 0) return { score: -500, ...h };
   // An account that is low is finished first, to 100%, the lowest one before the others; then the next one.
-  if (!h.unknown && h.avail <= LOW) return { score: 1000 - h.avail, ...h, low: true };
+  // One chat at a time, and only for quota that expires for good (the week): sent there all together, and into a 5-hour
+  // window that is nearly full, chats were cut off in the middle of their work again and again (2026-12-31: 15 sent, 11 cut off).
+  if (!h.unknown && h.avail <= LOW) return h.hour > LOW && !running[acct.id] ? { score: 1000 - h.avail, ...h, low: true } : { score: h.avail - 100, ...h, near: true };
   // Otherwise quota that would expire first is used first. Chats already running count, so parallel work still spreads out.
   return { score: (h.need || 15) + 0.25 * h.hour - 12 * (running[acct.id] || 0), ...h };
 }
@@ -183,4 +185,4 @@ function better(alt, cur, now = Date.now()) {
   return (alt.avail || 0) > (cur.avail || 0) + 2;
 }
 
-module.exports = { setCatalog, TIERS, ORDER, CATALOG, modeTier, modeModel, modelName, classify, headroom, burnNeed, finishing, scoreAccount, plan, better };
+module.exports = { LOW, setCatalog, TIERS, ORDER, CATALOG, modeTier, modeModel, modelName, classify, headroom, burnNeed, finishing, scoreAccount, plan, better };

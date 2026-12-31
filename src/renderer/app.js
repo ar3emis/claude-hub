@@ -1381,7 +1381,7 @@ function renderEvent(ev, sid) {
       const r = (ev.reasons || []).join(' · ');
       host.appendChild(el(`<div class="meta" title="${esc(r)}"><span class="dotc" style="background:${esc(ev.color || '#777')}"></span><b>${esc(ev.account)}</b><span>·</span><span>${esc(tierName(ev.model))}</span>${ev.low ? '<span class="tag warn">low quota</span>' : ''}${/failover/.test(r) ? '<span class="tag warn">moved here</span>' : ''}</div>`)); break;
     }
-    case 'result': { docWrote(sid, host); const le = host.lastElementChild; if (ev.ok && le && le.classList.contains('meta')) { le.remove(); break; } } // a turn that did nothing: no empty "Done" line
+    case 'result': { docWrote(sid, host); if (ev.limit) break; /* the line after it says what happens next */ const le = host.lastElementChild; if (ev.ok && le && le.classList.contains('meta')) { le.remove(); break; } } // a turn that did nothing: no empty "Done" line
       host.appendChild(el(`<div class="result">${ev.ok ? `<span class="ok">${ic('check', 13, 2.4)}Done</span>` : `<span class="bad">${ic('x', 13, 2.4)}Ended with an error</span>`}${ev.t ? `<span>${clock(ev.t)}</span>` : ''}${ev.ms ? `<span>${fmtDur(ev.ms)}</span>` : ''}${ev.tokens ? `<span>${fmtTok(ev.tokens)} tokens</span>` : ''}</div>`)); break;
     case 'notice': host.appendChild(el(`<div class="notice"><span>${ic('info', 15)}</span><span></span></div>`)).lastElementChild.textContent = ev.text; break;
     case 'error': host.appendChild(el(`<div class="notice err"><span>${ic('alert', 15)}</span><span></span></div>`)).lastElementChild.textContent = ev.text; break;

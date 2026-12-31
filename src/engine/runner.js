@@ -202,6 +202,14 @@ class Runner extends EventEmitter {
       const alt = router.plan({ prompt, session: s, accounts: accounts.filter((a) => a.id !== s.accountId), running: this.running, forceTier });
       if (alt && router.better(alt, r)) { alt.move = true; alt.moveWhy = `${r.account.label} ${!r.blocked && (r.avail || 0) > 0 && !(r.account.cooldownUntil > Date.now()) ? `is low on quota (${Math.round(r.avail)}% left)` : 'is out of quota'}`; r = alt; }
     }
+    // Its 5-hour window is about to run out: change now, between two turns, not in the middle of the next one.
+    if (r && !pick && !r.move && forceAccount && s.started && !r.lowHeadroom && !r.blocked) {
+      const left = (a, t) => { const h = router.headroom(a, t); return h.unknown || h.blocked ? null : h.hour; }, mine = left(r.account, r.tier);
+      if (mine != null && mine <= 10) {
+        const alt = router.plan({ prompt, session: s, accounts: accounts.filter((a) => a.id !== r.account.id), running: this.running, forceTier });
+        if (alt && !alt.blocked && !alt.lowHeadroom && left(alt.account, alt.tier) > router.LOW) { alt.move = true; alt.moveWhy = `${r.account.label} is close to its 5-hour limit`; r = alt; }
+      }
+    }
     // A chat on Auto that has been quiet for over an hour (its prompt cache is gone, so moving costs nothing extra) goes to
     // the account whose quota is clearly more at risk of expiring.
     if (r && !pick && !r.move && s.started && s.accountId && !r.blocked && s.turnEndAt && Date.now() - s.turnEndAt > 3600e3) {
@@ -428,7 +436,7 @@ class Runner extends EventEmitter {
       allow.push('mcp__hub__agent_status', 'mcp__hub__agent_send');
       allow.push('mcp__hub__schedule_task', 'mcp__hub__list_schedules', 'mcp__hub__cancel_schedule');
       allow.push('mcp__hub__generate_image');
-      if (s.role !== 'manager') { allow.push('mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send'); sys += '\n\n' + require('./peers').prompt(s); }
+      if (s.role !== 'manager') { allow.push('mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send', 'mcp__hub__chat_archive'); sys += '\n\n' + require('./peers').prompt(s); }
       sys = sys + '\n\n' + require('./scheduler').promptNote();
       if (s.role === 'manager') { servers.hub.env.HUB_ROLE = 'manager'; allow.push('mcp__hub'); }
       const sec = require('./section').prompt(s);
@@ -1135,7 +1143,7 @@ class Runner extends EventEmitter {
         // How full the chat's context is: what the last request sent in (fresh + cached). Subagents have their own.
         { const mu = !parent && m.message && m.message.usage; if (mu) { const n = (mu.input_tokens || 0) + (mu.cache_read_input_tokens || 0) + (mu.cache_creation_input_tokens || 0); if (n > 0 && n !== s.ctx) { s.ctx = n; this.emit('state'); } } }
         for (const b of c) {
-          if (b.type === 'text' && b.text) { if (!REFUSED_RE.test(b.text) && !DROP_RE.test(b.text)) this.routeEv(sid, { k: 'text', text: b.text, parent }); } // a refusal is shown once, by the error line
+          if (b.type === 'text' && b.text) { if (!REFUSED_RE.test(b.text) && !DROP_RE.test(b.text) && !(b.text.length < 200 && /^\s*you['’]ve hit your [\w -]{0,30}limit/i.test(b.text))) this.routeEv(sid, { k: 'text', text: b.text, parent }); } // a refusal is shown once, by the error line
           else if (b.type === 'thinking' && b.thinking) this.routeEv(sid, { k: 'thinking', text: b.thinking, parent });
           else if (b.type === 'tool_use') {
             this.routeEv(sid, { k: 'tool', id: b.id, name: b.name, input: b.input, parent });
@@ -1179,7 +1187,7 @@ class Runner extends EventEmitter {
         if (m.is_error && REFUSED_RE.test(m.result || '')) s.refused = { model: s.model, at: Date.now() };
         if (m.is_error && !s.limitHit && !account.local && DROP_RE.test(m.result || '') && this.canRetryDrop(s)) { this.touch(s); return m.result; } // tried again in a moment
         if (!m.is_error) delete s.drops;
-        this.emitEv(sid, { k: 'result', ok: !m.is_error, text: plain(m.result || ''), cost: m.total_cost_usd, tokens, ms: m.duration_ms, turns: m.num_turns });
+        this.emitEv(sid, { k: 'result', ok: !m.is_error, limit: (m.is_error && !account.local && SPENT_RE.test(m.result || '')) || undefined, text: plain(m.result || ''), cost: m.total_cost_usd, tokens, ms: m.duration_ms, turns: m.num_turns });
         this.touch(s);
         return m.result || '';
       }
@@ -1328,7 +1336,7 @@ class Runner extends EventEmitter {
 
   // ---------- limits & failover ----------
   async onLimit(s, account, text, prompt, opts) {
-    const sid = s.id;
+    const sid = s.id, most = Math.max(3, store.state.accounts.length); // every account gets its try
     const u = await usage.fetchUsage(account, false, true).catch(() => null);
     if (u && !u.error) account.usage = u;
     const modelScopedMsg = /switch to another model/i.test(text);
@@ -1342,7 +1350,7 @@ class Runner extends EventEmitter {
       if (account.cooldownUntil && account.cooldownUntil > Date.now() && !fullWindows.length) account.cooldownUntil = 0;
       const tier = s.lastTier || (s.model && /fable/i.test(s.model) ? 'fable' : s.model && /opus/i.test(s.model) ? 'opus' : 'sonnet');
       this.emitEv(sid, { k: 'notice', text: `${account.label} hit its ${tier} model limit (${text.slice(0, 140)}). Switching to another model or account.` });
-      if ((opts.failovers || 0) < 3) {
+      if ((opts.failovers || 0) < most) {
         const r = router.plan({ prompt, session: s, accounts: store.state.accounts, running: this.running, forceTier: null });
         if (r && !r.blocked && !(r.account.id === account.id && r.tier === tier)) {
           if (r.account.id !== account.id) await this.moveTo(sid, r.account.id, `${account.label} hit its ${tier} limit`, true);
@@ -1353,7 +1361,7 @@ class Runner extends EventEmitter {
         }
       }
     } else if (!account.cooldownUntil || account.cooldownUntil < Date.now()) {
-      const w = fullWindows.map((x) => x.resetsAt).sort()[0];
+      const w = Math.max(0, ...fullWindows.map((x) => x.resetsAt || 0)); // both full: it is back when the later one is
       account.cooldownUntil = w || Date.now() + 20 * 60000;
       this.emitEv(sid, { k: 'notice', text: `${account.label} hit a limit (${text.slice(0, 140)}). It is not used again until ${whenText(account.cooldownUntil)}.` });
     } else {
@@ -1363,7 +1371,7 @@ class Runner extends EventEmitter {
     const others = store.state.accounts.filter((a) => a.id !== account.id);
     const tier = router.modeTier(s.modelMode) || s.lastTier || 'sonnet';
     // Also when the user picked this very account for the chat: it switches by itself, and the box follows (moveTo).
-    if ((opts.failovers || 0) < 3) {
+    if ((opts.failovers || 0) < most) {
       const r = router.plan({ prompt, session: s, accounts: others, running: this.running, forceTier: router.modeTier(s.modelMode) });
       if (r && router.modeModel(s.modelMode)) r.model = router.modeModel(s.modelMode);
       if (r && !r.blocked) { // even a nearly-out account beats the one that just hit its limit
@@ -1375,7 +1383,7 @@ class Runner extends EventEmitter {
       }
     }
     // No other account has room: another AI (Gemini, GPT, Cursor) carries on when one is ready (Auto model only).
-    if ((opts.failovers || 0) < 3 && (!s.modelMode || s.modelMode === 'auto') && s.role !== 'manager') {
+    if ((opts.failovers || 0) < most && (!s.modelMode || s.modelMode === 'auto') && s.role !== 'manager') {
       const e = require('./providers').pick(null, null);
       if (e) {
         this.emitEv(sid, { k: 'route', tier: 'ext', model: e.model, account: e.account.label, accountId: e.account.id, color: e.account.color, reasons: ['failover', ...e.reasons] });
@@ -1384,7 +1392,7 @@ class Runner extends EventEmitter {
       }
     }
     // No other account has room: the local model carries on when it is on (not when the user chose the model themselves, and never for Manager which needs hub tools).
-    if ((opts.failovers || 0) < 3 && (!s.modelMode || s.modelMode === 'auto') && s.role !== 'manager' && loc.workerReady()) {
+    if ((opts.failovers || 0) < most && (!s.modelMode || s.modelMode === 'auto') && s.role !== 'manager' && loc.workerReady()) {
       try {
         await loc.ensureAlias();
         this.emitEv(sid, { k: 'route', tier: 'local', model: loc.ALIAS, account: loc.ACCOUNT.label, accountId: loc.ACCOUNT.id, color: loc.ACCOUNT.color, reasons: ['failover', 'every Claude account is out of quota'] });
