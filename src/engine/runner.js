@@ -65,6 +65,7 @@ const plain = (t) => { if (!REFUSED_RE.test(t || '')) return t; const why = (/De
 const DROP_RE = /^\s*API Error:[\s\S]{0,200}?(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|ENETUNREACH|Connection (error|dropped|closed|reset)|socket hang ?up|fetch failed|network error|Request timed out|terminated|overloaded|Internal server error|\b(500|502|503|504|529)\b)/i;
 const HANDOFF_NOTE = '\n\n[Claude Hub: your previous reply was ended between two steps so that you could read this. The task you were on is not finished: deal with the message, then carry on from where you were. Check what is already done; a command you had left in the background has ended with that reply.]';
 const DROPS = 5; // within half an hour; after that the error is shown and it waits
+const SIGNED_OUT_RE = /^\s*(Error: )?(Failed to authenticate|Not logged in|API Error: 401|OAuth token (has )?(expired|been revoked))/i;
 const SPENT_RE = /(you['’]ve hit your [\w -]{0,30}limit|usage limit reached|limit will reset)/i;
 const LIMIT_RE = /(hit your [\w -]{0,30}limit|usage limit|rate.?limit|limit reached|limit will reset|exceeded .*limit|quota|overloaded|credit balance|too many requests|\b429\b|\b529\b)/i;
 
@@ -122,7 +123,9 @@ class Runner extends EventEmitter {
     const put = (u) => { if (!u.pending || !a.usage || a.usage.error) a.usage = u; if (u.authExpired) a.signedIn = false; };
     if (busy) { put(await usage.fetchUsage(a, true)); this.emit('state'); return; }
     const st = await claude.authStatus(a);
-    a.signedIn = !!st.loggedIn;
+    const ends = usage.loginEnds(a); a.loginEnds = ends;
+    a.signedIn = !!st.loggedIn && !(ends && ends <= Date.now()); // the CLI still says "logged in" after the sign-in has run out
+    this.warnSignIn(a);
     if (!a.signedIn) { a.usage = null; store.save(); this.emit('state'); return; }
     if (st.email) { a.email = st.email; store.autoLabel(a); }
     if (st.subscriptionType) a.plan = st.subscriptionType + (st.orgName ? ` · ${st.orgName}` : '');
@@ -131,6 +134,33 @@ class Runner extends EventEmitter {
     store.save();
     this.emit('state');
   }
+  // Says it ahead of time, three days and again six hours before: signing in again meanwhile loses nothing.
+  warnSignIn(a) {
+    const left = a.loginEnds - Date.now(), stage = !a.loginEnds || left > 3 * 864e5 ? 0 : left > 6 * 3600e3 ? 1 : left > 0 ? 2 : 3;
+    if (!stage) { delete a.warned; return; }
+    if (a.warned === stage) return; a.warned = stage;
+    this.emit('hub-notify', { title: stage === 3 ? `${a.label} is signed out` : `${a.label}: sign in again soon`, kind: 'warn',
+      body: stage === 3 ? 'Its sign-in ran out. Sign it in under Accounts.' : `Its sign-in ends ${whenText(a.loginEnds)}. Accounts > ${a.label} > Sign in again.` });
+  }
+
+  // A turn that found its account signed out goes on with another one.
+  async afterSignOut(s, account, text, prompt, opts, resolve) {
+    const sid = s.id;
+    account.signedIn = false; account.usage = null; account.loginEnds = usage.loginEnds(account); store.save(); this.emit('state');
+    this.emitEv(sid, { k: 'notice', text: `${account.label} is signed out (${text.replace(/\s+/g, ' ').slice(0, 120)}). Sign it in again under Accounts.` });
+    if ((opts.failovers || 0) >= 3 || s.userStopped || s.paused || s.archived || this.quitting) return false;
+    const r = router.plan({ prompt, session: s, accounts: store.state.accounts, running: this.running, forceTier: null });
+    if (!r || r.blocked || !r.account || r.account.id === account.id) return false;
+    if (this.procs.has(sid)) { resolve({ ok: false, superseded: true }); return true; }
+    try {
+      await this.moveTo(sid, r.account.id, `${account.label} is signed out`, true);
+      if (s.started && !this.findTranscript(r.account, s.cliSessionId)) { s.started = false; s.cliSessionId = null; } // it failed before anything was saved
+      this.emitEv(sid, { k: 'route', tier: r.tier, model: r.model, account: r.account.label, accountId: r.account.id, color: r.account.color, reasons: ['signed out', ...r.reasons] });
+      s.accountId = r.account.id; s.model = r.model; s.lastTier = r.tier;
+      resolve(await this.spawnTurn(s, r.account, prompt, r, Object.assign({}, opts, { failovers: (opts.failovers || 0) + 1 }))); return true;
+    } catch (e) { this.emitEv(sid, { k: 'error', text: 'Could not continue on another account: ' + e.message }); return false; }
+  }
+
   // One refresh pass at a time; a second request while one runs just waits for it.
   refreshAll() {
     if (!this._refreshing) this._refreshing = Promise.all(store.state.accounts.map((a) => this.refreshAccount(a))).finally(() => { this._refreshing = null; });
@@ -553,6 +583,11 @@ class Runner extends EventEmitter {
         }
         else if (errored && dropped && this.canRetryDrop(s)) {
           if (await this.afterDrop(s, account, prompt, opts, resolve)) return;
+        }
+        else if (errored && !LOCALRUN && SIGNED_OUT_RE.test(s.lastResultError && resultText || errBuf)) {
+          const why = String(s.lastResultError && resultText || errBuf).trim();
+          if (await this.afterSignOut(s, account, why, prompt, opts, resolve)) return;
+          this.emitEv(sid, { k: 'error', text: why.slice(0, 1500) });
         }
         else if (errored && !LOCALRUN && REFUSED_RE.test(s.lastResultError && resultText || errBuf)) {
           if (await this.afterRefusal(s, account, plain(resultText || errBuf), prompt, opts, resolve)) return;

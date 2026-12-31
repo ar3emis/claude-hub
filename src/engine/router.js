@@ -73,7 +73,7 @@ function classify(prompt, ctx = {}) {
 // Headroom 0..100 for running `tier` on this account right now (min of every window that applies).
 function headroom(acct, tier, now = Date.now()) {
   if (!acct.enabled) return { avail: 0, blocked: 'disabled' };
-  if (!acct.signedIn) return { avail: 0, blocked: 'signed out' };
+  if (!acct.signedIn || (acct.loginEnds && acct.loginEnds <= now)) return { avail: 0, blocked: 'signed out' };
   if (acct.cooldownUntil && acct.cooldownUntil > now) return { avail: 0, blocked: 'cooling down' };
   const u = acct.usage;
   if (!u || u.error) return { avail: 60, week: 60, hour: 60, pace: 50, unknown: true };

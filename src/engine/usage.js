@@ -12,6 +12,10 @@ function readCreds(acct) {
   } catch { return null; }
 }
 
+// A sign-in has a fixed life, counted from the day of signing in (30 days here): renewing it does not move the end, and
+// after it nothing but signing in again brings the account back. 0 = not known.
+const loginEnds = (acct) => { const c = readCreds(acct); return (c && c.refreshTokenExpiresAt) || 0; };
+
 const tierOf = (name) => {
   const n = String(name || '').toLowerCase();
   if (n.includes('fable')) return 'fable';
@@ -162,4 +166,4 @@ async function redeemReset(acct) {
   } catch (e) { note('error ' + e.message); return { error: String(e.message || e) }; }
 }
 
-module.exports = { fetchUsage, readCreds, parse, tierOf, redeemReset };
+module.exports = { loginEnds, fetchUsage, readCreds, parse, tierOf, redeemReset };
