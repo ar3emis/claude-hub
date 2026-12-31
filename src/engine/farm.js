@@ -8,7 +8,7 @@ const fs = require('fs'), path = require('path'), os = require('os'), cp = requi
 const store = require('./store'), off = require('./off');
 const fsp = fs.promises;
 const settings = () => store.state.settings;
-const root = () => (settings().farmDir && path.isAbsolute(settings().farmDir) ? settings().farmDir : path.join(store.DIR, 'farm'));
+const root = () => (settings().farmDir && path.isAbsolute(settings().farmDir) ? settings().farmDir : path.join(require('./tempstore').root() || store.DIR, 'farm')); // with everything else that is temporary
 const lend = () => settings().farmLend !== false;
 const wsDir = (n) => path.join(root(), 'ws', n), jobDir = (id) => path.join(root(), 'jobs', id);
 const NAME = /^[\w][\w.-]{0,79}$/, ID = /^[a-z0-9]{6,40}$/;

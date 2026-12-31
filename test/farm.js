@@ -26,5 +26,6 @@ const store = require('../src/engine/store'), farm = require('../src/engine/farm
   assert.equal(await cli.run(cli.parse(['--out', out, '--', 'node', '-e', 'process.exit(7)']), () => {}, { pause: 100 }), 1);
   store.state.settings.farmLend = false;
   await assert.rejects(go(), (e) => e.code === 3);
+  store.state.settings.tempDir = path.join(D, 'ClaudeTemp'); assert.equal(farm.root(), path.join(D, 'ClaudeTemp', 'farm'), 'with the other temporary files');
   clearInterval(keep); srv.close(); console.log('FARM OK'); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -57,9 +57,9 @@ function env(dir, have = process.env) {
 }
 function rule(dir, before) {
   const r = root();
-  return `\nEverything temporary goes in ${r ? `one folder: ${r}` : 'CLAUDEHUB_TEMP'}. CLAUDEHUB_TEMP (${dir}) is this chat's own part of it, and TEMP and TMP already point there. Put every script, draft, test render, frame, export draft, cache, download, build output and work copy there, CueTwin and Remotion scratch too.` +
+  return `\nEverything temporary goes in ${r ? `one folder: ${r}` : 'CLAUDEHUB_TEMP'}. CLAUDEHUB_TEMP (${dir}) is this chat's own part of it, and TEMP and TMP already point there. Put every script, draft, render, test video, image, frame, export draft, cache, download, build output and work copy there, CueTwin and Remotion scratch and test or scratch Unreal projects too, without exceptions.` +
     ' Never create tmp, work, scratch, check, docs or render folders in the root of a drive, and put nothing temporary on another drive, also not when space is short: delete your own old files instead.' +
-    ' Working images and videos go in its media subfolder for manual review. Finished deliverables, source, checkpoints, recovery files and only copies go in their project folder, because old files here are removed. Cleaning up is your job: before you end a finished task, delete the useless and intermediate files you made, wherever they are, project folders too (test renders, frames, stills, drafts, superseded images and videos, caches, work copies). Keep the finished deliverables, source, project files and anything you did not make or are unsure about, and say how much space you freed. The Hub empties this chat\'s folder after it ends with ALL DONE (media a day later).' +
+    ' Working images and videos go in its media subfolder for manual review. Finished deliverables, source, checkpoints, recovery files and only copies go in their project folder, because files here that are old or not in use are archived and removed automatically. Cleaning up is your job: before you end a finished task, delete the useless and intermediate files you made, wherever they are, project folders too (test renders, frames, stills, drafts, superseded images and videos, caches, work copies). Keep the finished deliverables, source, project files and anything you did not make or are unsure about, and say how much space you freed. The Hub empties this chat\'s folder after it ends with ALL DONE (media a day later).' +
     (before ? ` Files this chat made earlier are still in ${before}.` : '');
 }
 
@@ -89,7 +89,7 @@ async function measure(dir) {
 }
 function units(r) {
   const kids = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(d, e.name)); } catch { return []; } };
-  return [...kids(path.join(r, 'hub')), ...kids(path.join(r, 'cache')), ...kids(r).filter((d) => !/^(hub|cache)$/i.test(path.basename(d)))];
+  return [...kids(path.join(r, 'hub')), ...kids(path.join(r, 'cache')), ...kids(r).filter((d) => !/^(hub|cache|farm)$/i.test(path.basename(d)))];
 }
 let state = { at: 0, bytes: 0 }, busy = null;
 // inUse(chat id) tells whether a chat still works. Removes what is oldest until the folder is well under its limit, and the
