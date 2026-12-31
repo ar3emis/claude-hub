@@ -25,6 +25,14 @@ function fromOf(item) {
   if (o.auto || o.parts || (o.by && !/^you\b/i.test(o.by))) { const c = classify(item.prompt); if (c) return c.by; }
   return '';
 }
+// What a delivered message is recorded as. One that something else put in (a schedule, a button of the Hub) keeps that
+// name also after it waited in line: without it, it counted as typed by the user (2026-12-31: a schedule's text was
+// reported to the Manager as a correction of the user, four times in one day).
+function eventOf(item) {
+  const from = fromOf(item); if (from) return { k: 'auto', by: from };
+  const by = item && item.opts && item.opts.by;
+  return by && !/^you\b/i.test(by) ? { k: 'user', by } : { k: 'user' };
+}
 // One message out of several automatic ones that waited together.
 function merge(items) {
   const parts = [];
@@ -35,4 +43,4 @@ function merge(items) {
     parts.map((p, i) => `--- ${i + 1} of ${n} · ${p.from}${p.at ? ' · ' + hm(p.at) : ''} ---\n${p.text}`).join('\n\n');
   return { prompt, parts };
 }
-module.exports = { classify, fromOf, merge, RULES };
+module.exports = { classify, fromOf, eventOf, merge, RULES };

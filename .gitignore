@@ -20,3 +20,6 @@
 *.key
 credentials*.json
 __pycache__/
+# Lists the Unreal tools write while they run (job names, project names)
+/unreal-tools/jobs/
+/unreal-tools/workboard/state/

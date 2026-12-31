@@ -701,8 +701,7 @@ class Runner extends EventEmitter {
     let x = (s.queue || []).find((q) => q.id === id), late = false;
     if (!x) { x = this.taken && this.taken.get(id); late = !!x; if (!x) return; this.taken.delete(id); }
     s.queue = (s.queue || []).filter((q) => q !== x);
-    const from = an.fromOf(x);
-    this.emitEv(s.id, Object.assign(from ? { k: 'auto', by: from } : { k: 'user' }, { text: x.prompt, at: x.at || undefined }, mid ? { mid: true } : {}));
+    this.emitEv(s.id, Object.assign(an.eventOf(x), { text: x.prompt, at: x.at || undefined }, mid ? { mid: true } : {}));
     if (late) this.emitEv(s.id, { k: 'notice', text: 'That message had already gone in when you took it back.' });
     s.midAsks = (s.midAsks || []).concat(x.prompt);
     if (s.currentPrompt) s.currentPrompt += '\n\n[Added while you were working:]\n' + x.prompt;
@@ -714,7 +713,7 @@ class Runner extends EventEmitter {
     if (/^\s*\//.test(prompt) || !(s.queue || []).length) return [];
     this.dropStale(s);
     const w = s.queue.filter((x) => live.counts(x) && !(x.opts && x.opts.after) && !/^\s*\//.test(x.prompt)); s.queue = s.queue.filter((x) => !w.includes(x));
-    for (const x of w) { const from = an.fromOf(x); this.emitEv(s.id, Object.assign(from ? { k: 'auto', by: from } : { k: 'user' }, { text: x.prompt, at: x.at || undefined, mid: true })); }
+    for (const x of w) this.emitEv(s.id, Object.assign(an.eventOf(x), { text: x.prompt, at: x.at || undefined, mid: true }));
     return w;
   }
   // ---- messages waiting for the running reply to end ----

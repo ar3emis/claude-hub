@@ -84,6 +84,10 @@ function echoOf(s, text) {
   return null;
 }
 const COMPLAINT = /\b(why|again|still|every ?time|same (mistake|issue)|not (working|showing|what)|wrong|broken|stop doing|don'?t|never|fix|ugly|dull|cropped|cut off|placeholder|fuck|wtf|nonsense|kidding)\b/i;
+// Did the user type this themselves? Not what a schedule, the Hub or another chat put into the chat.
+function typed(e, scheduled) {
+  return e.k === 'user' && !!e.text && !e.by && !e.from && !e.auto && !/^Claude Hub/.test(e.text) && !/^Message from (another chat|the Claude Hub Manager)\b/.test(e.text) && !scheduled.has(e.text.trim());
+}
 async function gather() {
   const now = Date.now();
   const st = await slots.state(runnerRef).catch(() => null);
@@ -115,6 +119,7 @@ async function gather() {
       add(`slot-stopped|${x.owner}|${x.at || x.since}`, 'unreal', `${x.title || x.owner}${x.prio ? ' (⚡ priority)' : ''} stopped while still waiting for Unreal (${x.reason || x.state}). Continue it only if its task is not done yet.`, { owner: x.owner });
     }
   }
+  let scheduled = new Set(); try { scheduled = new Set(require('./scheduler').list().tasks.map((t) => String(t.prompt || '').trim()).filter(Boolean)); } catch {}
   for (const s of store.state.sessions) {
     if ((s.kind || 'chat') !== 'chat' || s.role === 'manager' || !s.started) continue;
     const held = s.userStopped || s.paused; // stopped or paused by the user: never reported for a restart
@@ -124,7 +129,7 @@ async function gather() {
     if (!held && s.status === 'error' && s.turnEndAt && now - s.turnEndAt < 6 * 3600e3) add(`chat-error|${s.id}|${s.turnEndAt}`, 'chat', `"${s.title}" ended its last turn with an error.`, { sid: s.id });
     // Corrections the user typed: material for the lessons list.
     const seen = M.seenUser[s.id] || 0;
-    for (const e of evs) if (e.k === 'user' && (e.t || 0) > seen && (e.t || 0) > M.since && e.text && e.text.length > 25 && !e.by && !e.from && !e.auto && !/^Claude Hub/.test(e.text) && COMPLAINT.test(e.text)) add(`lesson|${s.id}|${e.t}`, 'lesson', `User correction in "${s.title}" (they typed it into that chat, so it already has it: only lesson_add; do not send it there): ${String(e.text).slice(0, 1200)}`, { sid: s.id });
+    for (const e of evs) if (typed(e, scheduled) && (e.t || 0) > seen && (e.t || 0) > M.since && e.text.length > 25 && COMPLAINT.test(e.text)) add(`lesson|${s.id}|${e.t}`, 'lesson', `User correction in "${s.title}" (they typed it into that chat, so it already has it: only lesson_add; do not send it there): ${String(e.text).slice(0, 1200)}`, { sid: s.id });
     const ut = Math.max(seen, ...evs.filter((e) => e.k === 'user').map((e) => e.t || 0)); if (ut) M.seenUser[s.id] = ut;
   }
   // New finished videos (files a chat named as its result).
@@ -250,4 +255,4 @@ async function op(name, a) {
   }
 }
 const verdicts = () => M.videos;
-module.exports = { start, set, status, op, tick, gather, lessonsPrompt, verdicts, PROMPT, session };
+module.exports = { start, set, status, op, tick, gather, typed, COMPLAINT, lessonsPrompt, verdicts, PROMPT, session };
