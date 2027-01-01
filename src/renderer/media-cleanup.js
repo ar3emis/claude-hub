@@ -86,5 +86,5 @@
   el('mcDrafts').onclick = () => { purge = held = false; render(); };
   el('mcHeld').onclick = () => { purge = false; held = true; render(); };
   el('mcPurge').onclick = () => { if (held && !busy) { purge = !purge; render(); } };
-  apply.onclick = () => run(purge ? 'purge' : held ? 'restore' : 'hold');
+  apply.onclick = async () => { if (purge && !await askHere('Permanently delete', { note: 'This cannot be undone.' })) return; return run(purge ? 'purge' : held ? 'restore' : 'hold'); };
 })();

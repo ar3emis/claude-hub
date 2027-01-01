@@ -189,6 +189,15 @@ svg{display:block;flex:none}
 .meta{display:flex;align-items:center;gap:7px;margin:22px 0 6px;font-size:12px;color:var(--mut2)}
 .meta .dotc{width:7px;height:7px}
 .meta b{font-weight:600;color:var(--mut)}
+.askhere{position:fixed;z-index:1000;display:flex;flex-direction:column;gap:6px;max-width:300px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px -10px rgba(0,0,0,.6);font-size:12.5px;color:var(--fg)}
+.askhere .ah-n{color:var(--mut);padding:2px 4px}
+.askhere input{width:240px}
+.askhere .ah-b{display:flex;gap:4px}
+.askhere .ah-y{flex:1;padding:5px 14px;border-radius:7px;background:var(--acc);color:#fff;font-weight:600}
+.askhere .ah-x{padding:5px 8px;border-radius:7px;color:var(--mut)}
+.mt{font-size:11px;color:var(--mut2);white-space:nowrap}
+.msg.user .mt{flex:0 0 100%;text-align:right;margin:4px 8px 0 0}
+.notice .mt{margin-left:auto;padding-left:8px}
 .result{display:flex;gap:12px;align-items:center;margin:8px 0 22px;font-size:12px;color:var(--mut2)}
 .result .ok{color:var(--ok);display:flex;gap:4px;align-items:center}.result .bad{color:var(--err);display:flex;gap:4px;align-items:center}
 .notice{display:flex;gap:8px;align-items:flex-start;margin:12px 0;font-size:13px;color:var(--mut);background:var(--card2);border-radius:10px;padding:8px 12px;white-space:pre-wrap}

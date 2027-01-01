@@ -158,7 +158,7 @@ test('desktop review starts unselected, sends only reviewed IDs and resets selec
   };
   const document = {getElementById:id=>elements[id],createElement:node};
   const source = fs.readFileSync(path.join(__dirname,'../src/renderer/media-cleanup.js'),'utf8');
-  vm.runInNewContext(source, {document,window:{hub:{mediaCleanup:api}},fmtSize:String, mediaUrl:String});
+  vm.runInNewContext(source, {document,window:{hub:{mediaCleanup:api}},fmtSize:String, mediaUrl:String, askHere: async () => true});
   elements.rvCleanup.onclick();
   await new Promise(resolve=>setImmediate(resolve));
   assert.ok(elements.mcApply.disabled);

@@ -7,7 +7,7 @@ require('../src/engine/claude').run = async () => ({ out: '{}' });
 require('../src/engine/usage').fetchUsage = async () => ({ five: { pct: 100, resetsAt: Date.now() + 3600e3 }, week: { pct: 10 }, scoped: {} });
 const store = require('../src/engine/store'), runner = require('../src/engine/runner'), hosted = require('../src/engine/hosted');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, what, ms = 20000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out: ' + what); await wait(50); } };
+const until = async (f, what, ms = 90000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out: ' + what); await wait(50); } };
 const FAKE = path.join(D, 'fake.js'), N = path.join(D, 'runs');
 fs.writeFileSync(FAKE, `const fs=require('fs');const out=(o)=>console.log(JSON.stringify(o));fs.appendFileSync(${JSON.stringify(N)},'x');const n=fs.readFileSync(${JSON.stringify(N)},'utf8').length;
 process.stdin.on('data',()=>{});

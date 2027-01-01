@@ -96,6 +96,7 @@ function dedupeSessions() {
 // An account still called "Account N" is named after its sign-in (name@… -> claude2). A name you chose is kept.
 function autoLabel(a) { if (a && a.email && /^Account \d+$/.test(a.label || '')) a.label = String(a.email).split('@')[0]; }
 function seedAccounts() {
+  state.accounts = state.accounts.filter((a) => !a.removed); // removed while a reply was still running
   for (const a of state.accounts) { a.loggingIn = false; autoLabel(a); } // a sign-in never survives a restart
   dedupeSessions();
   if (state.accounts.length) { pruneEmptySlots(); return; }

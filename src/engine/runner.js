@@ -117,11 +117,12 @@ class Runner extends EventEmitter {
   setStatus(s, status) { s.status = status; this.touch(s); }
 
   // ---------- usage ----------
-  async refreshAccount(a) {
+  // full: after a sign-in or sign-out, ask about the login itself even while chats run on the account.
+  async refreshAccount(a, full) {
     if (!a) return;
     const busy = (this.running[a.id] || 0) > 0;
     const put = (u) => { if (!u.pending || !a.usage || a.usage.error) a.usage = u; if (u.authExpired) a.signedIn = false; };
-    if (busy) { put(await usage.fetchUsage(a, true)); this.emit('state'); return; }
+    if (busy && a.signedIn && !full) { put(await usage.fetchUsage(a, true)); this.emit('state'); return; }
     const st = await claude.authStatus(a);
     const ends = usage.loginEnds(a); a.loginEnds = ends;
     a.signedIn = !!st.loggedIn && !(ends && ends <= Date.now()); // the CLI still says "logged in" after the sign-in has run out
@@ -129,10 +130,17 @@ class Runner extends EventEmitter {
     if (!a.signedIn) { a.usage = null; store.save(); this.emit('state'); return; }
     if (st.email) { a.email = st.email; store.autoLabel(a); }
     if (st.subscriptionType) a.plan = st.subscriptionType + (st.orgName ? ` · ${st.orgName}` : '');
-    put(await usage.fetchUsage(a, false));
+    put(await usage.fetchUsage(a, busy));
     { const u2 = a.usage, lp = (w) => (w && (!w.resetsAt || w.resetsAt > Date.now()) ? w.pct : 0); if (a.cooldownUntil > Date.now() && u2 && !u2.error && u2.five && u2.week && lp(u2.five) < 98 && lp(u2.week) < 98) a.cooldownUntil = 0; } // reset somewhere else (Claude app, claude.ai): the account is usable again
     store.save();
     this.emit('state');
+  }
+  // Takes a removed account out of the saved list once no chat is running on it. Its login files stay on disk.
+  dropAccount(a) {
+    const i = store.state.accounts.indexOf(a);
+    if (i >= 0) store.state.accounts.splice(i, 1);
+    if (store.state.settings.masterAccountId === a.id) store.state.settings.masterAccountId = (store.state.accounts.find((x) => !x.removed) || {}).id;
+    store.save(); this.emit('state');
   }
   // Says it ahead of time, three days and again six hours before: signing in again meanwhile loses nothing.
   warnSignIn(a) {
@@ -141,6 +149,14 @@ class Runner extends EventEmitter {
     if (a.warned === stage) return; a.warned = stage;
     this.emit('hub-notify', { title: stage === 3 ? `${a.label} is signed out` : `${a.label}: sign in again soon`, kind: 'warn',
       body: stage === 3 ? 'Its sign-in ran out. Sign it in under Accounts.' : `Its sign-in ends ${whenText(a.loginEnds)}. Accounts > ${a.label} > Sign in again.` });
+  }
+
+  // One "Not logged in" is not a sign-out: chats sharing an account can read the login file while it is being renewed.
+  async stillSignedIn(account, text) {
+    if (/time limit|revoked/i.test(text)) return false;
+    const c = usage.readCreds(account), ends = usage.loginEnds(account);
+    if (!c || !c.refreshToken || (ends && ends <= Date.now())) return false;
+    return !!(await claude.authStatus(account)).loggedIn;
   }
 
   // A turn that found its account signed out goes on with another one.
@@ -579,6 +595,7 @@ class Runner extends EventEmitter {
         if (p.dispose) p.dispose();
         s.currentPrompt = null;
         this.running[account.id] = Math.max(0, (this.running[account.id] || 1) - 1);
+        if (account.removed && !this.running[account.id]) this.dropAccount(account);
         const stopped = s.stopRequested && !p.spent; s.stopRequested = false;
         const steer = s.steer && !p.spent; s.steer = false; // a message sent meanwhile stays queued and goes on the next account
         const { ok, errored } = life.outcome(code, gotResult, s.lastResultError, stopped);
@@ -594,6 +611,9 @@ class Runner extends EventEmitter {
         }
         else if (errored && !LOCALRUN && SIGNED_OUT_RE.test(s.lastResultError && resultText || errBuf)) {
           const why = String(s.lastResultError && resultText || errBuf).trim();
+          if ((opts.authTries || 0) < 2 && this.canRetryDrop(s) && await this.stillSignedIn(account, why)) {
+            if (await this.afterDrop(s, account, prompt, Object.assign({}, opts, { authTries: (opts.authTries || 0) + 1 }), resolve, `${account.label} did not answer with its sign-in for a moment. Trying again.`)) return;
+          }
           if (await this.afterSignOut(s, account, why, prompt, opts, resolve)) return;
           this.emitEv(sid, { k: 'error', text: why.slice(0, 1500) });
         }
@@ -1291,10 +1311,10 @@ class Runner extends EventEmitter {
   }
 
   canRetryDrop(s) { return !s.userStopped && !s.paused && !s.archived && (s.drops || []).filter((t) => Date.now() - t < 30 * 60e3).length < DROPS; }
-  async afterDrop(s, account, prompt, opts, resolve) {
+  async afterDrop(s, account, prompt, opts, resolve, note) {
     const sid = s.id, now = Date.now();
     s.drops = (s.drops || []).filter((t) => now - t < 30 * 60e3).concat(now);
-    this.emitEv(sid, { k: 'notice', text: 'The connection to Claude dropped. Trying again.' });
+    this.emitEv(sid, { k: 'notice', text: note || 'The connection to Claude dropped. Trying again.' });
     const req = opts.dropReq || prompt;
     s.currentPrompt = req; store.save(); // a Hub restart meanwhile still picks it up
     await new Promise((r) => setTimeout(r, this.dropWait == null ? Math.min(60e3, 5000 * 2 ** (s.drops.length - 1)) : this.dropWait));

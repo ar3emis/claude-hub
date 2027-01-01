@@ -112,7 +112,7 @@ const RemoteTab = (() => {
     return id || null;
   }
   async function dropFolder(m, pid) {
-    const p = (m.projects || []).find((x) => x.id === pid); if (!p || !confirm(`Remove “${p.name}” from the list on ${m.name}? Its files and chats stay.`)) return;
+    const p = (m.projects || []).find((x) => x.id === pid); if (!p || !await askHere('Confirm remove', { note: `“${p.name}” on ${m.name}. Files and chats stay.` })) return;
     await act(m, ['project:remove', pid]);
   }
   const folders = (m, now, set) => [...(m.projects || []).map((p) => [p.name, () => set(p.id), 'folder', { check: p.id === now }]), ...((m.projects || []).length ? [null] : []),
@@ -129,7 +129,7 @@ const RemoteTab = (() => {
   }
   async function remove(m, ids) {
     const s = chat(m, ids[0]);
-    if (!confirm(`Delete ${ids.length > 1 ? ids.length + ' chats' : `“${(s && s.title) || 'chat'}”`} on ${m.name}? This cannot be undone.`)) return;
+    if (!await askHere(`Delete ${ids.length > 1 ? ids.length + ' chats' : 'chat'}`, { note: `On ${m.name}. This cannot be undone.` })) return;
     unpick(); const r = await act(m, ...ids.map((id) => ['session:delete', id]));
     if (r && open && ids.includes(open.s)) { close(); renderTree(); }
   }

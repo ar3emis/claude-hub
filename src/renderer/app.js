@@ -356,9 +356,9 @@ $('accts').addEventListener('click', async (e) => {
     case 'login': toast('A browser window opens for sign-in.\nFinish it there; this updates by itself.'); { const r = await hub.accountLogin(id); if (r && r.error) toast('Sign-in: ' + r.error); } break;
     case 'cancel': hub.accountCancelLogin(id); break;
     case 'toggle': hub.accountUpdate(id, { enabled: !a.enabled }); break;
-    case 'rename': { const n = prompt('Account name', a.label); if (n) hub.accountUpdate(id, { label: n }); break; }
-    case 'logout': if (confirm(`Sign out ${a.label}?`)) hub.accountLogout(id); break;
-    case 'remove': if (confirm(`Remove ${a.label} from the hub? (Its login files stay on disk.)`)) hub.accountRemove(id); break;
+    case 'rename': { const n = await askHere('Rename', { input: a.label }); if (n) hub.accountUpdate(id, { label: n }); break; }
+    case 'logout': if (await askHere('Confirm sign out')) hub.accountLogout(id); break;
+    case 'remove': if (await askHere('Confirm remove')) hub.accountRemove(id); break;
   }
 });
 // ---------- the other AIs: GPT (Codex app), Gemini (Antigravity app), Cursor ----------
@@ -430,7 +430,7 @@ $('extAccts').addEventListener('click', async (e) => {
     case 'toggle': await hub.extAcctUpdate(id, { enabled: !a.enabled }); break;
     case 'uncool': await hub.extAcctUpdate(id, { clearCooldown: true }); break;
     case 'rename': { card.querySelector('.r1 b').outerHTML = `<input class="xren" value="${esc(a.label)}" maxlength="40">`; const i = card.querySelector('.xren'); i.focus(); i.select(); const done = async (save) => { if (save && i.value.trim()) await hub.extAcctUpdate(id, { label: i.value.trim() }); xaLoad(); }; i.onkeydown = (k) => { if (k.key === 'Enter') done(true); if (k.key === 'Escape') done(false); }; i.onblur = () => done(true); return; }
-    case 'remove': if (!confirm(`Remove ${a.label}?`)) return; await hub.extAcctRemove(id); break;
+    case 'remove': if (!await askHere('Confirm remove')) return; await hub.extAcctRemove(id); break;
     case 'test': { b.disabled = true; b.textContent = 'Testing…'; await hub.extTest(id); break; }
   }
   xaLoad();
@@ -694,7 +694,7 @@ async function archiveOlderIdle() {
   const cut = Date.now() - 7 * 86400000;
   const ids = S.sessions.filter((s) => !s.archived && !par(s) && !s.pinned && s.status !== 'running' && s.status !== 'error' && !needsYou(s) && (s.updatedAt || s.createdAt || 0) < cut).map((s) => s.id);
   if (!ids.length) return toast('No idle chats older than 7 days.');
-  if (!confirm(`Archive ${ids.length} idle chat${ids.length > 1 ? 's' : ''} older than 7 days? (Nothing is deleted; you can open them in Archive anytime.)`)) return;
+  if (!await askHere(`Archive ${ids.length} chat${ids.length > 1 ? 's' : ''}`, { note: 'Idle for over 7 days. Nothing is deleted.' })) return;
   await hub.sessionsArchive(ids, true);
   toast(`Archived ${ids.length} older idle chat${ids.length > 1 ? 's' : ''}.`);
   await refreshState();
@@ -760,7 +760,7 @@ $('tree').addEventListener('click', (e) => {
   }
   if (pr) {
     const pid = pr.dataset.pid, b = e.target.closest('button');
-    if (b) { if (b.dataset.act === 'new') goHome(pid); else if (b.dataset.act === 'open') hub.projectOpen(pid); else if (b.dataset.act === 'rm' && confirm('Remove this folder from Claude Hub? Files are untouched.')) hub.projectRemove(pid); return; }
+    if (b) { if (b.dataset.act === 'new') goHome(pid); else if (b.dataset.act === 'open') hub.projectOpen(pid); else if (b.dataset.act === 'rm') askHere('Confirm remove', { note: 'Files are untouched.' }).then((y) => { if (y) hub.projectRemove(pid); }); return; }
     collapsed.has(pid) ? collapsed.delete(pid) : collapsed.add(pid); localStorage.setItem('collapsed', JSON.stringify([...collapsed])); renderTree(); return;
   }
   if (sr && !e.target.closest('input.ren')) {
@@ -933,6 +933,39 @@ async function openSession(id) {
 }
 // Live view of a slot chat: say plainly what it is doing right now, from the slot (the chat's text can be older).
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// Every question is asked where the click was, by a button there: no pop-up boxes. Resolves true, or the typed text
+// with opts.input; false when clicked elsewhere, Escape, or left alone.
+let askAt = { x: 200, y: 200, el: null }, askDrop = null;
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.askhere')) askAt = { x: e.clientX, y: e.clientY, el: e.target }; }, true);
+function askHere(yes, opts = {}) {
+  if (askDrop) askDrop(false);
+  return new Promise((resolve) => {
+    const typed = opts.input != null;
+    const m = el(`<div class="askhere">${opts.note ? `<span class="ah-n">${esc(opts.note)}</span>` : ''}${typed ? '<input spellcheck="false">' : ''}<div class="ah-b"><button class="ah-y">${esc(yes)}</button><button class="ah-x" title="Cancel">${ic('x', 13)}</button></div></div>`);
+    (askAt.el && askAt.el.closest('dialog[open]') || document.body).appendChild(m);
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(askAt.x - 30, innerWidth - r.width - 8)) + 'px';
+    m.style.top = Math.max(8, Math.min(askAt.y - r.height + 16, innerHeight - r.height - 8)) + 'px';
+    const out = (e) => { if (!m.contains(e.target)) done(false); };
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } else if (typed && e.key === 'Enter' && m.contains(e.target)) { e.preventDefault(); done(input.value.trim()); } };
+    const timer = typed ? 0 : setTimeout(() => done(false), 10000), born = Date.now();
+    const done = (v) => { askDrop = null; clearTimeout(timer); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); m.remove(); resolve(v); };
+    askDrop = done;
+    const input = m.querySelector('input');
+    if (typed) { input.value = opts.input; setTimeout(() => { input.focus(); input.select(); }, 0); }
+    m.querySelector('.ah-y').onclick = (e) => { e.stopPropagation(); if (typed) done(input.value.trim()); else if (Date.now() - born > 350) done(true); }; // not by a double click
+    m.querySelector('.ah-x').onclick = (e) => { e.stopPropagation(); done(false); };
+    m.onclick = (e) => e.stopPropagation();
+    document.addEventListener('pointerdown', out, true); document.addEventListener('keydown', key, true);
+  });
+}
+// Date and time on a message: "Fri, 1 Jan, 12:25 PM", with the year when it is not this one.
+function stamp(t) {
+  if (!t) return '';
+  const d = new Date(t);
+  return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) }) + ', ' + clock(t);
+}
+const stampEl = (t) => el(`<time class="mt">${esc(stamp(t))}</time>`);
 const agoTxt = (t) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? `${Math.round(s)} s ago` : `${slMin(s / 60)} ago`; };
 function lastEvTime(sid) { const evs = EV[sid] || []; for (let i = evs.length - 1; i >= 0; i--) if (evs[i].t && evs[i].k !== 'notice') return evs[i].t; return 0; }
 function mirrorStatus(s) {
@@ -1306,7 +1339,7 @@ function autoOf(ev) {
 const oneLine = (t, n = 200) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
 function autoNote(au, ev) {
   const waited = ev.at && ev.t && ev.t - ev.at > 60e3 ? `Arrived ${clock(ev.at)}, went in ${clock(ev.t)} when the reply that was running had finished.` : '';
-  const d = el(`<div class="anote"><button class="an-h" title="Automatic message from ${esc(au.by)}. Click to read all of it.">${ic(AUTO_IC[au.by] || 'info', 14)}<b>${esc(au.by)}</b><span class="an-x"></span><time>${ev.t ? clock(ev.t) : ''}</time>${ic('chevDown', 13)}</button><div class="an-b" hidden><div class="an-t"></div>${waited ? `<div class="an-m">${esc(waited)}</div>` : ''}</div></div>`);
+  const d = el(`<div class="anote"><button class="an-h" title="Automatic message from ${esc(au.by)}. Click to read all of it.">${ic(AUTO_IC[au.by] || 'info', 14)}<b>${esc(au.by)}</b><span class="an-x"></span><time>${esc(stamp(ev.t))}</time>${ic('chevDown', 13)}</button><div class="an-b" hidden><div class="an-t"></div>${waited ? `<div class="an-m">${esc(waited)}</div>` : ''}</div></div>`);
   d.querySelector('.an-x').textContent = oneLine(au.body); d.querySelector('.an-t').textContent = au.body;
   return d;
 }
@@ -1316,12 +1349,14 @@ function renderEvent(ev, sid) {
   const L = (LIVE[sid] = LIVE[sid] || {});
   const clearLive = (kind) => { if (L[kind]) { if (L[kind].el) L[kind].el.remove(); delete L[kind]; } };
   const au = autoOf(ev);
+  // A reply that was stopped or cut off has no "Done" line: its time goes in before the next message.
+  if ((au || ev.k === 'user') && host._replyAt) { host.appendChild(el(`<div class="result"><span>${esc(stamp(host._replyAt))}</span></div>`)); host._replyAt = 0; }
   if (au) { host._cards = null; host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(autoNote(au, ev)); return; }
   switch (ev.k) {
-    case 'user': host._cards = null; host._turnMedia = new Set(); host._turnAt = ev.t || 0; host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(el(`<div class="msg user"><div class="bub"></div><div class="uacts"><button class="rty" title="Retry: take back this message and its replies, and send it again">${ic('refresh', 13)}Retry</button><button class="frk" title="Fork: continue from this point in a new chat; this chat stays as it is">${ic('branch', 13)}Fork</button><button class="rwd" title="Rewind: take back this message and everything after it, and put the text back in the box to edit">${ic('undo', 13)}Rewind</button><button class="rmv" title="Remove this message and everything after it, as if it never happened">${ic('x', 13)}</button></div></div>`)); host.querySelectorAll('.msg.user.lastu').forEach((x) => x.classList.remove('lastu')); host.lastElementChild.classList.add('lastu'); if (ev.by) { const m0 = host.lastElementChild; m0.classList.add('byother'); m0.insertBefore(el(`<div class="ufrom">${esc(fromLabel(ev.by))}</div>`), m0.firstChild); } { const bub = host.lastElementChild.querySelector('.bub'), body = bubFill(bub, ev.text, sid); // another chat's message: its pictures stay its own, and a long one is folded
+    case 'user': host._cards = null; host._turnMedia = new Set(); host._turnAt = ev.t || 0; host.querySelectorAll('.askcard.open').forEach((c) => askDone(c, 'answered')); host.appendChild(el(`<div class="msg user"><div class="bub"></div>${ev.t ? `<time class="mt">${esc(stamp(ev.t))}</time>` : ''}<div class="uacts"><button class="rty" title="Retry: take back this message and its replies, and send it again">${ic('refresh', 13)}Retry</button><button class="frk" title="Fork: continue from this point in a new chat; this chat stays as it is">${ic('branch', 13)}Fork</button><button class="rwd" title="Rewind: take back this message and everything after it, and put the text back in the box to edit">${ic('undo', 13)}Rewind</button><button class="rmv" title="Remove this message and everything after it, as if it never happened">${ic('x', 13)}</button></div></div>`)); host.querySelectorAll('.msg.user.lastu').forEach((x) => x.classList.remove('lastu')); host.lastElementChild.classList.add('lastu'); if (ev.by) { const m0 = host.lastElementChild; m0.classList.add('byother'); m0.insertBefore(el(`<div class="ufrom">${esc(fromLabel(ev.by))}</div>`), m0.firstChild); } { const bub = host.lastElementChild.querySelector('.bub'), body = bubFill(bub, ev.text, sid); // another chat's message: its pictures stay its own, and a long one is folded
       const peer = /^“/.test(ev.by || ''); if (peer && String(ev.text).length > 300) { bub.classList.add('folded'); bub.title = 'Message from another chat. Click to open or fold it.'; bub.onclick = () => bub.classList.toggle('folded'); }
       const um = ev.by ? null : mediaInline(body, sid, 4); if (um) host.lastElementChild.querySelector('.bub').after(um); } break;
-    case 'text': { clearLive('text'); const m = host.appendChild(el(`<div class="msg asst"><div class="md">${md(ev.text)}</div><div class="aacts"><button class="cpm" title="Copy this reply">${ic('copy', 13)}Copy</button></div></div>`)); m._t = ev.text; if (!ev.parent) { const seen = host._turnMedia || (host._turnMedia = new Set()); const fresh = mediaList(ev.text, 6).filter((p) => { const k = p.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); const ms = fresh.length ? mediaInline(fresh.join('\n'), sid, 6) : null; if (ms) m.appendChild(ms); } docDecorate(m, sid, host); break; }
+    case 'text': { clearLive('text'); const m = host.appendChild(el(`<div class="msg asst"><div class="md">${md(ev.text)}</div><div class="aacts"><button class="cpm" title="Copy this reply">${ic('copy', 13)}Copy</button></div></div>`)); m._t = ev.text; if (!ev.parent) { host._replyAt = ev.t || 0; const seen = host._turnMedia || (host._turnMedia = new Set()); const fresh = mediaList(ev.text, 6).filter((p) => { const k = p.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); const ms = fresh.length ? mediaInline(fresh.join('\n'), sid, 6) : null; if (ms) m.appendChild(ms); } docDecorate(m, sid, host); break; }
     case 'thinking': {
       clearLive('thinking');
       const d = el(`<details class="tl think"><summary><span class="ti">${ic('bulb', 15)}</span><span class="tv">Thinking</span><span class="ta"></span></summary><div class="tb"></div></details>`);
@@ -1381,10 +1416,10 @@ function renderEvent(ev, sid) {
       const r = (ev.reasons || []).join(' · ');
       host.appendChild(el(`<div class="meta" title="${esc(r)}"><span class="dotc" style="background:${esc(ev.color || '#777')}"></span><b>${esc(ev.account)}</b><span>·</span><span>${esc(tierName(ev.model))}</span>${ev.low ? '<span class="tag warn">low quota</span>' : ''}${/failover/.test(r) ? '<span class="tag warn">moved here</span>' : ''}</div>`)); break;
     }
-    case 'result': { docWrote(sid, host); if (ev.limit) break; /* the line after it says what happens next */ const le = host.lastElementChild; if (ev.ok && le && le.classList.contains('meta')) { le.remove(); break; } } // a turn that did nothing: no empty "Done" line
-      host.appendChild(el(`<div class="result">${ev.ok ? `<span class="ok">${ic('check', 13, 2.4)}Done</span>` : `<span class="bad">${ic('x', 13, 2.4)}Ended with an error</span>`}${ev.t ? `<span>${clock(ev.t)}</span>` : ''}${ev.ms ? `<span>${fmtDur(ev.ms)}</span>` : ''}${ev.tokens ? `<span>${fmtTok(ev.tokens)} tokens</span>` : ''}</div>`)); break;
-    case 'notice': host.appendChild(el(`<div class="notice"><span>${ic('info', 15)}</span><span></span></div>`)).lastElementChild.textContent = ev.text; break;
-    case 'error': host.appendChild(el(`<div class="notice err"><span>${ic('alert', 15)}</span><span></span></div>`)).lastElementChild.textContent = ev.text; break;
+    case 'result': { host._replyAt = 0; docWrote(sid, host); if (ev.limit) break; /* the line after it says what happens next */ const le = host.lastElementChild; if (ev.ok && le && le.classList.contains('meta')) { le.remove(); break; } } // a turn that did nothing: no empty "Done" line
+      host.appendChild(el(`<div class="result">${ev.ok ? `<span class="ok">${ic('check', 13, 2.4)}Done</span>` : `<span class="bad">${ic('x', 13, 2.4)}Ended with an error</span>`}${ev.t ? `<span>${esc(stamp(ev.t))}</span>` : ''}${ev.ms ? `<span>${fmtDur(ev.ms)}</span>` : ''}${ev.tokens ? `<span>${fmtTok(ev.tokens)} tokens</span>` : ''}</div>`)); break;
+    case 'notice': host.appendChild(el(`<div class="notice"><span>${ic('info', 15)}</span><span></span></div>`)).lastElementChild.textContent = ev.text; if (ev.t) host.lastElementChild.appendChild(stampEl(ev.t)); break;
+    case 'error': host.appendChild(el(`<div class="notice err"><span>${ic('alert', 15)}</span><span></span></div>`)).lastElementChild.textContent = ev.text; if (ev.t) host.lastElementChild.appendChild(stampEl(ev.t)); break;
     case 'swarm-plan': host.appendChild(el(`<div class="msg asst"><div class="md"><p><strong>Plan</strong> (planner: ${esc(ev.planner || '')}) ${esc(ev.summary || '')}</p><table class="plan"><tr><th>Task</th><th>Owns</th><th>Weight</th></tr>${(ev.tasks || []).map((t) => `<tr><td>${esc(t.title)}</td><td>${esc((t.files || []).join(', '))}</td><td>${esc(t.complexity || '')}</td></tr>`).join('')}</table></div></div>`)); break;
     case 'delta': {
       if (ev.kind === 'thinking') {
@@ -1571,7 +1606,7 @@ $('view-running').addEventListener('click', async (e) => {
   const op = b.dataset.run, id = row.dataset.id;
   if (op === 'open') { setView('session'); openSession(row.dataset.sid); return; }
   const it = (RUN.items || []).find((x) => x.id === id) || {};
-  if (op === 'stop' && it.group === 'process' && !confirm(`Stop ${it.title}?\n\nStarted by: ${it.by || 'unknown'}\n\nUnsaved work in it is lost.`)) return;
+  if (op === 'stop' && it.group === 'process' && !await askHere('Confirm stop', { note: 'Unsaved work in it is lost.' })) return;
   RUNBUSY.set(id, op === 'stop' ? 'stopping…' : op === 'pause' ? 'pausing…' : 'resuming…'); renderRunning();
   try {
     const r = await hub.tasksAct(op, id);
@@ -2413,7 +2448,7 @@ function slotRender() {
 $('slotBanner').addEventListener('click', (e) => { if (e.target.closest('.sl-only')) slotAct('only', null, []); });
 async function slotAct(op, owner, extra) {
   const holds = op === 'remove' && ((SL.data && SL.data.groups) || []).some((g) => g.now && g.chats.some((x) => x.owner === owner));
-  if (holds && !confirm('Take this chat off Unreal?\n\nIts editor is saved and closed, unless other chats work in it. A running chat can ask for Unreal again.')) return;
+  if (holds && !await askHere('Take off Unreal', { note: 'Its editor is saved and closed.' })) return;
   const who = owner ? [owner] : (Array.isArray(extra) ? extra : []);
   for (const o of who) SL.busy[o] = op;
   slotRender();
@@ -2421,7 +2456,7 @@ async function slotAct(op, owner, extra) {
   if (r && r.error) toast('Could not ' + op + ': ' + r.error, 4000);
   else if (/^pause/.test(op) && typeof r === 'string' && /^rendering/.test(r)) {
     for (const o of who) delete SL.busy[o];
-    if (confirm('Unreal is rendering right now.\n\nIt pauses by itself as soon as the render has ended. Stop the render now instead? What is not rendered yet is then missing.')) return slotAct(op, owner, 'force');
+    if (await askHere('Stop the render now', { note: 'It pauses by itself when the render ends. Stopping now loses the rest.' })) return slotAct(op, owner, 'force');
     toast('Pauses when the render has ended', 3500);
   }
   else if ((op === 'pause' || op === 'pausegroup') && typeof r === 'string' && r !== 'ok') toast('Paused\n' + r.slice(0, 200), 4000);
@@ -2487,14 +2522,7 @@ slotLayout(); slotPoll(true);
 
 // ---- Remote: this page is another computer's hub (opened over Tailscale) ----------------------------------------------
 // The right-click menu, folder picker and "open file" happen in this window instead of on that computer.
-function askText(title, value = '') {
-  return new Promise((res) => {
-    $('amTitle').textContent = title; $('amInput').value = value; $('askModal').hidden = false; $('amInput').focus();
-    const done = (v) => { $('askModal').hidden = true; $('amOk').onclick = $('amCancel').onclick = $('amInput').onkeydown = null; res(v); };
-    $('amOk').onclick = () => done($('amInput').value.trim() || null); $('amCancel').onclick = () => done(null);
-    $('amInput').onkeydown = (e) => { if (e.key === 'Enter') done($('amInput').value.trim() || null); if (e.key === 'Escape') done(null); };
-  });
-}
+function askText(title, value = '') { return askHere('OK', { note: title, input: value }).then((v) => v || null); }
 function webMenu(sid, x, y) {
   document.querySelectorAll('.wmenu').forEach((m) => m.remove());
   const s = sess(sid); if (!s) return;

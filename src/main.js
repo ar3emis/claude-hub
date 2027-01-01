@@ -94,7 +94,7 @@ let win = null;
 function snapshot() {
   const st = store.state;
   return {
-    accounts: st.accounts.map((a) => ({ id: a.id, label: a.label, email: a.email, plan: a.plan, color: a.color, enabled: a.enabled, signedIn: a.signedIn, cooldownUntil: a.cooldownUntil, usage: a.usage, running: runner.running[a.id] || 0, loggingIn: !!a.loggingIn, tokensToday: a.tokensToday || 0, configDir: a.configDir })),
+    accounts: st.accounts.filter((a) => !a.removed).map((a) => ({ id: a.id, label: a.label, email: a.email, plan: a.plan, color: a.color, enabled: a.enabled, signedIn: a.signedIn, cooldownUntil: a.cooldownUntil, usage: a.usage, running: runner.running[a.id] || 0, loggingIn: !!a.loggingIn, tokensToday: a.tokensToday || 0, configDir: a.configDir })),
     projects: st.projects,
     sections: st.sections || [], sched: scheduler.brief(),
     sessions: st.sessions.map((s) => ({ needsGo: !!(s.paused || s.userStopped || s.asking || s.autoAsks || s.interrupted || s.recovering || (s.openAsks || []).length), sectionId: s.sectionId || null, manages: s.manages || null, archived: !!s.archived, schedId: s.schedId || null, mirror: s.mirror ? { live: !!s.mirror.live, found: !!s.mirror.file, owner: s.mirror.owner } : null, noInput: s.status === 'running' && !runner.takesInput(s.id), id: s.id, cliSessionId: s.cliSessionId || null, projectId: s.projectId, title: s.title, status: s.status, accountId: s.accountId, accountMode: s.accountMode, modelMode: s.modelMode, model: s.model, permission: s.permission, effort: s.effort, ultracode: !!s.ultracode, parentId: s.parentId, role: s.role || null, kind: s.kind, toolUseId: s.toolUseId || null, agentType: s.agentType || '', turns: s.turns, tokens: s.tokens, ctx: s.ctx || 0, cost: s.cost, updatedAt: s.updatedAt, createdAt: s.createdAt, summary: s.summary, started: s.started, pinned: !!s.pinned, ord: s.ord == null ? null : s.ord, priority: !!s.priority, asking: s.asking || null, paused: !!s.paused, userStopped: !!s.userStopped, turnBy: s.turnBy || null, queued: (s.queue || []).filter((q) => !require('./engine/autonote').fromOf(q)).length, queue: (s.queue || []).map((q, k) => ({ id: q.id || 'q' + k, text: q.prompt, from: require('./engine/autonote').fromOf(q), at: q.at || 0, sent: !!q.sent, cut: !!q.cut })), live: runner.isLive(s.id) })),
@@ -149,17 +149,29 @@ H('account:update', (id, patch) => {
   for (const k of ['label', 'enabled']) if (k in patch) a[k] = patch[k];
   store.save(); pushState();
 });
-H('account:add', () => {
-  const n = store.state.accounts.length + 1;
-  const dir = path.join(require('os').homedir(), '.claude-hub', `acct${n}`);
-  fs.mkdirSync(dir, { recursive: true });
-  store.state.accounts.push({ id: store.uid(), label: `Account ${n}`, configDir: dir, color: store.COLORS[(n - 1) % store.COLORS.length], email: '', plan: '', enabled: true, cooldownUntil: 0, usage: null, signedIn: false });
+H('account:add', async () => {
+  // Removed while its chats were still running: adding brings that one back.
+  let a = store.state.accounts.find((x) => x.removed);
+  if (a) { delete a.removed; a.enabled = true; }
+  else {
+    // The first folder no account uses, so a removed account can be added again and two never share one login.
+    const home = require('os').homedir();
+    const dirOf = (n) => (n === 1 ? path.join(home, '.claude') : path.join(home, '.claude-hub', `acct${n}`));
+    const used = new Set(store.state.accounts.map((x) => x.configDir.toLowerCase()));
+    let n = 1; while (used.has(dirOf(n).toLowerCase())) n++;
+    fs.mkdirSync(dirOf(n), { recursive: true });
+    a = { id: store.uid(), label: `Account ${n}`, configDir: dirOf(n), color: store.COLORS[(n - 1) % store.COLORS.length], email: '', plan: '', enabled: true, cooldownUntil: 0, usage: null, signedIn: false };
+    store.state.accounts.push(a);
+  }
   store.save(); pushState();
+  await runner.refreshAccount(a, true); // a login still saved in the folder shows at once
 });
 H('account:remove', (id) => {
-  const i = store.state.accounts.findIndex((a) => a.id === id);
-  if (i >= 0 && !store.state.sessions.some((s) => s.accountId === id && s.status === 'running')) store.state.accounts.splice(i, 1);
-  store.save(); pushState();
+  const a = store.account(id); if (!a) return;
+  // It leaves the list at once; chats running on it finish their reply first.
+  if ((runner.running[id] || 0) > 0 || store.state.sessions.some((s) => s.accountId === id && s.status === 'running')) { a.removed = true; a.enabled = false; store.save(); }
+  else runner.dropAccount(a);
+  pushState();
 });
 const loginProcs = new Map(); // accountId -> child, so a sign-in can always be cancelled and retried
 function killTree(p) { try { require('child_process').spawn('taskkill', ['/pid', String(p.pid), '/t', '/f'], { windowsHide: true }); } catch { try { p.kill(); } catch {} } }
@@ -169,19 +181,19 @@ H('account:login', async (id) => {
   a.loggingIn = true; pushState();
   let r;
   try {
-    r = await claude.run(a, ['auth', 'login', '--claudeai', ...(a.email ? ['--email', a.email] : [])], { timeout: 300000, onSpawn: (p) => loginProcs.set(id, p) });
+    r = await claude.run(a, ['auth', 'login', '--claudeai', ...(a.email && !store.state.accounts.some((x) => x !== a && x.email === a.email) ? ['--email', a.email] : [])], { timeout: 300000, onSpawn: (p) => loginProcs.set(id, p) });
   } finally {
     loginProcs.delete(id);
     a.loggingIn = false; // always clears, even if the browser was closed or the process was killed
   }
-  await runner.refreshAccount(a);
+  await runner.refreshAccount(a, true);
   return a.signedIn ? { ok: true } : { error: 'Sign-in did not finish. Click Sign in to try again.' };
 });
 H('account:cancelLogin', (id) => {
   const p = loginProcs.get(id); if (p) killTree(p);
   const a = store.account(id); if (a) { a.loggingIn = false; pushState(); }
 });
-H('account:logout', async (id) => { const a = store.account(id); if (!a) return; await claude.run(a, ['auth', 'logout'], { timeout: 20000 }); await runner.refreshAccount(a); });
+H('account:logout', async (id) => { const a = store.account(id); if (!a) return; await claude.run(a, ['auth', 'logout'], { timeout: 20000 }); await runner.refreshAccount(a, true); });
 H('usage:refresh', async () => { await runner.refreshAll(); return snapshot(); });
 
 H('fs:dirs', (p) => require('./engine/dirs').list(p)); // choosing a folder of this computer from another one
@@ -475,26 +487,10 @@ ipcMain.handle('media:cleanup', async (event, action, ids) => {
   try {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw Error('Local window only');
     if (action === 'scan') return await mediaReview.scan();
-    if (action === 'purge') return await mediaReview.purge(ids, async rows => {
-      const total = rows.reduce((n,r) => n+r.size,0);
-      const answer = await dialog.showMessageBox(win, {
-        type:'warning', buttons:['Cancel','Permanently delete'], defaultId:0, cancelId:0,
-        message:'Permanently delete '+rows.length+' quarantined file(s) ('+total.toLocaleString()+' bytes)?',
-        detail:'This is irreversible. Files bypass the Recycle Bin and cannot be restored by Claude Hub.\n\n' +
-          rows.map(r => r.path+'\n'+r.size.toLocaleString()+' bytes · '+r.payload).join('\n\n')
-      });
-      return answer.response === 1;
-    });
+    // Confirmed in the window, on the button itself: no system boxes.
+    if (action === 'purge') return await mediaReview.purge(ids, async () => true);
     if (!['hold','restore'].includes(action)) throw Error('Unknown cleanup action');
-    return await mediaReview.apply(ids, action === 'restore', async (rows, restore) => {
-      const verb = restore ? 'Restore' : 'Quarantine';
-      const detail = restore ? 'Existing files will never be overwritten.' :
-        'Confirm these are obsolete working files. Keep anything delivered, shared, still needed or uncertain. You can restore quarantined items here. This does not free disk space.';
-      const answer = await dialog.showMessageBox(win, { type:'warning', buttons:['Cancel',verb], defaultId:0, cancelId:0,
-        message: verb + ' ' + rows.length + ' selected file(s)?',
-        detail: detail + '\n\n' + rows.slice(0,8).map(r => r.path).join('\n') + (rows.length > 8 ? '\n… plus ' + (rows.length-8) + ' more' : '') });
-      return answer.response === 1;
-    });
+    return await mediaReview.apply(ids, action === 'restore', async () => true);
   } catch (e) { return { error:e.message }; }
 });
 H('review:scan', (o) => review.scan(o || {}));
