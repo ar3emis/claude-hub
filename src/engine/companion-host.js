@@ -34,6 +34,12 @@ function named(text, name) {
   return like(w[i]) || (i + 1 < w.length && w[i].length < 3 && like(w[i] + w[i + 1])) || like(w[w.length - 1]);
 }
 const short = (text) => { const w = wordsOf(text); return w.length <= 3 || w.every((x) => SMALL.has(x)); };
+// Does a sentence only say again what she said a moment ago? Every word that carries meaning was in one earlier sentence: another
+// name, number or result makes it new.
+const EMPTY = new Set('a ah all alright also and are at be been but by can did do does done for from get go going got great had has have hey hmm i i\'ll i\'m i\'ve in is it it\'s its just me my nice now of oh ok okay on one ooh really right so still sure that that\'s the them then there they this to too up was we well will with yeah yep yes you your already again'.split(' '));
+const gist = (t) => new Set(wordsOf(t).filter((x) => !EMPTY.has(x)).map((x) => (/\d/.test(x) || x.length < 6 ? x : x.slice(0, 5))));
+const nothingNew = (text, old) => { const g = gist(text); return wordsOf(text).length >= 4 && g.size >= 2 && old.some((o) => [...g].every((x) => o.has(x))); };
+const OLD = 3 * 60e3, ASKS = /\?|\b(again|repeat|pardon|sorry|louder|(say|said|tell|read|explain)\b.*\bme|what (was|did|is)|(didn't|did not|couldn't|can't|don't) (hear|catch|get|understand))\b/i; // then she may say it again
 const NODS = ['Mhm.', 'Okay.', 'Yeah.', 'Right.'], NOTED = ['Okay, noted.', 'Mhm, got it.', 'Sure, that too.']; // in a long pause of yours, and while her hands are busy
 const TAG = /\[(laugh|chuckle|sigh)\]/gi, shown = (t) => t.replace(TAG, '').replace(/\s+/g, ' ').trim(); // sounds she makes: heard, not written on the orb
 const KEEP_TOKENS = 90e3; // a longer conversation is started afresh at a quiet moment, with a recap: it stays quick
@@ -85,11 +91,11 @@ function firstPiece(buf) { const m = /^\s*([\s\S]{44,}?[,;:—])\s+(?=\S)/.exec(
 // link: { hub(message), window(message) }; o: { dir, python, voice (folder of the .py files), env }
 class Engine {
   constructor(link, o) {
-    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, hearing: false, later: [], asides: [], voices: [], draft: null, more: null, parts: '', dictation: false, taken: [], playing: false, queue: [], gen: 0, fine: 0, jobs: new Map() });
+    Object.assign(this, { link, o, cfg: { on: false }, chats: [], place: null, brains: [], recent: [], seen: new Map(), avoid: new Map(), error: '', learned: 0, news: [], held: false, hearing: false, later: [], asides: [], voices: [], draft: null, more: null, parts: '', dictation: false, taken: [], playing: false, queue: [], gen: 0, fine: 0, spokenOf: [], jobs: new Map() });
     this.reset();
   }
   log(l) { this.link.hub({ t: 'log', line: l, at: new Date().toISOString() }); }
-  reset() { this.turn = false; this.acted = false; this.followUp = false; this.block = null; this.pending = null; this.tokens = 0; this.thinking = false; this.words = 0; this.bad = ''; }
+  reset() { this.turn = false; this.acted = false; this.followUp = false; this.block = null; this.pending = null; this.tokens = 0; this.thinking = false; this.words = 0; this.bad = ''; this.stilled = this.dropped = false; }
   live() { return this.cfg.on && !this.cfg.muted; }
 
   // ---------- what the Hub tells ----------
@@ -171,7 +177,7 @@ class Engine {
       const text = (this.parts + m.text).trim(); this.parts = ''; this.hearing = false; clearTimeout(this.deaf);
       if (this.draft != null && this.draft === text && !this.redo) return this.confirm(text, m);
       const order = this.draft === text && this.redo; this.undraft(); if (order) this.told = 'You were stopped before the tool ran, to be sure the user had finished. They have: carry it out now.';
-      this.flush(); this.hear(text, m); if (order && !/__(sleep|show)$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
+      this.flush(); this.hear(text, m); if (order && !/__(sleep|show|hub_send|hub_new)$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
     }
   }
 
@@ -243,7 +249,7 @@ class Engine {
     if (!this.cfg.on) return; this.hush(); this.forgetTurn(); this.note('you', text); this.ask(text, { typed: true });
   }
   ask(text, m) {
-    this.t0 = Date.now(); this.acked = false; this.meta = m.typed ? 'typed' : this.about(m); this.sure = !m.typed && m.pc == null && (m.sim == null || m.sim >= 0.42); clearTimeout(this.acking); this.acking = null;
+    this.t0 = Date.now(); this.acked = false; this.mayRepeat = ASKS.test(text); this.meta = m.typed ? 'typed' : this.about(m); this.sure = !m.typed && m.pc == null && (m.sim == null || m.sim >= 0.42); clearTimeout(this.acking); this.acking = null;
     const now = this.turn && !this.acted && this.pending, more = [this.more, now].filter(Boolean).join('\n'); this.more = null; if (now) this.interrupt(); // still only thinking: answer all of it together
     this.say2(`${this.context(m.front)}${m.typed ? '' : this.signs(text, m)}${this.told ? `[${this.told}]\n` : ''}${m.typed ? 'The user typed in your chat window (it is for you)' : 'The user said'}: ${text}`, true); this.told = ''; if (more && this.pending) this.pending = `${more}\n${this.pending}`;
   }
@@ -284,6 +290,7 @@ DO WHAT WAS ASKED, now, with your tools. Never say you did something you did not
 
 HOW YOU SPEAK. Your words are spoken aloud by an expressive voice that follows your wording and punctuation, so write the way a warm, quick-witted friend talks, never like a text or an assistant:
 - NEVER say back what the user just said: no repeating, quoting, rephrasing or summing up their words, no "So you want...", "You said...", "Got it, you'd like...". They know what they said and it annoys them. Say only what is new to them. When there is nothing new to say, two words are enough: "Okay." "Will do."
+- NEVER say the same thing twice. What you told them in this talk they know, in other words too: no second confirmation, no reminder, no summary of it. Something more to the same order: say only what is different now, or "Okay.". Repeat only when they ask you to.
 - One short sentence, sometimes two. More only when asked to explain. Contractions always. Everyday words.
 - Open with a tiny natural reaction when it fits, as its own sentence, because it is spoken at once: "Oh nice!", "Hmm.", "Ooh, okay.", "Ah, got it.", "Yeah.", "Ugh, right." Vary it, and leave it out about half the time.
 - Let the feeling show in the words and the rhythm: pleased when something worked, sympathetic when it broke, curious, a bit playful. Use ! and ? where the voice should move, commas and "..." where a person would hesitate.
@@ -359,7 +366,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
       for (const c of [].concat((m.message && m.message.content) || [])) if (c && c.type === 'tool_result') { const job = this.jobs.get(c.tool_use_id) || this.job; this.jobs.delete(c.tool_use_id); const t = [].concat(c.content || []).map((x) => (typeof x === 'string' ? x : x.text || '')).join(' ').replace(/\s+/g, ' '); this.bad = c.is_error ? 'x' : ''; if (!c.is_error && /hub_(send|new)$/.test(job.name) && !/"?error"?\s*:/.test(t.slice(0, 200))) this.passed = true; this.log(`tool ${job.name}: ${Date.now() - job.at} ms${c.is_error ? ', failed: ' + t.slice(0, 160) : ''}`); }
       return;
     }
-    if (m.type === 'system' && m.subtype === 'init') { const tools = (m.mcp_servers || []).map((x) => `${x.name} ${x.status}`).join(', '); if (tools && tools !== this.tools) this.log('tools: ' + (this.tools = tools)); this.turn = true; this.acted = false; this.words = 0; this.bad = ''; this.passed = false; this.followUp = false; this.job = null; return; }
+    if (m.type === 'system' && m.subtype === 'init') { const tools = (m.mcp_servers || []).map((x) => `${x.name} ${x.status}`).join(', '); if (tools && tools !== this.tools) this.log('tools: ' + (this.tools = tools)); this.turn = true; this.acted = false; this.words = 0; this.bad = ''; this.passed = false; this.followUp = false; this.stilled = this.dropped = false; this.job = null; return; }
     if (m.type !== 'result') return;
     clearTimeout(this.still); const u = m.usage || {}, cut = m.subtype === 'error_during_execution', bad = m.is_error && !cut;
     if (u.input_tokens != null && !cut) this.tokens = Math.max(this.tokens, (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) / Math.max(1, m.num_turns || 1) + (u.cache_creation_input_tokens || 0));
@@ -368,7 +375,9 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
       this.tries = (this.tries || 0) + 1; if (this.tries <= this.brains.length) return void (lost ? this.say2(lost, true) : this.brain());
       this.tries = 0; this.error = 'Claude did not answer: ' + String(m.result || m.subtype).slice(0, 160); this.ui(); setTimeout(() => { this.error = ''; this.avoid.clear(); this.brain(); this.ui(); }, 30e3).unref(); return;
     }
-    if (this.acted && !cut && !this.words && !(this.followUp && this.passed)) this.speak(this.bad ? FAILED : 'Done.'); // she worked and forgot to say how it went
+    if (!cut && !this.t0) this.mayRepeat = false;
+    if (this.dropped && !cut && !this.words) { if (this.t0) this.speak('Okay.'); } // all of it was said before: one word, and only to an answer you wait for
+    else if (this.acted && !cut && !this.words && !(this.followUp && this.passed)) this.speak(this.bad ? FAILED : 'Done.'); // she worked and forgot to say how it went
     this.turn = false; this.acted = false; // what was written meanwhile starts a turn of its own: its "init" sets this again
     if (this.passed && !cut) this.toldAt = Date.now();
     if (!cut) { this.tries = 0; this.pending = null; this.t0 = 0; }
@@ -381,23 +390,30 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() };
     // You go on with feedback in pieces: the next piece for a chat goes in without another "on it" and "sent".
     if (/hub_send$/.test(c.name) && Date.now() - (this.toldAt || 0) < FOLLOW) this.followUp = true; if (c.id) this.jobs.set(c.id, this.job); if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
-    this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words) this.speak(this.pick(STILL), true); }, T.still); this.ui({ doing: name });
+    this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words && !this.stilled) { this.stilled = true; this.speak(this.pick(STILL), true); } }, T.still); // once per order, however many steps it takes
+    this.ui({ doing: name });
   }
   // After a request went to a chat she has nothing to ask: a question then is held back, and what follows it. Only one that
   // wants a yes with her name (before deleting, sending ...) is still asked.
   tellOr(b, x) { if (this.followUp && !this.bad && !/\?["')\]]*$/.test(x)) return; if (b.kept) b.kept.push(x); else if (this.passed && /\?["')\]]*$/.test(x)) b.kept = [x]; else this.speak(x); }
   // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.
   ack(tool) {
-    if (!this.t0 || this.acking || this.acked || this.followUp || /__(sleep|show)$/.test(tool)) return;
+    if (!this.t0 || this.acking || this.acked || this.followUp || /__(sleep|show|hub_send|hub_new)$/.test(tool)) return; // given to a chat in a moment: "it has it" is the only word about it
     this.acking = setTimeout(() => { this.acking = null; if (this.t0 && this.turn) this.speak(this.pick(ACKS), true); }, 60);
   }
 
   // ---------- speaking ----------
   speak(text, small) {
     if (!this.live() || !this.mouth) return;
+    if (!small && !this.bad && text !== AGAIN && !/\?["')\]]*$/.test(text) && this.saidIt(text)) { this.dropped = true; return this.log('said a moment ago: not said again'); }
     if (this.hearing || this.held) { if (!small) { this.words++; this.later.push({ text, draft: this.draft != null }); } return; } // never while you talk
     if (!small && !this.words++ && !this.t0) this.log(this.acted ? 'outcome spoken' : 'news spoken');
     this.begin(text, small);
+  }
+  // What you really heard of her in the last minutes, and what is waiting to be spoken.
+  saidIt(text) {
+    const now = Date.now(); this.spokenOf = this.spokenOf.filter((x) => now - x.at < OLD); if (this.mayRepeat) return false;
+    return nothingNew(text, this.spokenOf.map((x) => x.gist).concat(this.later.filter((x) => x.text).map((x) => gist(x.text))));
   }
   begin(text, small) {
     const at = this.t0; if (at) { if (!small) { this.log(`answer begins after ${Date.now() - at} ms (${this.meta})`); this.mineSure(); } this.t0 = 0; }
@@ -405,7 +421,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   }
   utter(text, at) {
     const id = `${this.gen}:${this.sid = (this.sid || 0) + 1}`, v = VOICES.find((x) => x[0] === this.cfg.voice) || VOICES[0];
-    this.queue.push({ id, text, at }); this.spokeAt = Date.now(); this.mouth.send({ id, text, voice: v[0], speed: this.cfg.speed }); this.ui();
+    const q = { id, text, at }; this.queue.push(q); this.spokenOf.push({ q, at: Date.now(), gist: gist(text) }); this.spokeAt = Date.now(); this.mouth.send({ id, text, voice: v[0], speed: this.cfg.speed }); this.ui();
   }
   mineSure() { if (this.sure && this.ear) this.ear.send({ adapt: 1 }); this.sure = false; } // it was meant for her, so it was your voice
   voiced(m) {
@@ -413,7 +429,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     const q = this.queue.find((x) => x.id === m.id); if (!q) return; // hushed meanwhile
     if (m.pcm) { // it comes in pieces, while she is still working the sentence out
       if (q.at) { this.log(`first sound after ${Date.now() - q.at} ms`); q.at = 0; }
-      if (!this.playing) this.voiceOut = { at: Date.now(), secs: 0, texts: [] }; if (this.voiceOut) { this.voiceOut.secs += m.pcm.length * 0.375 / m.rate; if (!q.said) this.voiceOut.texts.push(q.text); }
+      if (!this.playing) this.voiceOut = { at: Date.now(), secs: 0, texts: [] }; if (this.voiceOut) { const before = this.voiceOut.secs; this.voiceOut.secs += m.pcm.length * 0.375 / m.rate; if (!q.said) { this.voiceOut.texts.push(q.text); q.run = this.voiceOut; q.from = before; } }
       this.playing = true; this.link.window({ k: 'play', pcm: m.pcm, rate: m.rate, more: true }); if (!q.said) { q.said = true; this.ui({ her: shown(q.text) }); } return;
     }
     this.queue.splice(this.queue.indexOf(q), 1); if (m.error) this.log('voice: ' + m.error);
@@ -435,9 +451,11 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     }
     if (m.vol != null && (m.mute || m.vol <= 0.1) && Date.now() - (this.lowSaid || 0) > 10 * 60e3) { this.lowSaid = Date.now(); this.log(`Windows volume ${m.mute ? 'is off' : Math.round(m.vol * 100) + '%'} on ${m.name}`); this.ui({ her: `${m.name}: Windows volume is ${m.mute ? 'muted' : 'at ' + Math.round(m.vol * 100) + '%'}, you may not hear me` }); }
   }
-  hush() { if (this.playing || this.queue.length) this.hushed = Date.now(); this.gen++; this.queue = []; this.playing = false; this.voiceOut = null; clearTimeout(this.musing); if (this.mouth) this.mouth.send({ hush: 1 }); this.link.window({ k: 'hush' }); }
+  // Stopped in the middle: what had not begun to sound may still be said later.
+  unheard() { const now = Date.now(); this.spokenOf = this.spokenOf.filter(({ q }) => (q.said ? q.run !== this.voiceOut || !q.run || now - q.run.at > q.from * 1000 + 700 : !this.queue.includes(q))); }
+  hush() { if (this.playing || this.queue.length) this.hushed = Date.now(); this.unheard(); this.gen++; this.queue = []; this.playing = false; this.voiceOut = null; clearTimeout(this.musing); if (this.mouth) this.mouth.send({ hush: 1 }); this.link.window({ k: 'hush' }); }
 }
-module.exports = { Engine, Helper, named, short, sentences, firstPiece, spoken, VOICES };
+module.exports = { Engine, Helper, named, short, sentences, firstPiece, spoken, nothingNew, gist, T, VOICES };
 
 // As a process: the Hub on parentPort, the window on the port it hands over.
 if (process.parentPort) {

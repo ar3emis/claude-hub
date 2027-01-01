@@ -129,6 +129,15 @@ assert got["hit"] == 4 and got["loud"] > 0.9, got
 assert s.early(late[3 * R:5 * R] * 0.3, 105) and not s.early(b[3 * R:5 * R], 105)
 assert s.check(b[3 * R:7 * R], "quite something else here", 107)["loud"] < 0.6
 assert s.check(b[:2 * R], "after the video", 200) is None  # nothing played then
+# a loudspeaker that stamps its sound with a clock of its own (years off): heard all the same, at the right moment
+t = s.tapes["x"] = sw.Tape(48000)
+for i in range(0, 8 * 48000, 480):
+    now = 100.01 + (i // 2400) * 0.05 + 0.05  # collected every 50 ms, five pieces at once
+    t.put(t.when(6e8 + i / 48000, 480, now), np.repeat(a, 3)[i:i + 480])
+assert abs(t.parts[0][0] - 100) < 0.1 and abs(t.parts[-1][0] - 107.99) < 0.1, (t.parts[0][0], t.parts[-1][0])
+got = s.check(late[3 * R:7 * R] * 0.3, "one two three four", 107)
+assert got["hit"] == 4 and got["loud"] > 0.9, got
+assert t.when(109.5, 480, 109.6) == 109.5 and abs(t.when(6e8, 480, 120) - 119.99) < 1e-6  # a good clock is believed; after a pause: now
 
 
 class Pc:  # a loudspeaker that says everything the microphone hears (or nothing of it)

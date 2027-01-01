@@ -1509,7 +1509,7 @@ hub.onEvent((sid, ev) => {
   if (ev.k === 'text' && !ev.parent) LAST[sid] = plain(ev.text); else if (ev.k === 'tool' && !ev.parent) { const v = toolView(ev.name, ev.input); LAST[sid] = v.verb + ' ' + (v.arg || ''); }
   if (sid === cur && EV[sid] && view === 'session') {
     if (!$('transcript').querySelector('.col')) $('transcript').innerHTML = '<div class="col"></div>';
-    stickBottom(() => renderEvent(ev, sid));
+    stickBottom(() => { renderEvent(ev, sid); if (ev.qid) renderQueue(); });
   }
   if (view === 'fleet' && ev.k !== 'delta') scheduleFleet();
 });
@@ -1750,9 +1750,15 @@ $('btnSync').onclick = async () => { const r = await hub.syncRun(false); toast(A
 // Automatic ones (the Manager, the Unreal autopilot, the hub) are not yours to send: they fold into one line and go in
 // together, after yours, when the reply finishes.
 const PEND = { sig: '', open: {} };
+// The message itself and the list of waiting ones reach the window separately, the list a moment later on a busy computer:
+// one that already stands in the chat no longer waits, or it shows twice (2027-01-01).
+function stillWaiting(queue, evs) {
+  const read = new Set(); for (const e of (evs || []).slice(-400)) if (e.qid) [].concat(e.qid).forEach((i) => read.add(i));
+  return (queue || []).filter((x) => !read.has(x.id));
+}
 function renderQueue() {
   $('queueBar').hidden = true; // the bar above the box is no longer used
-  const s = sess(cur), t = $('transcript'), q = (view === 'session' && s && s.queue) || [];
+  const s = sess(cur), t = $('transcript'), q = view === 'session' && s ? stillWaiting(s.queue, EV[cur]) : [];
   let host = t.querySelector(':scope > #pend');
   if (!q.length || !t.querySelector(':scope > .col')) { if (host) host.remove(); PEND.sig = ''; return; }
   const mine = q.filter((x) => !x.from), auto = q.filter((x) => x.from), open = !!PEND.open[cur];

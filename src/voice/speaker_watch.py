@@ -89,6 +89,15 @@ class Tape:
         self.born = time.perf_counter()
         self.rate, self.parts, self.lock = rate, collections.deque(), threading.Lock()
 
+    def when(self, stamp, n, now):
+        """The moment n samples began. Some loudspeakers stamp them with a clock of their own, years away (2027-01-01: all
+        she said counted as silent, and a video as you): then they follow the piece before, or end now."""
+        if abs(stamp - now) < 5:
+            return stamp
+        with self.lock:
+            last = self.parts[-1][0] + len(self.parts[-1][1]) / self.rate if self.parts else -1e9
+        return last if abs(last - now) < 0.25 else now - n / self.rate
+
     def put(self, at, x):
         with self.lock:
             if self.parts:
@@ -266,7 +275,7 @@ def watch(speakers, tell=lambda m: None):
                 x = np.frombuffer(ctypes.string_at(data, size), o["kind"]).reshape(-1, o["ch"]).astype(np.float32).mean(1)
                 if o["kind"] is not np.float32:
                     x /= float(np.iinfo(o["kind"]).max)
-                o["tape"].put(qpc.value / 1e7, x)  # the same clock as time.perf_counter()
+                o["tape"].put(o["tape"].when(qpc.value / 1e7, len(x), time.perf_counter()), x)  # normally the clock of perf_counter()
             o["cap"].ReleaseBuffer(n.value)
 
     comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)

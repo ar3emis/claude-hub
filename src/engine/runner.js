@@ -318,9 +318,9 @@ class Runner extends EventEmitter {
       if (this.procs.has(sid)) return this.send(sid, prompt, opts); // you wrote meanwhile: it goes into that turn
     }
     // What the chat shows for this turn: the user's own message as theirs; anything automatic as a note that says who sent it.
-    if (opts.parts) for (const pt2 of opts.parts) this.emitEv(sid, { k: 'auto', by: pt2.from, text: pt2.text, at: pt2.at || undefined });
-    else if (opts.from) this.emitEv(sid, { k: 'auto', by: opts.from, text: prompt, at: opts.at || undefined });
-    else if (!opts.silentUser) this.emitEv(sid, Object.assign({ k: 'user', text: prompt }, opts.by && !/^you\b/i.test(opts.by) ? { by: opts.by } : {}));
+    if (opts.parts) for (const pt2 of opts.parts) this.emitEv(sid, { k: 'auto', by: pt2.from, text: pt2.text, at: pt2.at || undefined, qid: opts.qid });
+    else if (opts.from) this.emitEv(sid, { k: 'auto', by: opts.from, text: prompt, at: opts.at || undefined, qid: opts.qid });
+    else if (!opts.silentUser) this.emitEv(sid, Object.assign({ k: 'user', text: prompt, qid: opts.qid }, opts.by && !/^you\b/i.test(opts.by) ? { by: opts.by } : {}));
     if (!s.title || s.title === 'New session') s.title = prompt.replace(/\s+/g, ' ').slice(0, 64);
     // Name the chat from what was asked right away (like Claude's apps), not after the turn finishes.
     if (!s.autoTitled && !s.titleManual && !opts.silentUser && !opts.from && !opts.parts) this.autoTitle(s, prompt).catch(() => {});
@@ -770,11 +770,11 @@ class Runner extends EventEmitter {
     let x = (s.queue || []).find((q) => q.id === id), late = false;
     if (!x) { x = this.taken && this.taken.get(id); late = !!x; if (!x) return; this.taken.delete(id); }
     s.queue = (s.queue || []).filter((q) => q !== x);
-    this.emitEv(s.id, Object.assign(an.eventOf(x), { text: x.prompt, at: x.at || undefined }, mid ? { mid: true } : {}));
+    this.emitEv(s.id, Object.assign(an.eventOf(x), { text: x.prompt, at: x.at || undefined, qid: x.id }, mid ? { mid: true } : {}));
     if (late) this.emitEv(s.id, { k: 'notice', text: 'That message had already gone in when you took it back.' });
     s.midAsks = (s.midAsks || []).concat(x.prompt);
     if (s.currentPrompt) s.currentPrompt += '\n\n[Added while you were working:]\n' + x.prompt;
-    if (!from) s.openAsks = (s.openAsks || []).concat([{ text: String(x.prompt).slice(0, 2000), at: x.at || Date.now() }]).slice(-8);
+    if (!an.fromOf(x)) s.openAsks = (s.openAsks || []).concat([{ text: String(x.prompt).slice(0, 2000), at: x.at || Date.now() }]).slice(-8);
     store.save(true); this.emit('state');
   }
   // Everything of yours and the Manager's that still waits when a new turn starts goes in with it.
@@ -782,7 +782,7 @@ class Runner extends EventEmitter {
     if (/^\s*\//.test(prompt) || !(s.queue || []).length) return [];
     this.dropStale(s);
     const w = s.queue.filter((x) => live.counts(x) && !(x.opts && x.opts.after) && !/^\s*\//.test(x.prompt)); s.queue = s.queue.filter((x) => !w.includes(x));
-    for (const x of w) this.emitEv(s.id, Object.assign(an.eventOf(x), { text: x.prompt, at: x.at || undefined, mid: true }));
+    for (const x of w) this.emitEv(s.id, Object.assign(an.eventOf(x), { text: x.prompt, at: x.at || undefined, mid: true, qid: x.id }));
     return w;
   }
   // ---- messages waiting for the running reply to end ----
@@ -791,7 +791,7 @@ class Runner extends EventEmitter {
   // replaces the older, and when their turn comes they all go in together as one message.
   enqueue(s, prompt, opts, front) {
     s.queue = s.queue || [];
-    const item = { id: store.uid(), at: Date.now(), prompt, opts: Object.assign({}, opts, { silentUser: false, now: false }) }; // opts.after (Ctrl+Enter) stays with it
+    const item = { id: store.uid(), at: Date.now(), prompt, opts: Object.assign({}, opts, { silentUser: false, now: false, qid: undefined }) }; // opts.after (Ctrl+Enter) stays with it
     const from = opts.from || ((opts.silentUser || opts.auto || opts.parts) ? ((an.classify(prompt) || {}).by || (opts.silentUser ? String(opts.by || 'Claude Hub') : '')) : '');
     if (from) { item.from = from; item.opts.from = from; item.opts.at = item.at; s.queue.push(item); this.tidyQueue(s); }
     else if (front) s.queue.unshift(item);
@@ -817,15 +817,16 @@ class Runner extends EventEmitter {
     if (old.length) this.emitEv(s.id, { k: 'notice', text: `${old.length} automatic message${old.length > 1 ? 's were' : ' was'} dropped because ${old.length > 1 ? 'they were' : 'it was'} out of date (${[...new Set(old.map((x) => an.fromOf(x)))].join(', ')}).` });
     return old.length;
   }
+  // opts.qid: which waiting message it was, so that no window shows it both as waiting and as read.
   takeNext(s) {
     this.dropStale(s); this.tidyQueue(s);
     const q = s.queue || []; if (!q.length) return null;
     const ui = q.findIndex((x) => !an.fromOf(x));
-    if (ui >= 0) return q.splice(ui, 1)[0];
+    if (ui >= 0) { const x = q.splice(ui, 1)[0]; x.opts = Object.assign({}, x.opts, { qid: x.id }); return x; }
     s.queue = [];
-    if (q.length === 1 && !(q[0].opts && q[0].opts.parts)) { const x = q[0]; x.opts = Object.assign({}, x.opts, { from: an.fromOf(x), at: x.at || undefined }); return x; }
+    if (q.length === 1 && !(q[0].opts && q[0].opts.parts)) { const x = q[0]; x.opts = Object.assign({}, x.opts, { from: an.fromOf(x), at: x.at || undefined, qid: x.id }); return x; }
     const m = an.merge(q);
-    return { id: q[0].id, at: q[0].at, prompt: m.prompt, opts: Object.assign({}, q[0].opts, { auto: true, from: 'Claude Hub', key: undefined, by: 'automatic messages that waited', parts: m.parts }) };
+    return { id: q[0].id, at: q[0].at, prompt: m.prompt, opts: Object.assign({}, q[0].opts, { auto: true, from: 'Claude Hub', key: undefined, by: 'automatic messages that waited', parts: m.parts, qid: q.map((x) => x.id) }) };
   }
   // Queued follow-ups: send one now (beside the running work, which goes on), pull one back to edit, or drop it.
   queueOp(sid, op, qid) {

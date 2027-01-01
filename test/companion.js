@@ -128,6 +128,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     pass('hub_send', OK, 'The trailer chat has it.'); assert.deepStrictEqual(pass('hub_send', OK, 'Sent that too.', true), []); assert.deepStrictEqual(pass('hub_send', OK, 'Okay.', true), []);
     assert.strictEqual(pass('hub_send', '{"error":"no single chat matches that"}', 'That did not go through.', true).length, 1); }
 
+  // ---- nothing is said twice: not by her, not as news from a chat, not after you talked over her; asked to, she says it again
+  { const N = (a, ...b) => H.nothingNew(a, b.map(H.gist)); assert.ok(N('The trailer render is finished now.', 'Okay, the render of the trailer finished.')); assert.ok(!N('The trailer render is finished now.', 'The radar render is finished.')); assert.ok(!N('The render is at 60 percent.', 'The render is at 50 percent.')); assert.ok(!N("The render didn't finish.", 'The render did finish.')); assert.ok(!N('Okay.', 'Okay.'));
+    const clean = () => { e.hush(); Object.assign(e, { pending: null, turn: false, acted: false, queue: [], playing: false, hearing: false, later: [], more: null, t0: 0, toldAt: 0, bad: '', spokenOf: [] }); clearTimeout(e.acking); e.acking = null; texts(); };
+    const heardAll = () => { for (const q of e.queue.slice()) { e.voiced({ id: q.id, pcm: 'AAAA', rate: 24000 }); e.voiced({ id: q.id, end: 1 }); } e.played(); };
+    const talk = (x, a) => { said(x); init(); block(a); done(); const t = texts(); heardAll(); return t; };
+    clean(); assert.deepStrictEqual(talk('Iris, the trailer should get blue titles everywhere', 'The trailer chat is changing the titles.'), ['The trailer chat is changing the titles.']);
+    assert.deepStrictEqual(talk('Iris, and I really want those blue titles', 'The titles are changing in the trailer chat. It needs ten minutes.'), ['It needs ten minutes.'], 'only what is new');
+    assert.deepStrictEqual(talk('Iris, I want them blue and not green', 'The trailer chat is changing the titles.'), ['Okay.'], 'nothing new: one word');
+    assert.deepStrictEqual(talk('Iris, say that again please', 'The trailer chat is changing the titles.'), ['The trailer chat is changing the titles.'], 'asked to');
+    e.say2('[event] the trailer chat works on it'); init(); block('The trailer chat is changing the titles.'); done(); assert.deepStrictEqual(texts(), [], 'old news stays silent');
+    // stopped before it sounded: it was not heard, so it may still be said
+    clean(); said('Iris, how far along is the trailer now'); init(); block('The trailer needs another hour.'); done(); texts(); e.hush(); assert.deepStrictEqual(talk('Iris, go on with the trailer please', 'The trailer needs another hour.'), ['The trailer needs another hour.']);
+    // a request for a chat: one word about it, not "on it" and then "it has it". Long work: "still on it" once, not at every step
+    clean(); said('Iris, tell the trailer chat to use blue titles'); init(); tool('mcp__hub__hub_send'); await wait(90); assert.deepStrictEqual(texts(), []); block('It has it.'); done(); assert.deepStrictEqual(texts(), ['It has it.']);
+    clean(); const st = H.T.still; H.T.still = 90; said('Iris, look through the whole website for me'); init(); for (let i = 0; i < 3; i++) { tool('mcp__wisp__wisp_read'); await wait(140); } H.T.still = st; assert.strictEqual(texts().length, 2, 'on it, still on it'); block('All fine there.'); done(); clean(); }
+
   // ---- does her voice reach the loudspeaker? Silence: opened again without saying it twice, then she writes it; low volume is written
   { cfg({ on: false }); Object.assign(e, { queue: [], playing: false, hearing: false, turn: false, mute: 0, lowSaid: 0 }); cfg(); const says = (o) => { e.speak('The render is done now.'); const id = mouth.filter((m) => m.text).pop().id; mouth.length = 0; ear.length = 0; win.length = 0; e.voiced({ id, pcm: 'A'.repeat(160000), rate: 24000 }); e.voiced({ id, end: 1 }); e.played(); assert.ok(ear.some((m) => m.sound >= 0), 'asks the ear'); e.turn = false; e.heard(Object.assign({ ev: 'sound', name: 'Speakers', vol: 0.5, mute: false, sure: true }, o)); return texts(); };
     assert.deepStrictEqual(says({ level: 0.3 }), []); assert.ok(!win.some((m) => m.k === 'renew'));
