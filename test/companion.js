@@ -165,6 +165,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   store.state.sessions[0].asking = { id: 'q1', text: 'Delete the cache?' }; c.asks(); c.asks(); assert.strictEqual(told.length, 2); assert.ok(/Delete the cache/.test(told[1].text)); store.state.sessions[0].asking = null;
   assert.ok(/aaaaaaaa-1/.test(fs.readFileSync(path.join(process.env.CLAUDEHUB_DATA, 'companion-watch.json'), 'utf8'))); runner.emit('turn-done', 'aaaaaaaa-1', { ok: true, text: 'Cleaned' }); assert.strictEqual(fs.readFileSync(path.join(process.env.CLAUDEHUB_DATA, 'companion-watch.json'), 'utf8'), '[]');
   assert.ok((await c.op(c.key, 'hub_send', { chat: 'nothing', text: 'x' })).error); r = await c.op(c.key, 'hub_new', { text: 'Make a poster', title: 'Poster', like: 'aaaaaaaa' }); assert.ok(r.ok && store.state.sessions[2].sectionId === 's1'); assert.strictEqual((await c.op(c.key, 'hub_find', { search: 'post' })).chats[0].title, 'Poster');
+  // filing chats under sections
+  { const m = runner.createSession({ title: 'Jam watch' });
+    const move = (x) => c.op(c.key, 'hub_move', Object.assign({ chats: ['Jam watch'] }, x));
+    assert.ok(/no section called/.test((await move({ section: 'Jam' })).error) && !m.sectionId);
+    let r = await move({ section: 'Jam', create: true }); const sec = store.state.sections.find((x) => x.name === 'Jam'); assert.ok(r.ok && m.sectionId === sec.id, JSON.stringify(r));
+    r = await move({ section: 'jam' }); assert.ok(r.ok && store.state.sections.filter((x) => /jam/i.test(x.name)).length === 1);
+    assert.ok(/nothing was moved/.test((await c.op(c.key, 'hub_move', { chats: ['Jam watch', 'no such chat 4711'], section: '' })).error) && m.sectionId === sec.id);
+    r = await move({ section: '' }); assert.ok(r.ok && !m.sectionId && r.section === 'no section'); }
   await c.op(c.key, 'remember', { note: 'Likes short answers' }); assert.ok(/Likes short answers/.test(e.prompt())); let opened; c.on('open', (x) => { opened = x; }); await c.op(c.key, 'hub_open', { chat: 'bbbbbbbb' }); assert.strictEqual(opened, 'bbbbbbbb-2');
   // the Hub is away or its file is wrong: she tries both ports, waits for a restart, then keeps the message and the Hub delivers it once
   { const http = require('http'), cp = require('child_process'), D = process.env.CLAUDEHUB_DATA, box = path.join(D, 'companion', 'outbox'), file = path.join(D, 'wrong.json'); let hits = 0;

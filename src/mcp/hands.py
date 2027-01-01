@@ -191,6 +191,15 @@ def monitors():
 
 
 # ---------- controls ----------
+def answers(e):
+    """False for a control that fails on being asked anything: a few in Claude Hub while it redraws."""
+    try:
+        e.CachedControlType, e.CachedName
+        return True
+    except comtypes.COMError:
+        return False
+
+
 class Controls:
     def __init__(self):
         self.m = comtypes.client.GetModule("UIAutomationCore.dll")
@@ -205,17 +214,38 @@ class Controls:
         return [k for k, (p, _) in PATTERNS.items() if k != "legacy" and e.GetCachedPropertyValue(p) and not (k == "set" and e.GetCachedPropertyValue(READONLY))] or (["click"] if e.CachedName and e.GetCachedPropertyValue(FOCUS) and e.CachedControlType not in (50030, 50032, 50033) else [])
 
     def all(self, h):
-        for left in (2, 1, 0):  # a busy app now and then answers with "no subscribers" (0x80040201): that is no failure
+        # An app that is redrawing answers "no subscribers" (0x80040201), Claude Hub while a chat is added for one: that is
+        # no failure. Asked again for a few seconds, then read piece by piece, leaving out the parts that keep failing.
+        for pause in (0.3, 0.8, 1.6, None):
             try:
                 root = self.ui.ElementFromHandleBuildCache(w.HWND(h), self.want)
                 found = root.FindAllBuildCache(4, self.ui.ControlViewCondition, self.want)
-                break
+                self.seen[h] = [e for e in (found.GetElement(i) for i in range(min(found.Length, 3000))) if answers(e)]
+                return self.seen[h]
             except comtypes.COMError:
-                if not left:
-                    raise
-                time.sleep(0.4)
-        self.seen[h] = [found.GetElement(i) for i in range(min(found.Length, 3000))]
+                if pause is None:
+                    break
+                time.sleep(pause)
+        self.seen[h] = [e for e in self.walk(h) if answers(e)]
         return self.seen[h]
+
+    def walk(self, h):
+        """The same controls in the same order, asked level by level."""
+        out, end = [], time.time() + 8
+        todo = [self.ui.ElementFromHandleBuildCache(w.HWND(h), self.want)]
+        first = True
+        while todo and len(out) < 3000 and time.time() < end:
+            e = todo.pop()
+            if not first:
+                out.append(e)
+            try:
+                kids = e.FindAllBuildCache(2, self.ui.ControlViewCondition, self.want)
+                todo += [kids.GetElement(i) for i in range(kids.Length - 1, -1, -1)]
+            except comtypes.COMError:
+                if first:
+                    raise
+            first = False
+        return out
 
     def line(self, i, e):
         can, value = self.can(e), e.GetCachedPropertyValue(VALUE)
@@ -238,7 +268,10 @@ class Controls:
     def describe(self, h, find="", limit=160):
         out, n = [], 0
         for i, e in enumerate(self.all(h)):
-            s = None if e.CachedIsOffscreen and not find else self.line(i, e)
+            try:
+                s = None if e.CachedIsOffscreen and not find else self.line(i, e)
+            except comtypes.COMError:  # this one control went away or does not answer: the others still count
+                s = None
             if s and (not find or find.lower() in s.lower()):
                 n += 1
                 if n <= limit:

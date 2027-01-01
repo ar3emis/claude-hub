@@ -172,7 +172,23 @@ class Companion extends EventEmitter {
       const text = String(a.text || '').trim(); if (!text) return { error: 'text is required' };
       const like = a.like && find(a.like), sec = (S.sections || []).find((x) => x.name.toLowerCase() === String(a.section || '').toLowerCase()), proj = store.project((like && like.projectId) || (sec && sec.folderId));
       const s = runner.createSession({ title: String(a.title || text).replace(/\s+/g, ' ').slice(0, 70), projectId: proj ? proj.id : null, sectionId: (sec && sec.id) || (like && like.sectionId) || undefined });
-      s.titleManual = !!a.title; return this.pass(s, text);
+      s.titleManual = !!a.title; const out = await this.pass(s, text);
+      if (a.section && !sec) out.note = `There is no section called "${a.section}", so it is in none. If the user wants that section: hub_move with create true.`;
+      return out;
+    }
+    if (name === 'hub_move') {
+      const want = String(a.section || '').replace(/\s+/g, ' ').trim().slice(0, 60), secs = (S.sections = S.sections || []);
+      const list = (Array.isArray(a.chats) ? a.chats : [a.chats || a.chat]).filter(Boolean).map((w) => ({ w, s: find(w) }));
+      const bad = list.filter((x) => !x.s || x.s.parentId || (x.s.kind || 'chat') !== 'chat').map((x) => x.w);
+      if (!list.length || bad.length) return { error: `nothing was moved: no single chat matches ${bad.join(', ') || 'nothing'}. Use the id from the list, or hub_find. A task chat moves with the chat it belongs to.` };
+      let sec = secs.find((x) => x.name.toLowerCase() === want.toLowerCase());
+      if (want && !sec) {
+        if (a.create !== true) return { error: `there is no section called "${want}". Sections: ${secs.map((x) => x.name).join(', ') || 'none yet'}. Pass create true if the user wants a new one.` };
+        secs.push(sec = { id: store.uid(), name: want, folderId: null });
+      }
+      for (const { s } of list) { if (sec) s.sectionId = sec.id; else delete s.sectionId; s.archived = false; }
+      store.save(); runner.emit('state');
+      return { ok: true, section: sec ? sec.name : 'no section', moved: list.map((x) => x.s.title) };
     }
     const s = find(a.chat); if (!s) return { error: 'no single chat matches that: use the id from the list, or hub_find' };
     if (name === 'hub_open') { this.emit('open', s.id); return { ok: true }; }
