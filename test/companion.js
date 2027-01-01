@@ -211,6 +211,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     r = await move({ section: 'jam' }); assert.ok(r.ok && store.state.sections.filter((x) => /jam/i.test(x.name)).length === 1);
     assert.ok(/nothing was moved/.test((await c.op(c.key, 'hub_move', { chats: ['Jam watch', 'no such chat 4711'], section: '' })).error) && m.sectionId === sec.id);
     r = await move({ section: '' }); assert.ok(r.ok && !m.sectionId && r.section === 'no section'); }
+  // putting chats away: archiving at once, deleting only after a yes, never a busy one, and a copy stays
+  { const m = runner.createSession({ title: 'Old check' }); m.id = 'oldcheck-1'; const w = runner.createSession({ title: 'Busy one' }); w.id = 'busyone0-1'; w.status = 'running';
+    const kid = runner.createSession({ title: 'Task of old check' }); kid.id = 'oldtask0-1'; kid.parentId = m.id;
+    runner.deleteSession = (id) => { store.state.sessions.splice(store.state.sessions.findIndex((x) => x.id === id), 1); };
+    const op = (n, x) => c.op(c.key, n, Object.assign({ chats: ['Old check'] }, x));
+    let r = await op('hub_archive'); assert.ok(r.ok && m.archived, JSON.stringify(r)); m.archived = false;
+    r = await op('hub_archive', { chats: ['Busy one'] }); assert.ok(r.error && /working/.test(r.refused[0].why) && !w.archived);
+    r = await op('hub_delete', { confirmed: true }); assert.ok(r.wouldDelete && store.session(m.id), 'a first call never deletes');
+    r = await op('hub_delete', { confirmed: true }); assert.ok(r.wouldDelete && store.session(m.id), 'nothing said in between, so no yes');
+    await wait(5); c.row({ at: Date.now(), who: 'you', text: 'Iris, yes' });
+    r = await op('hub_delete', { confirmed: true }); assert.deepStrictEqual(r.deleted, ['Old check']); assert.ok(!store.session(m.id) && !store.session(kid.id) && store.session(w.id));
+    assert.ok(fs.existsSync(path.join(process.env.CLAUDEHUB_DATA, 'deleted-chats', m.id + '.json')));
+    w.status = 'idle'; }
   await c.op(c.key, 'remember', { note: 'Likes short answers' }); assert.ok(/Likes short answers/.test(e.prompt())); let opened; c.on('open', (x) => { opened = x; }); await c.op(c.key, 'hub_open', { chat: 'bbbbbbbb' }); assert.strictEqual(opened, 'bbbbbbbb-2');
   // the Hub is away or its file is wrong: she tries both ports, waits for a restart, then keeps the message and the Hub delivers it once
   { const http = require('http'), cp = require('child_process'), D = process.env.CLAUDEHUB_DATA, box = path.join(D, 'companion', 'outbox'), file = path.join(D, 'wrong.json'); let hits = 0;

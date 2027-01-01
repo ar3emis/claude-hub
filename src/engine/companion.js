@@ -78,7 +78,7 @@ class Companion extends EventEmitter {
     if (m.t === 'note') return this.row(m.row);
     if (m.t === 'need') return this.brains();
   }
-  row(r) { this.recent.push(r); if (this.recent.length > 60) this.recent.shift(); this.emit('note', r); }
+  row(r) { if (r.who === 'you') this.heardAt = Date.now(); this.recent.push(r); if (this.recent.length > 60) this.recent.shift(); this.emit('note', r); }
   typed(text) { text = String(text || '').trim().slice(0, 4000); if (!text || !this.cfg.on || !this.host) return false; this.tell({ t: 'typed', text }); return true; }
   // Her chat window: what she was asked to show, as text (markdown) or a picture from a file.
   show(a) {
@@ -191,6 +191,7 @@ class Companion extends EventEmitter {
       store.save(); runner.emit('state');
       return { ok: true, section: sec ? sec.name : 'no section', moved: list.map((x) => x.s.title) };
     }
+    if (name === 'hub_archive' || name === 'hub_delete') return this.putAway(name === 'hub_delete', a, find);
     const s = find(a.chat); if (!s) return { error: 'no single chat matches that: use the id from the list, or hub_find' };
     if (name === 'hub_open') { this.emit('open', s.id); return { ok: true }; }
     if (name === 'hub_stop') { this.unwatch(s.id); await runner.stop(s.id, { by: 'you' }); return { ok: true }; }
@@ -200,6 +201,44 @@ class Companion extends EventEmitter {
     }
     if (name === 'hub_send') { const text = String(a.text || '').trim(); if (!text) return { error: 'text is required' }; if (s.archived) return { error: 'that chat is archived' }; return this.pass(s, text); }
     return { error: 'unknown tool' };
+  }
+  // Archive chats, or delete them. Deleting takes two calls with the user saying something in between, never happens to a
+  // chat with work or a question waiting, and leaves a copy in "deleted-chats" in the Hub's data folder.
+  putAway(gone, a, find) {
+    const list = [...new Set((Array.isArray(a.chats) ? a.chats : [a.chats || a.chat]).filter(Boolean))].map((w) => ({ w, s: find(w) }));
+    const unknown = list.filter((x) => !x.s).map((x) => x.w);
+    if (!list.length || unknown.length) return { error: `nothing was done: no single chat matches ${unknown.join(', ') || 'nothing'}. Use the id from the list, or hub_find.` };
+    const S = store.state, runner = this.runner, back = !gone && a.back === true, ok = [], refused = [];
+    const family = (id) => S.sessions.filter((x) => x.parentId === id).flatMap((x) => [...family(x.id), x]); // its task chats, the deepest first
+    for (const { s } of list) {
+      const all = [...family(s.id), s];
+      const why = s.parentId ? 'it is a task of another chat' : s.role || s.manages ? 'it manages other chats' : back ? '' : all.some((x) => x.status === 'running' || (runner.running || {})[x.id]) ? 'it is working' : all.some((x) => (x.queue || []).length) ? 'a message is waiting in it' : all.some((x) => x.asking) ? 'it is asking the user something' : '';
+      if (why) refused.push({ chat: s.title, why }); else ok.push(s);
+    }
+    const not = refused.length ? { refused } : {};
+    if (!ok.length) return Object.assign({ error: 'nothing was done' }, not);
+    if (!gone) {
+      for (const s of ok) s.archived = !back;
+      store.save(); runner.emit('state');
+      return Object.assign({ ok: true, [back ? 'restored' : 'archived']: ok.map((s) => s.title) }, not);
+    }
+    const ids = ok.map((s) => s.id).sort().join(), d = this.doomed;
+    if (a.confirmed !== true || !d || d.ids !== ids || Date.now() - d.at > 600e3 || !(this.heardAt > d.at)) {
+      this.doomed = { ids, at: d && d.ids === ids && Date.now() - d.at <= 600e3 ? d.at : Date.now() };
+      return Object.assign({ ok: true, deleted: [], wouldDelete: ok.map((s) => s.title), note: 'Nothing is deleted yet. Say which chats these are and ask the user for a yes. After the yes, call hub_delete with the same chats and confirmed true.' }, not);
+    }
+    this.doomed = null;
+    const bin = path.join(store.DIR, 'deleted-chats'), done = [];
+    for (const s of ok) {
+      const all = [...family(s.id), s];
+      try {
+        fs.mkdirSync(bin, { recursive: true });
+        for (const x of all) { fs.writeFileSync(path.join(bin, x.id + '.json'), JSON.stringify(x)); const log = path.join(store.DIR, 'sessions', x.id + '.jsonl'); if (fs.existsSync(log)) fs.copyFileSync(log, path.join(bin, x.id + '.jsonl')); }
+      } catch (e) { refused.push({ chat: s.title, why: 'no copy could be kept: ' + e.message }); continue; }
+      for (const x of all) { this.unwatch(x.id); runner.deleteSession(x.id); }
+      done.push(s.title);
+    }
+    return Object.assign({ ok: done.length > 0, deleted: done }, refused.length ? { refused } : {});
   }
   async pass(s, text) {
     const r = await this.runner.sendNoWait(s.id, text, { now: true }); if (r.error) return { error: `not delivered: ${r.error}` };
