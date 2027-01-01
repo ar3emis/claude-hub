@@ -129,6 +129,11 @@ assert got["hit"] == 4 and got["loud"] > 0.9, got
 assert s.early(late[3 * R:5 * R] * 0.3, 105) and not s.early(b[3 * R:5 * R], 105)
 assert s.check(b[3 * R:7 * R], "quite something else here", 107)["loud"] < 0.6
 assert s.check(b[:2 * R], "after the video", 200) is None  # nothing played then
+# a short answer right after she spoke may sound a little less like the owner; otherwise it may not
+assert ce.needs(0.6, True) < 0.27 < ce.needs(0.6) and ce.needs(1.2, True) < 0.31 < ce.needs(1.2) and ce.needs(3, True) == ce.needs(3)
+assert not ear.talking()
+ear.talk = ce.time.perf_counter() + 9
+assert ear.talking()
 # a loudspeaker that stamps its sound with a clock of its own (years off): heard all the same, at the right moment
 t = s.tapes["x"] = sw.Tape(48000)
 for i in range(0, 8 * 48000, 480):

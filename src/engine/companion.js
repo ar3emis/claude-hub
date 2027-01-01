@@ -100,9 +100,10 @@ class Companion extends EventEmitter {
   unwatch(id) { const had = this.watch.delete(id); if (had) this.keepWatch(); return had; }
   keepWatch() { try { fs.writeFileSync(WATCH, JSON.stringify([...this.watch].map(([id, w]) => [id, w.at]))); } catch {} }
   // While a chat works on what you asked her, you hear what it found so far, not silence (2026-12-28: a check took minutes
-  // and nothing was said). The first news after 12 s, then at most every 45 s, five times.
+  // and nothing was said). The first news after 20 s, then at most every 4 minutes, three times
+  // (every 45 s, five times, was heard as the same thing over and over: 2027-01-01).
   progress(sid, text) {
-    const w = this.watch.get(sid), s = store.session(sid); if (!w || !s || text.trim().length < 20 || w.n >= 5 || Date.now() - w.told < (w.n ? 45e3 : 12e3)) return;
+    const w = this.watch.get(sid), s = store.session(sid); if (!w || !s || text.trim().length < 20 || w.n >= 3 || Date.now() - w.told < (w.n ? 240e3 : 20e3)) return;
     w.told = Date.now(); w.n++; this.tell({ t: 'event', soft: true, text: `[event] The chat "${s.title}" is still working on what the user asked. What it wrote just now:\n${text.slice(-700)}\n\nTell the user what it found or does now in one short sentence, or reply - if that is nothing new.` });
   }
   asks() { for (const [id, w] of this.watch) { const s = store.session(id); if (!s) { this.unwatch(id); continue; } if (s.asking && w.asked !== s.asking.id) { w.asked = s.asking.id; this.tell({ t: 'event', text: `[event] The chat "${s.title}" that you wrote to waits for an answer from the user: ${String(s.asking.text || '').slice(0, 600)}\n\nAsk the user in one short sentence.` }); } } }

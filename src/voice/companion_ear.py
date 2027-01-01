@@ -1,7 +1,7 @@
 # Voice companion, the listening half: finds speech in the open microphone, tells whether it is the owner's voice, writes it
 # down and says when a sentence is over. All in this one process: no sound leaves it, only the finished text.
 # Nothing is written to disk here except the voice profile (a list of numbers, not a recording).
-# stdin, one JSON per line: {"pcm": base64 16 kHz int16} {"only": bool} {"reset": 1} {"learn": wav path} {"forget": 1} {"adapt": 1} {"ping": n}
+# stdin, one JSON per line: {"pcm": base64 16 kHz int16} {"only": bool} {"reset": 1} {"learn": wav path} {"forget": 1} {"adapt": 1} {"talk": s} {"ping": n}
 # A finished-sounding sentence is handed over early as a "draft" (the answer is prepared, unheard); "on" takes it back when
 # you go on; "said" comes only after a real silence. "pause": a longer stop in the middle of a thought. "part": you talk on and on.
 # "echo": it was this PC's own sound, a video for example (speaker_watch.py).
@@ -46,9 +46,11 @@ LONG = 8 * RATE  # a stop after this much: what was read stays as it is, only th
 DANGLING = re.compile(r"\b(and|or|but|so|because|then|the|a|an|to|of|in|on|for|with|from|that|which|if|when|my|your|is|are|was|like|um+|uh+|i|we|you|it's|can you)\W*$", re.I)
 
 
-def needs(secs):
+def needs(secs, talk=False):
     """How alike the voice has to be. Measured over two days of use: the owner 0.40-0.74 (short words from 0.31), other
     people and videos up to 0.36. The limit was 0.20-0.28 and let one in five of them through (2026-12-29)."""
+    if talk and secs < 1.5:  # a short answer right after she spoke: the owner's were turned away at 0.26-0.30 (2027-01-01)
+        return 0.25 if secs < 1 else 0.3
     return 0.3 if secs < 1 else 0.35 if secs < 1.5 else 0.38
 
 
@@ -82,6 +84,7 @@ class Ear:
     def __init__(self, speech, alike, write, out, front=lambda: "", direct=False, over=None, pc=None):
         self.speech, self.alike, self.write, self.out, self.front, self.direct, self.over = speech, alike, write, out, front, direct, over
         self.pc = pc  # speaker_watch.Speakers: what this PC is playing itself
+        self.talk = 0.0  # until then the two are in a talk
         self.only, self.gen, self.rest = True, 0, np.zeros(0, np.float32)
         self.mem = np.zeros(FULL + 8 * RATE, np.float32)
         self.jobs = queue.Queue()
@@ -103,7 +106,7 @@ class Ear:
         self.clear()
 
     def owner(self):  # a short start can sound like the owner by chance: the whole of it has to
-        return self.best is None or self.best >= needs(min(self.voiced, LOOK) / RATE)
+        return self.best is None or self.best >= needs(min(self.voiced, LOOK) / RATE, self.talking())
 
     def score(self, x):
         s = self.last = self.alike(x) if self.only else None
@@ -243,7 +246,7 @@ class Ear:
         """Every 0.4 s of speech: is this the owner?"""
         secs = min(self.voiced, LOOK) / RATE
         s = self.score(self.buf[-LOOK:])
-        ok = s is None or s >= needs(secs)
+        ok = s is None or s >= needs(secs, self.talking())
         if ok and not self.mine and self.pc and self.pc.early(self.buf[-LOOK:], time.perf_counter()):
             ok, self.best = False, None  # it sounds like the owner, but it is what the PC is playing
         if ok and not self.mine:
@@ -264,12 +267,15 @@ class Ear:
             if self.doubt >= 2:
                 self.finish(min(self.good + STEP, self.len), False)  # the last word may reach into the first doubtful piece
 
+    def talking(self):
+        return time.perf_counter() < self.talk
+
     def last_word(self):
         """A short stop in speech too short to have been judged ("yes", "stop"), or whose end was not."""
         if self.mine:
             return
         s = self.score(self.buf[-(LOOK + PRE):])
-        if s is None or s >= needs(self.voiced / RATE):
+        if s is None or s >= needs(self.voiced / RATE, self.talking()):
             self.mine, self.asked = True, False
             self.out({"ev": "me", "sim": s})
 
@@ -467,6 +473,8 @@ def main():
                 say({"pong": m["ping"]})
             elif "only" in m:
                 ear.only = bool(m["only"])
+            elif "talk" in m:
+                ear.talk = time.perf_counter() + float(m["talk"])
             elif "reset" in m:
                 ear.reset()
                 vad.reset()

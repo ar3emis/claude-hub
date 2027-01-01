@@ -41,9 +41,15 @@ const gist = (t) => new Set(wordsOf(t).filter((x) => !EMPTY.has(x)).map((x) => (
 const nothingNew = (text, old) => { const g = gist(text); return wordsOf(text).length >= 4 && g.size >= 2 && old.some((o) => [...g].every((x) => o.has(x))); };
 const OLD = 3 * 60e3, ASKS = /\?|\b(again|repeat|pardon|sorry|louder|(say|said|tell|read|explain)\b.*\bme|what (was|did|is)|(didn't|did not|couldn't|can't|don't) (hear|catch|get|understand))\b/i; // then she may say it again
 const NODS = ['Mhm.', 'Okay.', 'Yeah.', 'Right.'], NOTED = ['Okay, noted.', 'Mhm, got it.', 'Sure, that too.']; // in a long pause of yours, and while her hands are busy
+// For so long after she spoke a short sentence needs no name: it goes on with the talk (2027-01-01: every third "left alone"
+// was a follow-up to her). Claude still decides. A bare "okay" that answers no question needs no reply.
+const TALK = 45e3, BARE = /^\W*((ok|okay|o'?kay|alright|all right|right|thanks|thank you|thank you (so|very) much|nice|great|good|cool|perfect|fine|yeah|yes|yep|i see|bye|you|so|oh|well|and|the)\W*)+$/i;
+// Tools that only look or wait. She can leave them at once when you speak.
+const LOOKS = /^wisp wisp_(wait|eval|screenshot|snapshot|read|tabs)$|^windows-mcp (Wait|Screenshot|Snapshot)$|^pc look$/;
+const MOMENT = ['One sec.', 'Let me see.', 'Hmm, one moment.'];
 const TAG = /\[(laugh|chuckle|sigh)\]/gi, shown = (t) => t.replace(TAG, '').replace(/\s+/g, ' ').trim(); // sounds she makes: heard, not written on the orb
 const KEEP_TOKENS = 90e3; // a longer conversation is started afresh at a quiet moment, with a recap: it stays quick
-const T = { silent: 9000, tool: 120e3, still: 12e3, ping: 5000, dead: 20e3, mic: 10e3 }; // after this long without a sign of life a part counts as stuck
+const T = { silent: 9000, tool: 120e3, still: 12e3, slow: 3000, stale: 20e3, ping: 5000, dead: 20e3, mic: 10e3 }; // after this long without a sign of life a part counts as stuck
 
 // One Python helper that answers in JSON lines. It comes back when it dies or no longer answers.
 class Helper extends EventEmitter {
@@ -106,7 +112,8 @@ class Engine {
     if (m.t === 'hold') { this.dictation = m.on; this.hold(); if (!m.on && m.learn && this.ear && this.cfg.onlyMe) this.ear.send({ learn: m.learn }); return; }
     if (m.t === 'event') { // news from a chat: a progress note is left out when you or she are busy, an outcome waits for its moment
       if (!this.live() || (m.soft && (this.held || this.turn || this.hearing || this.playing || this.queue.length))) return;
-      if (this.held || this.hearing) { this.news.push(m.text); return; }
+      if (m.soft && this.inTalk()) return; // not into the middle of a talk
+      if (this.held || this.hearing || this.turn) { this.news.push({ at: Date.now(), text: m.text }); return; }
       this.log(m.soft ? 'progress from a chat' : 'news from a chat'); return this.say2(m.text);
     }
     if (m.t === 'typed') return this.typed(m.text);
@@ -134,7 +141,7 @@ class Engine {
   check(now = Date.now()) {
     if (!this.cfg.on) return; const late = now - (this.checked || now) - T.ping; this.checked = now; if (late > 3000) { this.log(`the PC held her up for ${Math.round(late / 1000)} s`); return; }
     this.boost();
-    if (this.news.length && !this.held && !this.hearing && !this.turn) this.hub({ t: 'event', text: this.news.shift() });
+    this.tellNews();
     for (const h of [this.ear, this.mouth]) if (h) h.check(now);
     if (this.live() && !this.held && this.ear && this.ear.ready && now - (this.chunkAt || this.last) > T.mic && now - (this.micAt || 0) > 40e3) { this.micAt = now; this.log('no sound from the microphone: opened again'); this.link.window({ k: 'mic' }); }
     if ((!this.turn && !this.pending) || !this.p) return;
@@ -144,6 +151,12 @@ class Engine {
       this.avoid.set(this.p.acc, now + 5 * 60e3); this.endBrain(); this.stuck = (this.stuck || 0) + 1;
       if (lost && this.stuck < 3) this.say2(lost, true); else { this.stuck = 0; this.brain(); if (lost || this.words === 0) this.speak(AGAIN); }
     }
+  }
+  // What came in while you two were busy, all at once and marked when it is old.
+  tellNews() {
+    if (!this.cfg.on || !this.news.length || this.held || this.hearing || this.turn || this.playing || this.queue.length) return;
+    const l = this.news.splice(0).slice(-6).map((x) => { const min = Math.round((Date.now() - x.at) / 60e3); return (min >= 2 ? `(${min} minutes ago; leave it out when it no longer matters) ` : '') + x.text; });
+    this.hub({ t: 'event', text: l.join('\n\n') + (l.length > 1 ? '\n\nSay all of it together in one or two short sentences.' : '') });
   }
   boost() { if (this.pagePid) try { if (os.getPriority(this.pagePid) > -7) os.setPriority(this.pagePid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch {} } // Chromium lowers it now and then
   state() {
@@ -177,7 +190,7 @@ class Engine {
       const text = (this.parts + m.text).trim(); this.parts = ''; this.hearing = false; clearTimeout(this.deaf);
       if (this.draft != null && this.draft === text && !this.redo) return this.confirm(text, m);
       const order = this.draft === text && this.redo; this.undraft(); if (order) this.told = 'You were stopped before the tool ran, to be sure the user had finished. They have: carry it out now.';
-      this.flush(); this.hear(text, m); if (order && !/__(sleep|show|hub_send|hub_new)$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
+      this.flush(true); this.hear(text, m); if (order && !/__(sleep|show|hub_send|hub_new)$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
     }
   }
 
@@ -205,15 +218,19 @@ class Engine {
     }
   }
   prepare(text, m) {
-    if (this.turn || this.playing || this.queue.length || this.draft != null || !this.hearing || !text || NOISE.test(text) || HUSH.test(text) || !this.mayBe(text)) return;
+    if (this.turn || this.playing || this.queue.length || this.draft != null || !this.hearing || !text || NOISE.test(text) || HUSH.test(text) || !this.mayBe(text, m)) return;
     this.draft = text; this.redo = ''; this.kept = this.more; this.ask(text, m);
   }
   // Short and without her name: not for her, unless it goes on from a question she is still thinking about.
-  mayBe(text) { return !short(text) || named(text, this.cfg.name) || !!this.more || !!(this.turn && !this.acted && this.pending); }
+  // You two are talking: she spoke a moment ago and nothing plays on the PC.
+  inTalk() { return Date.now() - Math.max(this.spokeAt || 0, this.playedAt || 0) < TALK; }
+  follows(text, m) { return this.inTalk() && !(m && m.pc != null) && (this.question || !BARE.test(text)); }
+  mayBe(text, m) { return !short(text) || named(text, this.cfg.name) || this.follows(text, m) || !!this.more || !!(this.turn && !this.acted && this.pending); }
   // What else tells whether it was meant for her. Claude decides with it.
   signs(text, m) {
     const now = Date.now(), n = this.cfg.name, ago = (t) => (now - t < 90e3 ? `${Math.max(1, Math.round((now - t) / 1000))} s ago` : ''), l = [named(text, n) ? `they said your name` : 'your name was not said'];
     const talk = this.talked && ago(this.talked); l.push(talk ? `you two last exchanged words ${talk}${this.question ? ', your last words were a question' : ''}` : 'you two were not talking');
+    if (short(text) && !named(text, n) && this.inTalk()) l.push('it is short and came right after you spoke, so it is most likely an answer or a follow-up to you');
     const as = this.asides.filter((t) => now - t < 120e3).length, v = this.voices.filter((t) => now - t < 60e3).length;
     if (as) l.push(`${as === 1 ? 'something' : as + ' things'} they said in the last two minutes ${as === 1 ? 'was' : 'were'} not for you`);
     if (v) l.push('another voice was heard in the last minute');
@@ -226,16 +243,21 @@ class Engine {
     this.pending = null; this.thinking = false; this.t0 = 0; this.more = this.kept; this.told = 'The user had not finished: your reply to the last message was not heard. What follows is everything they said, from the start.'; this.ui();
   }
   confirm(text, m) {
-    this.draft = null; this.note('you', text); this.t0 = this.turn || this.later.length ? Date.now() : 0; this.meta = this.about(m); this.ui({ you: text }); this.flush();
+    this.draft = null; this.note('you', text); this.t0 = this.turn || this.later.length ? Date.now() : 0; this.meta = this.about(m); this.ui({ you: text }); this.flush(); if (this.t0) this.slowly(text, m);
   }
-  flush() { const l = this.later; this.later = []; for (const x of l) if (x.note) this.note('her', x.note); else this.begin(x.text); }
+  // late: you have just said something new. What she wanted to say long before that is not spoken any more; Claude knows it.
+  flush(late) {
+    const l = this.later, old = []; this.later = [];
+    for (const x of l) if (x.note) this.note('her', x.note); else if (late && Date.now() - x.at > T.stale) old.push(x.text); else this.begin(x.text);
+    if (old.length) this.told = `${this.told ? this.told + ' ' : ''}The user did not hear this from you, because they were talking: "${old.join(' ').slice(0, 600)}" Say it only if it still matters now.`;
+  }
   resume() { const l = this.more; this.more = null; if (l) { this.t0 = Date.now(); this.say2(l, true); } } // it was only a noise: the question before it still wants its answer
   forgetTurn() { this.undraft(); clearTimeout(this.deaf); this.hearing = false; this.later = []; this.more = null; this.parts = ''; }
   about(m) { return `${m.secs || '?'} s of speech, voice ${m.sim == null ? '?' : m.sim}${m.cut ? ', cut' : ''}, read in ${m.ms == null ? '?' : m.ms} ms${m.wait == null ? '' : `, ended after ${m.wait} ms of silence, sure ${m.over}`}`; }
   hear(text, m = {}) {
     text = String(text || '').trim(); if (!text || NOISE.test(text)) { this.resume(); return this.ui(); }
     const stop = HUSH.test(text) && (this.turn || this.playing || this.queue.length || Date.now() - (this.hushed || 0) < 6000);
-    if (!stop && !this.mayBe(text)) { // a "yes" on the phone
+    if (!stop && !this.mayBe(text, m)) { // a "yes" on the phone
       this.log(`short and without her name: left alone (${this.about(m)})`); this.aside(); this.link.window({ k: 'skip' });
       if (this.question && Date.now() - this.talked < 30e3) this.ui({ her: `Say “${this.cfg.name}, …” if that was for me` });
       this.resume(); return this.ui();
@@ -251,12 +273,26 @@ class Engine {
   ask(text, m) {
     this.t0 = Date.now(); this.acked = false; this.mayRepeat = ASKS.test(text); this.meta = m.typed ? 'typed' : this.about(m); this.sure = !m.typed && m.pc == null && (m.sim == null || m.sim >= 0.42); clearTimeout(this.acking); this.acking = null;
     const now = this.turn && !this.acted && this.pending, more = [this.more, now].filter(Boolean).join('\n'); this.more = null; if (now) this.interrupt(); // still only thinking: answer all of it together
+    else if (this.canLeave(text, m)) { // she only waits for a page: you come first (2027-01-01: you waited up to 50 s for a word)
+      this.log('left what she was waiting for: you spoke'); this.interrupt(); this.jobs.clear();
+      this.told = `${this.told ? this.told + ' ' : ''}You were only looking or waiting, and that was cut short because the user spoke. Deal with what they say first. Then go on with the unfinished work, unless they changed it; also when this was not meant for you: say nothing about it then and just go on.`;
+    }
+    this.slowly(text, m);
     this.say2(`${this.context(m.front)}${m.typed ? '' : this.signs(text, m)}${this.told ? `[${this.told}]\n` : ''}${m.typed ? 'The user typed in your chat window (it is for you)' : 'The user said'}: ${text}`, true); this.told = ''; if (more && this.pending) this.pending = `${more}\n${this.pending}`;
+  }
+  canLeave(text, m) {
+    const l = [...this.jobs.values()]; if (!this.turn || !this.acted || !l.length || !l.every((j) => LOOKS.test(j.name)) || Date.now() - Math.min(...l.map((j) => j.at)) < 1000) return false;
+    return !!m.typed || named(text, this.cfg.name) || (m.pc == null && (m.sim == null || m.sim >= 0.3));
+  }
+  // No word after three seconds, and it was surely for her: you hear that she is at it.
+  slowly(text, m) {
+    clearTimeout(this.slow); if (m.typed || !(named(text, this.cfg.name) || this.inTalk())) return; const at = this.t0;
+    this.slow = setTimeout(() => { if (this.t0 === at && !this.acked && this.draft == null && !this.hearing && !this.held && this.live() && this.mouth && !this.playing && !this.queue.length) { this.acked = true; this.utter(this.pick(MOMENT)); } }, T.slow);
   }
   // Her hands are busy and you add something: a word that it was heard.
   muse(secs) {
     clearTimeout(this.musing); if (!this.acted || Date.now() - (this.spokeAt || 0) > 40e3 || secs < 1) return;
-    this.musing = setTimeout(() => { if (this.t0 && this.turn && !this.hearing && !this.playing && !this.queue.length) this.utter(this.pick(NOTED)); }, 700);
+    this.musing = setTimeout(() => { if (this.t0 && this.turn && !this.hearing && !this.playing && !this.queue.length) { this.acked = true; this.utter(this.pick(NOTED)); } }, 700);
   }
   pick(l) { let i; do i = Math.floor(Math.random() * l.length); while (l.length > 1 && l[i] === this.picked); return (this.picked = l[i]); }
   note(who, text) { if (who === 'her') { this.talked = Date.now(); this.question = /\?\W*$/.test(text); this.asides = []; } const r = { at: Date.now(), who, text }; this.recent.push(r); if (this.recent.length > 60) this.recent.shift(); this.link.hub({ t: 'note', row: r }); }
@@ -284,7 +320,7 @@ FIRST decide whether it was meant for you. The user may be on the phone, talking
 - When things they said just before were not for you and another voice was heard, they are probably in a conversation: then only your name or an unmistakable order to a PC counts.
 If it is not for you, reply with exactly - and nothing else, and use no tool. When you are not sure, it is also -: never ask whether they meant you, and never ask back about something odd that nobody would ask of you. They will say your name. The recognition makes mistakes: go by what was most likely meant. The user may correct you ("I meant you").
 WORDS THAT MAKE NO SENSE. In long speech a piece is often misheard and comes out as nonsense. NEVER ask about it and never mention it aloud: they cannot know what you heard, and having to explain it again annoys them. Take the likely meaning from the rest and do everything that is clear. In a message to a chat you may add the unclear piece at the end as "[unclear in the speech recognition: ...]", so nothing is lost. Ask only when without the answer nothing useful can be done at all, and then before you act. Once you have done the work or handed it to a chat you ask nothing more: the chat asks by itself when it needs something. When they tell you not to ask, say "Okay." and nothing else.
-Short answers like "yes" reach you only with your name in them. So when you need a yes or no, ask for it that way: "Should I send it? Say '${n}, yes'."
+Short answers and follow-ups ("yes", "which one?", "the second") reach you without your name for a moment after you spoke; answer them like any other sentence to you. A bare "okay" or "thanks" needs no answer: reply -. Later a short word reaches you only with your name. So when you need a yes or no, ask for it that way: "Should I send it? Say '${n}, yes'."
 
 DO WHAT WAS ASKED, now, with your tools. Never say you did something you did not do, and never answer an order with only words when a tool can carry it out. Several things in one sentence are all done.
 
@@ -300,6 +336,8 @@ HOW YOU SPEAK. Your words are spoken aloud by an expressive voice that follows y
 Stop when the answer is said: no offers, no "anything else?", no question unless you cannot go on without the answer. No markdown, lists, ids, paths, links or emojis. Never describe your steps. When you use tools, do not announce it: a short "On it" is spoken for you. Work silently, then say the outcome. Say plainly when something failed.
 
 SHOWING. You have your own chat window on the screen. When the user asks to see, show, write down or list something, or the answer is too long or detailed to take in by ear (a list, steps, code, a link, figures, a draft), put it there with mcp__hub__show and say only a few words. Markdown, paths and links are fine inside it. Never open Notepad, a text file or another app just to show something; open one only when the user asks for that app.
+
+NEVER WAIT LONG IN ONE CALL: 8 seconds at most for a wait, a sleep or a script in a page. You cannot hear the user meanwhile. Look again in short steps instead.
 
 SPEED matters most. Use the fewest tool calls that do the job and answer from what you know when you can.
 
@@ -382,6 +420,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     if (this.passed && !cut) this.toldAt = Date.now();
     if (!cut) { this.tries = 0; this.pending = null; this.t0 = 0; }
     if (!this.pending) this.thinking = false;
+    this.jobs.clear(); if (this.news.length) setTimeout(() => this.tellNews(), 800).unref();
     if (this.tokens > KEEP_TOKENS) { clearTimeout(this.rotate); this.rotate = setTimeout(() => { if (this.cfg.on && !this.turn) this.fresh(); }, 20e3); }
     this.ui();
   }
@@ -406,7 +445,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   speak(text, small) {
     if (!this.live() || !this.mouth) return;
     if (!small && !this.bad && text !== AGAIN && !/\?["')\]]*$/.test(text) && this.saidIt(text)) { this.dropped = true; return this.log('said a moment ago: not said again'); }
-    if (this.hearing || this.held) { if (!small) { this.words++; this.later.push({ text, draft: this.draft != null }); } return; } // never while you talk
+    if (this.hearing || this.held) { if (!small) { this.words++; this.later.push({ at: Date.now(), text, draft: this.draft != null }); } return; } // never while you talk
     if (!small && !this.words++ && !this.t0) this.log(this.acted ? 'outcome spoken' : 'news spoken');
     this.begin(text, small);
   }
@@ -437,7 +476,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   }
   // The window has nothing left to play. Did it reach the loudspeaker? The ear hears what the PC plays and knows.
   played() {
-    const v = this.voiceOut; this.voiceOut = null; this.playing = false; this.ui();
+    const v = this.voiceOut; this.voiceOut = null; this.playing = false; this.playedAt = Date.now(); if (this.ear) this.ear.send({ talk: TALK / 1000 }); this.ui();
     if (v && v.secs >= 1.5 && this.ear) { this.checkOut = v; this.ear.send({ sound: (Date.now() - v.at) / 1000 }); }
   }
   sound(m) {
