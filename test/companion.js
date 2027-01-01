@@ -117,19 +117,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     said('Tell me about the project from last week'); init(); tool('mcp__hub__hub_read'); ctl.length = 0; said('Stop.'); assert.deepStrictEqual(ctl, ['interrupt']); cut(); texts(); }
 
   // ---- a request went to a chat: she asks nothing more about it, only a yes she really needs
-  { const pass = (text, res, ask) => { e.pending = null; e.turn = false; e.queue = []; e.playing = false; e.t0 = 0; said('Tell the trailer chat to draft a reply and just tell him that the ice can get in'); init(); ev({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'mcp__hub__' + text, id: 't1' } }); clearTimeout(e.acking); e.acking = null; e.reply({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: res }] } }); block(ask); done(); return texts(); };
+  { const pass = (text, res, ask, later) => { if (!later) e.toldAt = 0; e.pending = null; e.turn = false; e.queue = []; e.playing = false; e.t0 = 0; said('Tell the trailer chat to draft a reply and just tell him that the ice can get in'); init(); ev({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'mcp__hub__' + text, id: 't1' } }); clearTimeout(e.acking); e.acking = null; e.reply({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: res }] } }); block(ask); done(); return texts(); };
     const OK = '{"ok":true,"chat":"Trailer"}';
     assert.deepStrictEqual(pass('hub_send', OK, 'Okay, the trailer chat has it. What did you mean with the ice? I missed that.'), ['Okay, the trailer chat has it.']); assert.ok(!/ice/.test(e.recent[e.recent.length - 1].text) && !e.question);
     assert.deepStrictEqual(pass('hub_send', OK, 'What was that last bit?'), ['Okay.']);
     assert.strictEqual(pass('hub_send', OK, "It has it. Should I delete the folder too? Say 'Iris, yes'.").length, 3, 'a yes she needs is asked');
     assert.strictEqual(pass('hub_send', '{"error":"no single chat matches that"}', 'Which chat do you mean?').length, 1); assert.strictEqual(pass('hub_read', OK, 'Which one do you mean?').length, 1);
-    assert.ok(/NEVER ask about it/.test(e.prompt())); }
+    assert.ok(/NEVER ask about it/.test(e.prompt()));
+    // more feedback for a chat she has just confirmed: sent, not talked about again; a failure is still said
+    pass('hub_send', OK, 'The trailer chat has it.'); assert.deepStrictEqual(pass('hub_send', OK, 'Sent that too.', true), []); assert.deepStrictEqual(pass('hub_send', OK, 'Okay.', true), []);
+    assert.strictEqual(pass('hub_send', '{"error":"no single chat matches that"}', 'That did not go through.', true).length, 1); }
 
-  // ---- does her voice reach the loudspeaker? Silence: opened again and said once more, then she writes it; low volume is written
+  // ---- does her voice reach the loudspeaker? Silence: opened again without saying it twice, then she writes it; low volume is written
   { cfg({ on: false }); Object.assign(e, { queue: [], playing: false, hearing: false, turn: false, mute: 0, lowSaid: 0 }); cfg(); const says = (o) => { e.speak('The render is done now.'); const id = mouth.filter((m) => m.text).pop().id; mouth.length = 0; ear.length = 0; win.length = 0; e.voiced({ id, pcm: 'A'.repeat(160000), rate: 24000 }); e.voiced({ id, end: 1 }); e.played(); assert.ok(ear.some((m) => m.sound >= 0), 'asks the ear'); e.turn = false; e.heard(Object.assign({ ev: 'sound', name: 'Speakers', vol: 0.5, mute: false, sure: true }, o)); return texts(); };
     assert.deepStrictEqual(says({ level: 0.3 }), []); assert.ok(!win.some((m) => m.k === 'renew'));
     assert.deepStrictEqual(says({ level: 0, sure: false }), []); assert.ok(win.some((m) => m.k === 'renew'), 'not sure: only opened again');
-    assert.deepStrictEqual(says({ level: 0 }), ['The render is done now.'], 'said once more'); e.queue = []; assert.deepStrictEqual(says({ level: 0 }), [], 'only once'); assert.ok(win.some((m) => /No sound comes out/.test(m.her || '')));
+    assert.deepStrictEqual(says({ level: 0 }), [], 'never said twice'); assert.deepStrictEqual(says({ level: 0 }), []); assert.ok(win.some((m) => /No sound comes out/.test(m.her || '')));
     says({ level: 0.3, vol: 0.06 }); assert.ok(win.some((m) => /at 6%/.test(m.her || ''))); says({ level: 0.3, vol: 0.06 }); assert.ok(!win.some((m) => /at 6%/.test(m.her || '')), 'not every time'); assert.deepStrictEqual(says({ level: null }), []); }
 
   // ---- a helper that hangs or dies comes back

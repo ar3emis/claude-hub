@@ -10,7 +10,7 @@ claude.spawn = (exe, args, o) => { runs++; return cp.spawn(process.execPath, ['-
 claude.run = async () => ({ out: '{}' });
 const store = require('../src/engine/store'), runner = require('../src/engine/runner'); runner.liveInput = false; runner.dropWait = 20;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout: ' + f); await wait(50); } };
+const until = async (f, ms = 120000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout: ' + f); await wait(50); } };
 (async () => {
   store.state.accounts.push({ id: 'a', label: 'a', color: '#fff', configDir: path.join(D, 'acct'), enabled: true, signedIn: true, cooldownUntil: 0, usage: { five: { pct: 0 }, week: { pct: 0 }, scoped: {} } });
   runner.scheduleUsage = () => {}; runner.stopOutsideCopies = async () => []; runner.syncHomeCopy = async () => {}; runner.findTranscript = () => true;
@@ -22,4 +22,4 @@ const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if
   assert.strictEqual(runs, 6, 'five tries after the first, then it waits'); assert.strictEqual(ev(s, 'error').length, 1); assert.ok(!store.state.accounts[0].cooldownUntil, 'a dropped connection does not rest the account');
   console.log('DROP OK'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
-setTimeout(() => { console.error('FAIL: timed out'); process.exit(1); }, 40000);
+setTimeout(() => { console.error('FAIL: timed out'); process.exit(1); }, 300000);

@@ -12,6 +12,7 @@ const EventEmitter = require('events');
 const fs = require('fs'), os = require('os'), path = require('path');
 
 const VOICES = [['delia', 'Delia (warm, lively)'], ['hadley', 'Hadley (calm, clear)'], ['zoey', 'Zoey (bright)'], ['everly', 'Everly (soft)'], ['maeve', 'Maeve (British)'], ['lottie', 'Lottie (British, very expressive)']];
+const FOLLOW = 90e3; // so long after "sent to the chat" a further send is not spoken about
 const NOISE = /^\W*((um+|uh+|h?mm+|mhm|ah+|oh|er+|huh)\W*)*$/i;
 const HUSH = /^\W*(stop|stop (it|talking|speaking)|be quiet|quiet|shush|shh+|enough|okay stop|ok stop|never ?mind|cancel( that)?)\W*$/i;
 const ACKS = ['On it.', 'Sure!', 'Okay, one sec.', 'Got it.', 'Yep, doing it now.', 'Alright, let me do that.'], STILL = ['Still on it, hang on.', 'Almost, this one takes a moment.'], FAILED = "Hmm, sorry, that didn't work.", AGAIN = 'Sorry, I got stuck there. Say it again?';
@@ -88,7 +89,7 @@ class Engine {
     this.reset();
   }
   log(l) { this.link.hub({ t: 'log', line: l, at: new Date().toISOString() }); }
-  reset() { this.turn = false; this.acted = false; this.block = null; this.pending = null; this.tokens = 0; this.thinking = false; this.words = 0; this.bad = ''; }
+  reset() { this.turn = false; this.acted = false; this.followUp = false; this.block = null; this.pending = null; this.tokens = 0; this.thinking = false; this.words = 0; this.bad = ''; }
   live() { return this.cfg.on && !this.cfg.muted; }
 
   // ---------- what the Hub tells ----------
@@ -322,7 +323,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     this.log(`Claude started: ${b.model} on ${b.label}`);
     p.stdin.on('error', () => {}); p.on('error', (e) => { err = e.message; if (!p.pid) p.emit('close', -1); }); p.stderr.on('data', (d) => { err = (err + d).slice(-800); });
     p.stdout.on('data', (d) => { buf += d.toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); let m; try { m = JSON.parse(l); } catch { continue; } if (this.p === p) this.reply(m); } });
-    p.on('close', (code) => { if (this.p !== p) return; this.log(`Claude ended (${code}) ${err.trim().slice(-200)}`); const lost = this.pending; this.p = null; this.reset(); this.ui(); if (!this.cfg.on) return; this.crash = (this.crash || 0) + 1; if (this.crash > 1) this.avoid.set(b.id, Date.now() + 5 * 60e3); setTimeout(() => { if (this.cfg.on && !this.p) { if (lost && this.crash < 4) this.say2(lost, true); else this.brain(); } }, Math.min(60e3, 250 * 2 ** this.crash)); });
+    p.on('close', (code) => { if (this.p !== p) return; this.log(`Claude ended (${code}) ${err.trim().slice(-200)}`); const lost = this.acted ? null : this.pending; this.p = null; this.reset(); this.ui(); if (!this.cfg.on) return; this.crash = (this.crash || 0) + 1; if (this.crash > 1) this.avoid.set(b.id, Date.now() + 5 * 60e3); setTimeout(() => { if (this.cfg.on && !this.p) { if (lost && this.crash < 4) this.say2(lost, true); else this.brain(); } }, Math.min(60e3, 250 * 2 ** this.crash)); });
     // The list of chats goes in before anybody speaks: the first order is answered as quickly as the later ones.
     if (!asking) this.say2(this.context('') + '[event] You have just started. Nothing was said yet: reply -');
     this.ui(); return p;
@@ -358,17 +359,18 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
       for (const c of [].concat((m.message && m.message.content) || [])) if (c && c.type === 'tool_result') { const job = this.jobs.get(c.tool_use_id) || this.job; this.jobs.delete(c.tool_use_id); const t = [].concat(c.content || []).map((x) => (typeof x === 'string' ? x : x.text || '')).join(' ').replace(/\s+/g, ' '); this.bad = c.is_error ? 'x' : ''; if (!c.is_error && /hub_(send|new)$/.test(job.name) && !/"?error"?\s*:/.test(t.slice(0, 200))) this.passed = true; this.log(`tool ${job.name}: ${Date.now() - job.at} ms${c.is_error ? ', failed: ' + t.slice(0, 160) : ''}`); }
       return;
     }
-    if (m.type === 'system' && m.subtype === 'init') { const tools = (m.mcp_servers || []).map((x) => `${x.name} ${x.status}`).join(', '); if (tools && tools !== this.tools) this.log('tools: ' + (this.tools = tools)); this.turn = true; this.acted = false; this.words = 0; this.bad = ''; this.passed = false; this.job = null; return; }
+    if (m.type === 'system' && m.subtype === 'init') { const tools = (m.mcp_servers || []).map((x) => `${x.name} ${x.status}`).join(', '); if (tools && tools !== this.tools) this.log('tools: ' + (this.tools = tools)); this.turn = true; this.acted = false; this.words = 0; this.bad = ''; this.passed = false; this.followUp = false; this.job = null; return; }
     if (m.type !== 'result') return;
     clearTimeout(this.still); const u = m.usage || {}, cut = m.subtype === 'error_during_execution', bad = m.is_error && !cut;
     if (u.input_tokens != null && !cut) this.tokens = Math.max(this.tokens, (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) / Math.max(1, m.num_turns || 1) + (u.cache_creation_input_tokens || 0));
-    if (bad) { // out of quota, signed out: the next account takes over and hears the same words again
-      this.log('Claude error: ' + String(m.result || m.subtype).slice(0, 200)); const lost = this.pending; this.avoid.set(this.p.acc, Date.now() + 30 * 60e3); this.endBrain();
+    if (bad) { // out of quota, signed out: the next account takes over and hears the same words again, unless work was already done
+      this.log('Claude error: ' + String(m.result || m.subtype).slice(0, 200)); const lost = this.acted ? null : this.pending; this.avoid.set(this.p.acc, Date.now() + 30 * 60e3); this.endBrain();
       this.tries = (this.tries || 0) + 1; if (this.tries <= this.brains.length) return void (lost ? this.say2(lost, true) : this.brain());
       this.tries = 0; this.error = 'Claude did not answer: ' + String(m.result || m.subtype).slice(0, 160); this.ui(); setTimeout(() => { this.error = ''; this.avoid.clear(); this.brain(); this.ui(); }, 30e3).unref(); return;
     }
-    if (this.acted && !cut && !this.words) this.speak(this.bad ? FAILED : 'Done.'); // she worked and forgot to say how it went
+    if (this.acted && !cut && !this.words && !(this.followUp && this.passed)) this.speak(this.bad ? FAILED : 'Done.'); // she worked and forgot to say how it went
     this.turn = false; this.acted = false; // what was written meanwhile starts a turn of its own: its "init" sets this again
+    if (this.passed && !cut) this.toldAt = Date.now();
     if (!cut) { this.tries = 0; this.pending = null; this.t0 = 0; }
     if (!this.pending) this.thinking = false;
     if (this.tokens > KEEP_TOKENS) { clearTimeout(this.rotate); this.rotate = setTimeout(() => { if (this.cfg.on && !this.turn) this.fresh(); }, 20e3); }
@@ -376,15 +378,17 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   }
   tool(c) {
     if (this.draft != null) { this.redo = c.name; this.interrupt(); return; } // nothing is done before you have finished: said again then
-    const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() }; if (c.id) this.jobs.set(c.id, this.job); if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
+    const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() };
+    // You go on with feedback in pieces: the next piece for a chat goes in without another "on it" and "sent".
+    if (/hub_send$/.test(c.name) && Date.now() - (this.toldAt || 0) < FOLLOW) this.followUp = true; if (c.id) this.jobs.set(c.id, this.job); if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
     this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words) this.speak(this.pick(STILL), true); }, T.still); this.ui({ doing: name });
   }
   // After a request went to a chat she has nothing to ask: a question then is held back, and what follows it. Only one that
   // wants a yes with her name (before deleting, sending ...) is still asked.
-  tellOr(b, x) { if (b.kept) b.kept.push(x); else if (this.passed && /\?["')\]]*$/.test(x)) b.kept = [x]; else this.speak(x); }
+  tellOr(b, x) { if (this.followUp && !this.bad && !/\?["')\]]*$/.test(x)) return; if (b.kept) b.kept.push(x); else if (this.passed && /\?["')\]]*$/.test(x)) b.kept = [x]; else this.speak(x); }
   // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.
   ack(tool) {
-    if (!this.t0 || this.acking || this.acked || /__(sleep|show)$/.test(tool)) return;
+    if (!this.t0 || this.acking || this.acked || this.followUp || /__(sleep|show)$/.test(tool)) return;
     this.acking = setTimeout(() => { this.acking = null; if (this.t0 && this.turn) this.speak(this.pick(ACKS), true); }, 60);
   }
 
@@ -423,10 +427,10 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   sound(m) {
     const v = this.checkOut; this.checkOut = null; if (!v || m.level == null) return;
     if (m.level < 0.0005) {
+      // Opened again for what comes next. Nothing is said a second time: this check can be wrong, and then you hear her twice.
       this.link.window({ k: 'renew' }); if (!m.sure) return; const again = Date.now() - (this.mute || 0) < 120e3; this.mute = Date.now();
-      this.log(`no sound came out of the loudspeaker (${m.name || '?'}): ${again ? 'still not after opening it again' : 'opened again and said once more'}`);
+      this.log(`no sound came out of the loudspeaker (${m.name || '?'}): ${again ? 'still not after opening it again' : 'opened again'}`);
       if (again) this.ui({ her: 'No sound comes out of my loudspeaker. Please check the sound output in Windows.' });
-      else if (this.live() && !this.held && !this.hearing && !this.turn && !this.playing && !this.queue.length) for (const t of v.texts) this.utter(t);
       return;
     }
     if (m.vol != null && (m.mute || m.vol <= 0.1) && Date.now() - (this.lowSaid || 0) > 10 * 60e3) { this.lowSaid = Date.now(); this.log(`Windows volume ${m.mute ? 'is off' : Math.round(m.vol * 100) + '%'} on ${m.name}`); this.ui({ her: `${m.name}: Windows volume is ${m.mute ? 'muted' : 'at ' + Math.round(m.vol * 100) + '%'}, you may not hear me` }); }

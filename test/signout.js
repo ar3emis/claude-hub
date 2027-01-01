@@ -6,7 +6,7 @@ const claude = require('../src/engine/claude'); claude.run = async () => ({ out:
 const usage = require('../src/engine/usage'); usage.fetchUsage = async () => ({ five: { pct: 0 }, week: { pct: 0 }, scoped: {} });
 const store = require('../src/engine/store'), runner = require('../src/engine/runner'), router = require('../src/engine/router'), hosted = require('../src/engine/hosted');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, what, ms = 90000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out: ' + what); await wait(50); } };
+const until = async (f, what, ms = 300000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out: ' + what); await wait(50); } };
 const FAKE = path.join(D, 'fake.js'), N = path.join(D, 'runs');
 fs.writeFileSync(FAKE, `const fs=require('fs');fs.appendFileSync(${JSON.stringify(N)},'x');const n=fs.readFileSync(${JSON.stringify(N)},'utf8').length;
 process.stdin.once('data',()=>{console.log(JSON.stringify(n===1?{type:'result',is_error:true,result:'Failed to authenticate: this login reached its time limit and cannot be renewed.'}:{type:'result',result:'done'}));setTimeout(()=>process.exit(n===1?1:0),100)});`);

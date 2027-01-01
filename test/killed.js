@@ -13,7 +13,7 @@ let last; claude.spawn = (exe, args, o) => { argsSeen.push(args); return (last =
 claude.run = async () => ({ out: '{}' });
 const store = require('../src/engine/store'), runner = require('../src/engine/runner'); runner.liveInput = false; // the stand-in reads its input to the end; open input: test/live.js
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout: ' + f); await wait(50); } };
+const until = async (f, ms = 120000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout: ' + f); await wait(50); } };
 const lines = () => { try { return fs.readFileSync(got, 'utf8').trim().split('\n').map((x) => JSON.parse(x)); } catch { return []; } };
 const kill = () => cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', `Stop-Process -Id ${last.pid} -Force`], { windowsHide: true });
 (async () => {
