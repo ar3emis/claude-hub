@@ -15,6 +15,12 @@ const projOf = (s) => (s && S.projects.find((p) => p.id === s.projectId)) || nul
 
 // ---------- look: density, docking, sidebar ----------
 if (!REMOTE) B.classList.add('wco');
+// Full screen has no buttons of Windows: the top bar shows its own, and the menu button works in every state.
+if (!REMOTE && hub.winDo) {
+  const set = (s) => { if (!s || s.error) return; B.classList.toggle('wco', !s.full); $('winBtns').hidden = !s.full; };
+  $('btnApp').onclick = () => hub.winDo('menu'); $('btnWinMin').onclick = () => hub.winDo('min'); $('btnWinBack').onclick = () => hub.winDo('window').then(set);
+  hub.onWin(set); hub.winDo('state').then(set);
+} else if ($('btnApp')) $('btnApp').hidden = true;
 function applyLook() {
   applyTheme(themeId());
   B.classList.toggle('dense', lsGet('density', 'compact') !== 'comfortable');

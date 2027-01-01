@@ -68,7 +68,7 @@ function gpus() {
     res(gpuWas);
   }));
 }
-function freeGb(dir) { for (let d = dir; ; d = path.dirname(d)) { try { const s = fs.statfsSync(d); return Math.round(s.bavail * s.bsize / 1024 ** 3); } catch { if (path.dirname(d) === d) return null; } } }
+function freeGb(dir) { if (process.env.CLAUDEHUB_FAKE_DISK_GB) return +process.env.CLAUDEHUB_FAKE_DISK_GB; for (let d = dir; ; d = path.dirname(d)) { try { const s = fs.statfsSync(d); return Math.round(s.bavail * s.bsize / 1024 ** 3); } catch { if (path.dirname(d) === d) return null; } } }
 async function info() {
   const t = tools();
   return {

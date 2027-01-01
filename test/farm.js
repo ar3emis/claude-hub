@@ -1,7 +1,7 @@
 'use strict';
 // Offline: a job sent to "another computer" (a server on this one) runs there and its files come back.
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), assert = require('assert');
-const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-farm-')); process.env.CLAUDEHUB_DATA = D; process.env.CLAUDEHUB_FARM_NO_QUEUE = '1';
+const D = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-farm-')); process.env.CLAUDEHUB_DATA = D; process.env.CLAUDEHUB_FARM_NO_QUEUE = '1'; process.env.CLAUDEHUB_FAKE_DISK_GB = '500'; // not this computer's real free space
 const store = require('../src/engine/store'), farm = require('../src/engine/farm'), cli = require('../src/mcp/farm');
 (async () => {
   const key = 'ab'.repeat(32), sent = [];

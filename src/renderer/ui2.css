@@ -5,6 +5,7 @@
 #side{grid-column:1;grid-row:1/3;position:relative;width:var(--sideW,272px);min-width:0}
 #topbar{grid-column:2/4;grid-row:1;height:var(--tb);padding:0 10px 0 18px;gap:7px;-webkit-app-region:drag;min-width:0}
 body.wco #topbar{padding-right:148px}
+#winBtns{display:flex;align-items:center;gap:7px;flex:none}#winBtns[hidden]{display:none}
 #main{grid-column:2;grid-row:2;min-height:0;min-width:0}
 body.side-off #side{display:none}
 body.side-off #topbar{padding-left:10px}

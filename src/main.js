@@ -141,6 +141,15 @@ const HANDLERS = {};
 const H = (name, fn) => (HANDLERS[name] = fn, ipcMain.handle(name, async (_e, ...a) => { try { return await fn(...a); } catch (e) { return { error: String(e.message || e) }; } }));
 
 H('state', () => snapshot());
+// Minimise, window or full screen, and the app menu: from the page's own buttons (winctl.js).
+const winctl = require('./engine/winctl');
+H('win:do', (what) => {
+  if (what === 'menu' && win && !win.isDestroyed()) {
+    const zoom = (d) => { const z = applyZoom(d === 0 ? 1 : (store.state.settings.zoom || 1) + d); store.state.settings.zoom = z; store.save(); pushState(); };
+    Menu.buildFromTemplate(winctl.menu(win, { zoom, reload: () => win.webContents.reload(), quit: () => app.quit() })).popup({ window: win });
+  }
+  return winctl.act(win, what);
+});
 H('events', (sid) => store.readEvents(sid));
 H('route:preview', (prompt, sid, accountMode, modelMode) => runner.previewRoute(prompt, sid, accountMode, modelMode));
 
@@ -666,7 +675,9 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, d) => bootLog(`renderer gone: reason=${d.reason} exitCode=${d.exitCode}`));
   win.webContents.on('did-finish-load', () => applyZoom(store.state.settings.zoom || 1));
   // Ctrl + / Ctrl - / Ctrl 0: zoom the whole interface, remembered across restarts.
+  for (const ev of ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize']) win.on(ev, () => send('win:state', winctl.state(win)));
   win.webContents.on('before-input-event', (e, k) => {
+    if (winctl.key(win, k)) { e.preventDefault(); return; }
     if (k.type !== 'keyDown' || !k.control || k.alt) return;
     const d = k.key === '=' || k.key === '+' ? 0.05 : k.key === '-' || k.key === '_' ? -0.05 : k.key === '0' ? 0 : null;
     if (d == null) return;
@@ -708,6 +719,14 @@ async function selfTest() {
     await sleep(2000);
     log('accounts rendered: ' + await js("document.querySelectorAll('.acct').length"));
     await shot('home');
+    if (process.env.CLAUDEHUB_SELFTEST_WIN) { // the page's own window buttons, shown when Windows draws none
+      const look = () => js("JSON.stringify({ menu: !!$('btnApp') && !$('btnApp').hidden && !!$('btnApp').querySelector('svg'), own: !$('winBtns').hidden, wco: document.body.classList.contains('wco') })");
+      log('window: ' + await look());
+      send('win:state', { full: true, max: false }); await sleep(300); log('full screen: ' + await look()); await shot('win-full');
+      send('win:state', { full: false, max: false }); await sleep(300); log('back: ' + await look());
+      log('state call: ' + JSON.stringify(await js("hub.winDo('state')")));
+      log('DONE'); app.quit(); return;
+    }
     const reviewTest = async () => {
       await js("$('acctToggle').click()"); await sleep(500);
       log('acct panel: hidden=' + await js("$('acctPanel').hidden") + ' rect=' + await js("JSON.stringify($('acctPanel').getBoundingClientRect())") + ' cards=' + await js("document.querySelectorAll('#accts .acct').length"));
@@ -1791,7 +1810,7 @@ app.whenReady().then(async () => {
   protocol.handle('hubmedia', (req) => serveMedia(req).catch((e) => new Response(String(e.message || e), { status: 500 })));
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_REMOTE || process.env.CLAUDEHUB_SELFTEST_SERVE) remote.init({
     map: require('./api-map'), handlers: HANDLERS,
-    hostOnly: new Set(['companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'remote:copy', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'machines:do', 'project:open']),
+    hostOnly: new Set(['win:do', 'companion:info', 'companion:set', 'companion:test', 'companion:forget', 'chat:export', 'ui:attention', 'ui:theme', 'files:reveal', 'image:folder', 'session:menu', 'account:login', 'account:logout', 'open:path', 'media:open', 'media:reveal', 'doc:open', 'doc:reveal', 'link:open', 'remote:set', 'remote:newkey', 'remote:copy', 'machines:open', 'machines:add', 'machines:remove', 'machines:chats', 'machines:frame', 'machines:do', 'project:open']),
     pair: pairFrom,
     farm: farmWorker(),
     senders: { 'voice:chunk': (ab) => voice.push(Buffer.from(ab)) },
