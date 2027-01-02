@@ -1994,6 +1994,7 @@ const fmtWhen = (t) => { const d = new Date(t); const s = (Date.now() - t) / 100
 // Opens at once with the last scan; a fresh scan runs behind it and swaps in when done.
 async function reviewLoad(force) {
   if (!RV.data && !force) { const l = await hub.reviewLast().catch(() => null); if (l && l.days === RV.days && !RV.data) { RV.data = l; renderReview(); updateReviewCount(); } }
+  else if (RV.data) { renderReview(); updateReviewCount(); } // what is known shows at once; the fresh scan follows
   if (RV.loading) return; RV.loading = true;
   if (!RV.data) $('rvStats').textContent = 'Scanning your sessions…';
   else $('rvStats').textContent = $('rvStats').textContent.replace(/ · updating…$/, '') + ' · updating…';
@@ -2327,7 +2328,11 @@ document.addEventListener('keydown', async (e) => {
   else if (e.key.toLowerCase() === 'c') { e.preventDefault(); $('lbAsk').focus(); }
   else if (e.key === ' ') { const v = $('lbStage').querySelector('video'); if (v) { e.preventDefault(); v.paused ? v.play() : v.pause(); } }
 }, true);
-setTimeout(() => hub.reviewScan({ days: RV.days }).then((d) => { if (!RV.data) { RV.data = d; updateReviewCount(); } }), 4000); // badge with what's waiting
+// The last scan is at hand as soon as the window is up, and is brought up to date behind your back, so Review opens at once.
+const reviewAhead = () => { if (!RV.loading) hub.reviewScan({ days: RV.days }).then((d) => { if (!RV.loading && d.days === RV.days) { RV.data = d; updateReviewCount(); } }).catch(() => {}); };
+setTimeout(() => hub.reviewLast().then((l) => { if (l && !RV.data && l.days === RV.days) { RV.data = l; updateReviewCount(); } }), 300);
+setTimeout(reviewAhead, 4000);
+setInterval(() => { if (view !== 'review') reviewAhead(); }, 3 * 60e3);
 
 // ---------- Unreal slot pane: every chat that holds or waits for Unreal, drag to reorder, pause / resume ----------
 const SL = { open: localStorage.getItem('slotOpen') === '1', data: null, busy: {}, timer: null, dragging: null };

@@ -21,7 +21,8 @@ const CACHE_FILE = path.join(store.DIR, 'review-cache.json');
 let cache = null;
 function loadCache() { if (!cache) { try { cache = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch { cache = {}; } } return cache; }
 let saveT = null;
-function saveCache() { clearTimeout(saveT); saveT = setTimeout(() => { try { fs.writeFileSync(CACHE_FILE, JSON.stringify(cache)); } catch {} }, 1000); }
+// About 20 MB: written at most twice a minute and without holding up the window.
+function saveCache() { if (!saveT) saveT = setTimeout(() => { saveT = null; fsp.writeFile(CACHE_FILE, JSON.stringify(cache)).catch(() => {}); }, 30e3); saveT.unref && saveT.unref(); }
 
 const kindOf = (p) => { const e = path.extname(p).toLowerCase(); return VID.has(e) ? 'video' : IMG.has(e) ? 'image' : null; };
 const isMedia = (p) => !!kindOf(p);
@@ -147,7 +148,12 @@ const DRAFT_NAME = /(^|[_\-. ])(draft|preview|proxy|test|check|frame|still|conta
 const vkey = (n) => n.toLowerCase().replace(/\.[^.]+$/, '').replace(PREVIEW, '$1').replace(/[_\-. ]?(\d{3,4}p|[248]k|v?\d+)(?=[_\-. ]|$)/g, '').replace(/[_\-. ]+$/, '');
 const better = (a, b) => (a.turn !== b.turn ? a.turn > b.turn : PREVIEW.test(a.name) !== PREVIEW.test(b.name) ? !PREVIEW.test(a.name) : a.mtime > b.mtime);
 
-async function scan({ days = 14 } = {}) {
+const SCANS = new Map(); // one scan at a time for each period: a second asker gets the same answer
+function scan({ days = 14 } = {}) {
+  if (!SCANS.has(days)) SCANS.set(days, scanNow(days).finally(() => SCANS.delete(days)));
+  return SCANS.get(days);
+}
+async function scanNow(days) {
   const cutoff = Date.now() - days * 86400e3;
   const bySession = new Map(store.state.sessions.filter((s) => s.cliSessionId).map((s) => [s.cliSessionId, s]));
   const reviewed = store.state.settings.reviewed || {};

@@ -64,7 +64,8 @@ function start(runner) {
     if (runner.procs.has(s.id)) return true;
     if (asParent) return false; // an idle caller's own queue or render says nothing about its finished tasks
     const T = require('./tasks'), e = T.slotEntries(T.hubOwners(s), T.hubSids(s));
-    return !!(e.h || e.members.length || e.queue.length) || require('./jobs').busy(s.id) || require('./proctrack').live('hub:' + s.id).some((p) => !/^(conhost|openconsole)\.exe$/i.test(p.name));
+    return !!((e.h && !e.h.external) || e.members.length || e.queue.length) // an editor you opened yourself is nobody's work
+      || require('./jobs').busy(s.id) || require('./proctrack').live('hub:' + s.id).some((p) => !/^(conhost|openconsole)\.exe$/i.test(p.name));
   };
   const run = () => { try { sweep({ busy, drop: (id) => runner.deleteSession(id) }); } catch (e) { console.error('finished chats:', e.message); } };
   setTimeout(run, 2 * MIN).unref();

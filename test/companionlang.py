@@ -16,6 +16,11 @@ assert l.write(brief) == "hindi", "too short to tell: the last language"
 assert l.write(long) == "english"
 assert l.write(long) == "bangla"
 assert l.write(long) == "english"
+# English taken for Bengali or Hindi by the small model stays English, and the next short word does too
+m = companion_lang.Languages(lambda x: "bn", {"bn": lambda x: "bangla"}, lambda x: "Can you show me what the chat did")
+assert m.write(long) == "Can you show me what the chat did" and m.last == "en" and m.write(brief).startswith("Can you")
+assert companion_lang.english_like("show me") and companion_lang.english_like("Fix the Iris bug please.")
+assert not companion_lang.english_like("Ami tomake bhalo basi") and not companion_lang.english_like("mujhe yeh batao kya hua") and not companion_lang.english_like("")
 assert companion_lang.load("", "plain") == "plain", "without models she listens as before"
 
 # Hindi text goes to the second process, English stays; a stand-in plays that process.

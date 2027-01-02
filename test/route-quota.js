@@ -94,4 +94,5 @@ try {
   providers.pick = origPick;
   local.workerReady = origLocal;
 }
+assert.ok(router.classify('continue', { turns: 3, lastTier: 'local' }).tier, 'a chat the local model answered last can be written to');
 console.log('ROUTE OK');

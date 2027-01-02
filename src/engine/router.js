@@ -62,7 +62,7 @@ function classify(prompt, ctx = {}) {
   score = clamp(Math.round(score), 0, 100);
   let tier = score < 24 ? 'haiku' : score < 54 ? 'sonnet' : score < 80 ? 'opus' : 'fable';
   // Mid-task follow-ups ("ok do it") inherit weight from the work already in flight.
-  if (ctx.turns > 0 && ctx.lastTier) {
+  if (ctx.turns > 0 && TIERS[ctx.lastTier]) { // a turn of the local model ('local') has no tier: nothing to inherit
     const floor = Math.max(2, TIERS[ctx.lastTier].rank - 1);
     if (TIERS[tier].rank < floor && !(EASY.test(text) && words < 25)) { tier = ORDER[floor - 1]; reasons.push('continues earlier work'); }
   }
