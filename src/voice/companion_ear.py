@@ -40,6 +40,7 @@ ENDS, OPEN, PLAIN = int(1.2 * RATE), int(2.2 * RATE), int(1.5 * RATE)  # silence
 # follows: 0.24 s here cut the user off all the time (2026-12-29).
 SURE, LIKELY, THINKING = int(0.8 * RATE), int(1.2 * RATE), int(2.5 * RATE)  # 1.0 / 1.5 / 3.0 felt slow (2027-01-02)
 MORE = int(0.4 * RATE)  # longer still in a long story: more sentences usually follow
+MAYBE = int(0.45 * RATE)  # perhaps the end: the answer is prepared after this much, so the long wait costs nothing (2027-01-02)
 NOD = int(1.3 * RATE)  # a stop in the middle of a thought after which a listener would say "mhm"
 LIVE = int(0.7 * RATE)  # while you talk, what was said so far is read this often
 LONG = 8 * RATE  # a stop after this much: what was read stays as it is, only the rest is read again
@@ -233,7 +234,8 @@ class Ear:
             text, wait = self.text[1], silence(self.text[1], self.melody, self.voiced)
             if self.quiet >= wait:
                 self.done(self.before + text)
-            elif not self.drafted and text and not self.foreign() and wait <= LIKELY + MORE and ((self.melody or 0) > 0.5 or text.rstrip().endswith("?")):
+            elif not self.drafted and text and not self.foreign() and (wait <= LIKELY + MORE and ((self.melody or 0) > 0.5 or text.rstrip().endswith("?"))
+                                                                               or wait <= OPEN and self.quiet >= MAYBE and (self.melody or 0) > 0.12 and not DANGLING.search(text)):
                 self.drafted = True
                 self.out(dict(self.about(self.before + text), ev="draft"))
             elif wait >= OPEN and self.quiet >= NOD and self.voiced - self.nodded >= 3 * RATE:
