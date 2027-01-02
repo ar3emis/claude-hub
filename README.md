@@ -43,6 +43,8 @@ The voice companion (Settings > Voice companion, off until you switch it on) lis
 
 Link two computers once (Computers panel) and each can use the other like a rented render machine. A chat (or you) sends a Blender, Unreal, ffmpeg, Python or Node job with its project folder; only changed files travel, it renders over there, and the results arrive while it works. Jobs run one at a time, survive a Hub update, and need that computer to be on with Claude Hub open and Tailscale connected. Switch it off per computer with "Let my other computers render on this one".
 
+Chats can also find, read and write to the chats of a linked computer, and wait for their answer.
+
     node farm.js status
     node farm.js run --root <project> --out <results> -- blender -b {root}/scene.blend -o {out}/frame_ -a
 

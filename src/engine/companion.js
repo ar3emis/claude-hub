@@ -25,7 +25,7 @@ class Companion extends EventEmitter {
     super();
     let c = {}; try { c = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
     this.cfg = Object.assign({}, DEFAULTS, c); if (!VOICES.some((v) => v[0] === this.cfg.voice)) { this.cfg.voice = DEFAULTS.voice; this.cfg.speed = DEFAULTS.speed; } // a voice of the earlier speech model
-    if (!this.cfg.fine && having('zonos3', ['zonos3-server.exe', 'backbone-ptq.gguf', 'zac-keep2.gguf', 'steer.gguf'])) { if (!FINE.includes(this.cfg.voice)) this.cfg.voice = DEFAULTS.voice; this.cfg.fine = true; } // once, when the more natural voices arrive; an older one chosen after that stays
+    if (!this.cfg.fine && having('zonos3', ['zonos3-server.exe', 'backbone-ptq.gguf', 'zac-keep2.gguf', 'steer.gguf'])) { if (!FINE.includes(this.cfg.voice)) this.cfg.voice = DEFAULTS.voice; this.cfg.fine = true; try { fs.writeFileSync(FILE, JSON.stringify(this.cfg, null, 1)); } catch {} } // once, when the more natural voices arrive; an older one chosen after that stays
     this.key = crypto.randomBytes(24).toString('hex');
     this.recent = []; this.watch = new Map(); this.problem = ''; this.host = null; this.at = { state: 'off', error: '', learned: 0 }; this.chats = '';
   }

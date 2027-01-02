@@ -33,6 +33,24 @@ const bad = (r, re) => assert.ok(r.error && re.test(r.error), JSON.stringify(r))
   bad(await op('archive', { chats: [near.id] }, child), /not a task/);
   r = await op('archive', { chats: [near.id], archived: false }); assert.ok(r.ok && !near.archived);
   me.peerSends = 20; bad(await op('send', { chat: near.id, text: 'x' }), /report to the user/);
+  // the same three tools reach the chats of a linked computer, with its key, and nothing else there
+  const calls = [], evs = [{ k: 'result', text: 'old answer', t: 1 }], far1 = { id: 'far-chat-1', title: 'Over there', status: 'idle', sectionId: 'z' };
+  const srv = require('http').createServer((q, w) => { let b = ''; q.on('data', (d) => { b += d; }).on('end', () => {
+    if (q.headers['x-hub-key'] !== 'k') { w.writeHead(401); return w.end('{}'); }
+    const { ch, args } = JSON.parse(b); calls.push(ch); let result = { ok: true };
+    if (ch === 'state') result = { sections: [{ id: 'z', name: 'Zed' }], projects: [], sessions: [far1, { id: 'far-chat-2', title: 'Stopped', status: 'idle', userStopped: true }] };
+    if (ch === 'events') result = evs;
+    if (ch === 'session:send') { far1.got = args[1]; far1.status = 'running'; setTimeout(() => { evs.push({ k: 'result', text: 'new answer', t: 2 }); far1.status = 'idle'; }, 80); }
+    w.end(JSON.stringify({ result })); }); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  store.state.settings.machines = [{ id: 'm1', name: 'LAP', url: `http://127.0.0.1:${srv.address().port}/`, key: 'k' }]; me.peerSends = 0;
+  assert.deepStrictEqual((await op('list')).otherComputers, ['LAP']);
+  r = await op('list', { computer: 'lap' }); assert.deepStrictEqual(r.chats.map((c) => c.section), ['Zed', 'no section'], JSON.stringify(r));
+  assert.ok(/old answer/.test((await op('read', { computer: 'LAP', chat: 'Over there' })).events[0]));
+  r = await op('send', { computer: 'LAP', chat: 'far-chat-1', text: 'how far', wait: true, pollMs: 40 }); assert.ok(r.ok && r.reply === 'new answer' && /not typed by the user/.test(far1.got) && me.peerSends === 1, JSON.stringify(r));
+  bad(await op('send', { computer: 'LAP', chat: 'Stopped', text: 'x' }), /only the user/); bad(await op('list', { computer: 'other' }), /linked: LAP/); bad(await op('archive', { computer: 'LAP', chats: ['far-chat-1'] }), /only chat_list/);
+  me.peerSends = 20; bad(await op('send', { computer: 'LAP', chat: 'far-chat-1', text: 'x' }), /report to the user/);
+  store.state.settings.machines[0].key = 'old'; bad(await op('list', { computer: 'LAP' }), /key was changed/); assert.strictEqual(calls.filter((c) => c === 'session:send').length, 1);
   console.log('PEERS OK'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
 setTimeout(() => { console.error('FAIL: timed out'); process.exit(1); }, 30000);
