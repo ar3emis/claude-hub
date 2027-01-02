@@ -33,6 +33,9 @@ function load() {
 }
 
 const state = load();
+// A real pause records when it was made. A "paused" mark without that was written by a rebuild of the chat list, not by
+// you (2027-01-02: nearly every chat showed "paused" and none went on), so it does not count.
+for (const s of state.sessions || []) if (s.paused && !s.pausedAt) { s.paused = false; s.userStopped = false; }
 // A section made for one project is tied to that project's folder (null = the user chose none).
 for (const x of state.sections || []) if (x.folderId === undefined) x.folderId = (x.projects || []).length === 1 ? x.projects[0] : null;
 for (const s of state.sessions || []) if (s.effort === 'ultracode') { s.effort = 'xhigh'; s.ultracode = true; } // Ultracode is a switch, not an effort level

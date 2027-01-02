@@ -85,4 +85,5 @@ function start(r, notify) {
   clearInterval(timer); timer = setInterval(() => { try { tick(); } catch {} }, 15e3); if (timer.unref) timer.unref();
   setTimeout(() => { try { tick(); } catch {} }, 20e3).unref();
 }
-module.exports = { add, stop, list: () => ({ jobs: all().sort((a, b) => b.createdAt - a.createdAt).slice(0, 40).map(show) }), tick, start, DIR };
+const busy = (chat) => all().some((j) => j.state === 'running' && j.chat === chat);
+module.exports = { add, stop, busy, list: () => ({ jobs: all().sort((a, b) => b.createdAt - a.createdAt).slice(0, 40).map(show) }), tick, start, DIR };

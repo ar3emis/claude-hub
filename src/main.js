@@ -1840,6 +1840,7 @@ app.whenReady().then(async () => {
   if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/nighthold').start(runner); // 06:00: idle chats continue
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_SCHED) scheduler.start(runner);
   if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/jobs').start(runner, (n) => send('hub:notify', n)); // renders and other long work that no chat has to wait for
+  if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/finished').start(runner); // agent and task chats go once their work is done
   slots.startWatch(runner); // live views of chats running elsewhere keep updating
   if (!process.env.CLAUDEHUB_SELFTEST) { try { const n = require('./engine/unrealtools').install(); if (n.length) bootLog('Unreal scripts updated: ' + n.join(', ')); } catch (e) { bootLog('Unreal scripts not updated: ' + e.message); } }
   if (!process.env.CLAUDEHUB_SELFTEST) { slots.startWatchdog(runner); slots.startAutopilot(runner); } // keeps the Unreal queue moving

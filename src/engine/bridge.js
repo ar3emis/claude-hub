@@ -37,6 +37,14 @@ function start(runner) {
       });
       return;
     }
+    if (req.url === '/folder') { // a folder Claude Code will not let a chat remove itself (removedir.js)
+      let b = ''; req.on('data', (d) => { b += d; }); req.on('end', async () => {
+        let j; try { j = JSON.parse(b); } catch { return reply(400, { error: 'bad json' }); }
+        const inUse = [store.DIR, require('path').resolve(__dirname, '..', '..'), ...store.state.projects.map((x) => x.path), ...store.state.accounts.map((x) => x.configDir)];
+        try { reply(200, await require('./removedir').remove(j.args, { keep: inUse, trash: (p) => require('electron').shell.trashItem(p) })); } catch (e) { reply(200, { error: String(e.message || e) }); }
+      });
+      return;
+    }
     if (req.url === '/schedule') { // any chat may schedule tasks for the user
       let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
         let j; try { j = JSON.parse(b); } catch { return reply(400, { error: 'bad json' }); }

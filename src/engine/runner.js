@@ -53,6 +53,7 @@ const TURN_PROMPT = `How turns work in Claude Hub: when your turn ends, your pro
 - When ue-guard says BLOCKED (Unreal slot): do the parts that need no Unreal, then end your turn. Claude Hub keeps your place in the queue and wakes you when Unreal is yours. Do not poll for it and do not leave a waiting script or monitor behind.
 - Say how long you need: add -Need <minutes> to ue-guard.ps1 calls (the Unreal time your job still needs, honestly). Jobs of 20 minutes or less go ahead of long ones, and your turn is cut to about what you said. Do long work in short runs, and between turns do the parts that need no Unreal.
 - Prefer one complete result over many restarts: finish and check the current version before starting another one.
+- Claude Code blocks rmdir/rm of a folder directly on a drive (even an empty one). Do not give up or leave it: call mcp__hub__remove_folder.
 - Review Media shows the user only finished results: the videos and images whose full paths you name in your final report at the end of a turn. Name every finished deliverable there with its exact full path. Keep drafts, test renders, frames, stills, contact sheets and reference pictures out of that report (mention them mid-turn if useful, and save them in a drafts/work folder or CLAUDEHUB_TEMP\\media); they appear under Review Media > Working & references.\n- Long work that should not hang on this chat (a render, bake or encode of more than about 10 minutes): start it with mcp__hub__job_start instead of a command of your turn. It survives the end of your turn, a closed chat, a reinstall of Claude Hub and a restart, and you are messaged when it ends.`;
 
 // Claude's safety filter ending a reply: the CLI prints a long block with request ids, several times. The chat shows one plain line.
@@ -442,7 +443,7 @@ class Runner extends EventEmitter {
     else if (this.bridge && (s.kind || 'chat') === 'chat') {
       const script = path.join(__dirname, '..', 'mcp', 'hub-mcp.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
       servers.hub = { type: 'stdio', command: this.hosting ? require('./hosted').EXE : process.execPath, args: [this.hosting ? require('./hosted').MCP : script], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(this.bridge.port), HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_TOKEN: this.bridge.token, HUB_PARENT: sid } };
-      allow.push('mcp__hub__delegate_task');
+      allow.push('mcp__hub__delegate_task', 'mcp__hub__remove_folder');
       sys = DELEGATE_PROMPT + (s.role !== 'manager' ? '\n\n' + STATUS_PROMPT + '\n\n' + TURN_PROMPT : '') + (sys ? '\n\n' + sys : '');
       allow.push('mcp__hub__agent_status', 'mcp__hub__agent_send');
       allow.push('mcp__hub__schedule_task', 'mcp__hub__list_schedules', 'mcp__hub__cancel_schedule');
@@ -456,7 +457,7 @@ class Runner extends EventEmitter {
     else if (this.bridge && s.kind !== 'subagent') { // task chats: only the picture tool
       const script = path.join(__dirname, '..', 'mcp', 'hub-mcp.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
       servers.hub = { type: 'stdio', command: this.hosting ? require('./hosted').EXE : process.execPath, args: [this.hosting ? require('./hosted').MCP : script], env: { ELECTRON_RUN_AS_NODE: '1', HUB_PORT: String(this.bridge.port), HUB_BRIDGE: path.join(store.DIR, 'bridge.json'), HUB_TOKEN: this.bridge.token, HUB_PARENT: sid, HUB_ROLE: 'task' } };
-      allow.push('mcp__hub__generate_image', 'mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send');
+      allow.push('mcp__hub__remove_folder', 'mcp__hub__generate_image', 'mcp__hub__chat_list', 'mcp__hub__chat_read', 'mcp__hub__chat_send');
       sys = (sys ? sys + '\n\n' : '') + require('./peers').prompt(s);
     }
     if (!LOCALRUN) { const F = farmNote(this.hosting); if (F) sys = (sys ? sys + '\n\n' : '') + F; }
@@ -1224,6 +1225,7 @@ class Runner extends EventEmitter {
   subChat(sid, toolUseId) {
     const p = store.session(sid); if (!p || !toolUseId) return null;
     let child = store.state.sessions.find((x) => x.toolUseId === toolUseId);
+    if (child) child.openedAt = Date.now(); // being looked at: not cleared away for a while
     if (child && (!child.fromDisk || child.kind !== 'subagent')) return { id: child.id };
     const subs = require('./subchats');
     const parentEvents = store.readEvents(p.id, 1e9);
@@ -1235,7 +1237,7 @@ class Runner extends EventEmitter {
     if (!child) {
       const i = (call && call.input) || {};
       child = this.createSession({ projectId: p.projectId, title: String(i.description || i.subagent_type || 'Subagent').slice(0, 70), parentId: p.id, kind: 'subagent', permission: p.permission, cwd: p.cwd });
-      Object.assign(child, { accountId: p.accountId, toolUseId, titleManual: true, agentType: i.subagent_type || '', started: true, fromDisk: true, createdAt: (call && call.t) || evs[0].t || Date.now() });
+      Object.assign(child, { accountId: p.accountId, toolUseId, titleManual: true, agentType: i.subagent_type || '', started: true, fromDisk: true, openedAt: Date.now(), createdAt: (call && call.t) || evs[0].t || Date.now() });
     }
     child.updatedAt = evs[evs.length - 1].t || child.createdAt;
     store.deleteEvents(child.id);

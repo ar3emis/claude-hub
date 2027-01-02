@@ -132,10 +132,12 @@ const JTOOLS = [
   { name: 'job_list', op: 'list', annotations: { readOnlyHint: true }, description: 'Background jobs and how they stand, with their output files.', inputSchema: { type: 'object', properties: {} } },
   { name: 'job_stop', op: 'stop', description: 'Stop a background job. Only one of your own, or when the user asks.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
 ];
-function jcall(op, args) {
+// For every chat: Claude Code itself never removes a folder that sits directly on a drive.
+const RMDIR = { name: 'remove_folder', description: 'Remove a folder that Claude Code will not let you remove yourself, such as one directly on a drive (X:\\name), instead of rmdir or rm. An empty folder is removed at once; one with files goes to the Recycle Bin (recoverable). permanent: true deletes the files for good: only for folders you made yourself or when the user asked. Only remove folders you made, or that the user asked you to.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Full path of the folder.' }, permanent: { type: 'boolean' } }, required: ['path'] } };
+function jcall(op, args, route = '/job') {
   return new Promise((resolve) => {
     const body = JSON.stringify({ parent: PARENT, op, args });
-    const req = http.request({ host: '127.0.0.1', port: port(), path: '/job', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: port(), path: route, method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
       let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
     });
     req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
@@ -188,7 +190,11 @@ async function answer(m) {
   const { id, method, params } = m;
   if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'claude-hub', version: '1.0.0' } } });
   if (method === 'tools/call') await hubUp();
-  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE, ...PEERS] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...JTOOLS.map(({ op, ...t }) => t), ...PEERS] } });
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE, RMDIR, ...PEERS] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, RMDIR, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, RMDIR, ...STOOLS.map(({ op, ...t }) => t), ...JTOOLS.map(({ op, ...t }) => t), ...PEERS] } });
+  if (method === 'tools/call' && params && params.name === 'remove_folder') {
+    const r = await jcall('remove', params.arguments || {}, '/folder');
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });
+  }
   if (method === 'tools/call' && params && ROLE !== 'task' && JTOOLS.some((t) => t.name === params.name)) {
     const r = await jcall(JTOOLS.find((t) => t.name === params.name).op, params.arguments || {});
     return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });

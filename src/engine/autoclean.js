@@ -40,7 +40,16 @@ async function empty(dir, o) {
   return !left;
 }
 // What the chat told the user, with slashes made alike.
-const said = (sid) => { try { return norm(store.readEvents(sid, 600).filter((e) => e.k === 'text' || e.k === 'result').map((e) => e.text || '').join('\n')); } catch { return ''; } };
+const told = (events) => norm(events.filter((e) => e.k === 'text' || e.k === 'result').map((e) => e.text || '').join('\n'));
+const said = (sid) => { try { return told(store.readEvents(sid, 600)); } catch { return ''; } };
+// A deleted chat that left a copy (an agent or task chat cleared away when done) is treated as a finished one.
+function copyOf(sid) {
+  const f = path.join(store.DIR, 'deleted-chats', sid + '.jsonl');
+  try {
+    const at = fs.statSync(f).mtimeMs;
+    return { at, said: told(fs.readFileSync(f, 'utf8').split('\n').slice(-600).map((l) => { try { return JSON.parse(l); } catch { return {}; } })) };
+  } catch { return null; }
+}
 
 // bases: the folders that hold one folder per chat. busy(chat): something of it still runs or waits.
 async function sweep(bases, busy, { now = Date.now(), notify } = {}) {
@@ -50,14 +59,15 @@ async function sweep(bases, busy, { now = Date.now(), notify } = {}) {
     let dirs; try { dirs = await fs.promises.readdir(base, { withFileTypes: true }); } catch { continue; }
     for (const d of dirs) {
       if (!d.isDirectory() || !UUID.test(d.name)) continue;
-      const dir = path.join(base, d.name), s = store.session(d.name), p = plan(s, now);
+      const dir = path.join(base, d.name), s = store.session(d.name), copy = s ? null : copyOf(d.name);
+      const p = copy ? { all: true, media: now - copy.at >= DAY } : s ? plan(s, now) : { all: true, media: true };
       if (!p || (s && busy(s))) continue;
       if (!s) { try { if (now - fs.statSync(dir).mtimeMs < 60 * MIN) continue; } catch { continue; } } // just made, or a delete that is undone
-      const o = { bytes: 0, said: s ? said(s.id) : '', skip: () => false };
+      const o = { bytes: 0, said: s ? said(s.id) : copy ? copy.said : '', skip: () => false };
       let gone = false;
       if (p.tmp) await empty(path.join(dir, 'tmp'), o);
       else {
-        o.skip = (f) => !!s && !p.media && path.dirname(f) === dir && path.basename(f).toLowerCase() === 'media';
+        o.skip = (f) => !p.media && path.dirname(f) === dir && path.basename(f).toLowerCase() === 'media';
         gone = await empty(dir, o);
         if (gone) try { await fs.promises.rmdir(dir); } catch { gone = false; }
       }
