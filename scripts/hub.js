@@ -230,6 +230,7 @@ async function install() {
   ps(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut(${q(lnk)}); $s.TargetPath=${q(exe)}; $s.WorkingDirectory=${q(path.dirname(exe))}; $s.Save()`);
   say('Claude Hub is installed and in the Start menu. ' + (info().autoUpdate ? 'It follows GitHub by itself.' : 'Automatic updates are off (Settings > More).'));
 }
+const ZONOS_SRC = '9d9dfaae33f8b8303f22966e7b047fb976f261b2', ZONOS_EXE = 'https://github.com/ar3emis/claude-hub/releases/download/voice-zonos3-1/zonos3-server.exe', ZONOS_SHA = '5c461a366fc7ff9d800122df449ab9a1062ea95092b40a245cf4adbace86acac';
 function voice() {
   const o = { stdio: 'inherit' };
   run('python', ['-m', 'pip', 'install', 'faster-whisper', 'numpy', 'sherpa-onnx', 'onnxruntime', 'ptts', 'comtypes', ...(quiet(() => run('nvidia-smi', ['-L']), '') ? ['nvidia-cublas-cu12', 'nvidia-cudnn-cu12'] : [])], o);
@@ -247,19 +248,20 @@ function voice() {
     'f.update({"phonon/"+n:m+n for n in ("config.json","model.q8.gguf","tokenizer.json","default-voice.safetensors")})',
     'f.update({"phonon/voices/"+n+".safetensors":v+i+".safetensors" for n,i in (("delia","nGzMHMPAWGaJFHOo"),("hadley","bXwrkHhURL1VFJdG"),("zoey","NbpkqMVS3CJeq2j8"),("everly","vjFyp2BcCyTlUmYb"),("maeve","6PWnV0Nq4wu7RVBT"),("lottie","m9MxpY6IUGXtWp76"))})',
     'for n,u in f.items():', '    p=os.path.join(d,*n.split("/"))', '    if not os.path.exists(p): os.makedirs(os.path.dirname(p),exist_ok=True); urllib.request.urlretrieve(u,p+".part"); os.replace(p+".part",p)'].join('\n'), comp], o);
-  // Hindi and Bengali for the voice companion: a small Whisper to tell the language and AI4Bharat's recognizers (MIT), and,
-  // with an NVIDIA card, OmniVoice to speak them in her voice (code Apache 2.0, weights CC BY-NC), in a Python of its own.
+  // Hindi and Bengali for the voice companion: a small Whisper to tell the language and AI4Bharat's recognizers (MIT).
   run('python', ['-c', [
     'import sys,os', 'from huggingface_hub import hf_hub_download as get', 'd=sys.argv[1]',
     'for n in ("encoder","decoder"): get("csukuangfj/sherpa-onnx-whisper-tiny","tiny-"+n+".int8.onnx",local_dir=os.path.join(d,"lang-id"))',
     'for f in ("tokens.txt","hi/model.int8.onnx","bn/model.int8.onnx"): get("NiranjanYadavIN/indicconformer-sherpa-onnx",f,local_dir=os.path.join(d,"indic-asr"))'].join('\n'), dir], o);
-  if (quiet(() => run('nvidia-smi', ['-L']), '')) {
-    const venv = path.join(dir, 'indic-venv'), py = path.join(venv, ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
-    if (!fs.existsSync(py)) run('python', ['-m', 'venv', venv], o);
-    run(py, ['-m', 'pip', 'install', 'torch', 'torchaudio', '--index-url', 'https://download.pytorch.org/whl/cu128'], o);
-    run(py, ['-m', 'pip', 'install', 'omnivoice', 'soundfile'], o);
-    run('python', ['-c', 'import sys;from huggingface_hub import snapshot_download;snapshot_download("k2-fsa/OmniVoice",local_dir=sys.argv[1])', path.join(dir, 'omnivoice')], o);
-  } else say('No NVIDIA card: she understands Hindi and Bengali, but cannot speak them.');
+  // The voice that shows feeling and speaks Hindi and Bengali: ZONOS3-Mini (Apache 2.0), on the processor. Zyphra publishes no
+  // Windows program; ours is built from commit ZONOS_SRC of github.com/Zyphra/ZONOS3-Mini (servers/ggml, unchanged).
+  const fine = path.join(dir, 'zonos3');
+  if (process.platform === 'win32') run('python', ['-c', [
+    'import sys,urllib.request,os,hashlib', 'd=sys.argv[1]; h="https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/main/gguf/"; g="https://github.com/Zyphra/ZONOS3-Mini/raw/"+sys.argv[2]+"/"',
+    'f={n:h+n for n in ("backbone-ptq.gguf","zac-keep2.gguf","steer.gguf")}', 'f.update({"voices/"+v.split("/")[1]+".codes.npy":h+"voices/"+v+".codes.npy" for v in ("English/Savannah_en-American_F_1","English/Imogen_en-British_F_1","Hindi/Ananya_hi_F_1")})',
+    'f.update({"heads/zonos3_mini_heads"+l+".json":g+"assets/laci_heads/zonos3_mini_heads"+l+".json" for l in ("","_hi","_bn")}); f.update({n:g+n for n in ("LICENSE","NOTICE")})', 'f["zonos3-server.exe"]=sys.argv[3]',
+    'for n,u in f.items():', '    p=os.path.join(d,*n.split("/"))', '    if os.path.exists(p): continue', '    os.makedirs(os.path.dirname(p),exist_ok=True); urllib.request.urlretrieve(u,p+".part")',
+    '    if n.endswith(".exe") and hashlib.sha256(open(p+".part","rb").read()).hexdigest()!=sys.argv[4]: raise SystemExit("zonos3-server.exe is not the file it should be")', '    os.replace(p+".part",p)'].join('\n'), fine, ZONOS_SRC, ZONOS_EXE, ZONOS_SHA], o);
   say('Speech is ready. Restart Claude Hub.');
 }
 

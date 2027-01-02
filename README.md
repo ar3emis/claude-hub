@@ -35,9 +35,9 @@ Claude Hub starts and is in the Start menu. Add your accounts with **Accounts > 
 
 `gh auth login` is only needed to publish changes. Without it, use `git clone https://github.com/ar3emis/claude-hub.git`.
 
-Dictation and the voice companion (optional, needs Python 3.10 to 3.13 and about 3.5 GB, or about 13 GB with an NVIDIA card for Hindi and Bengali speech): `node scripts/hub.js voice`
+Dictation and the voice companion (optional, needs Python 3.10 to 3.13 and about 5 GB): `node scripts/hub.js voice`
 
-The voice companion (Settings > Voice companion, off until you switch it on) listens without a wake word, answers aloud in a natural voice (Phonon 31M, six to choose from, on your PC), understands Hindi and Bengali and answers in them in the same voice (a few seconds slower to start the first time; the speaking model, OmniVoice, has non-commercial CC BY-NC weights), writes to your chats and does things itself: apps you have connected, files, the command line, the web, and any app on the screen, in the background: your mouse stays yours. Speech is turned into text on your PC; the text of what is said near the microphone goes to Claude while it is on.
+The voice companion (Settings > Voice companion, off until you switch it on) listens without a wake word, answers aloud in a natural voice that shows feeling (ZONOS3-Mini, three voices, on your processor with about 1.4 GB of memory; six lighter Phonon voices are there too), understands Hindi and Bengali and answers in them, writes to your chats and does things itself: apps you have connected, files, the command line, the web, and any app on the screen, in the background: your mouse stays yours. Speech is turned into text on your PC; the text of what is said near the microphone goes to Claude while it is on.
 
 ## Render on your other computer
 

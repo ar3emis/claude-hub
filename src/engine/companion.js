@@ -5,14 +5,14 @@
 const EventEmitter = require('events');
 const crypto = require('crypto'), fs = require('fs'), path = require('path');
 const store = require('./store');
-const { VOICES } = require('./companion-host');
+const { VOICES, FINE } = require('./companion-host');
 
 const FILE = path.join(store.DIR, 'companion.json'), NOTES = path.join(store.DIR, 'companion-notes.md'), PROFILE = path.join(store.DIR, 'companion-voice.json');
 const WATCH = path.join(store.DIR, 'companion-watch.json'); // chats she wrote to and has not reported on yet; survives a restart
 const OUTBOX = path.join(store.DIR, 'companion', 'outbox'); // orders for chats given while the Hub did not answer
 const LOG = path.join(store.DIR, 'companion.log');
 const unpacked = (...p) => path.join(__dirname, '..', ...p).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'delia', speed: 1, model: 'sonnet', onlyMe: true, yields: true, hotkey: 'Ctrl+Alt+V' };
+const DEFAULTS = { on: false, muted: false, name: 'Iris', voice: 'savannah', speed: 1, model: 'sonnet', onlyMe: true, yields: true, hotkey: 'Ctrl+Alt+V' };
 const FIRST = ['wisp'], HANDS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Glob', 'Grep'];
 const log = (l, at) => { try { if (fs.existsSync(LOG) && fs.statSync(LOG).size > 1e6) fs.renameSync(LOG, LOG + '.old'); fs.appendFileSync(LOG, `${at || new Date().toISOString()} ${l}\n`); } catch {} };
 const speech = () => [process.env.HUB_MODELS_DIR, process.resourcesPath ? path.join(process.resourcesPath, '..', '..', 'speech-models') : '', path.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude-hub', 'speech-models')].filter(Boolean);
@@ -25,6 +25,7 @@ class Companion extends EventEmitter {
     super();
     let c = {}; try { c = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
     this.cfg = Object.assign({}, DEFAULTS, c); if (!VOICES.some((v) => v[0] === this.cfg.voice)) { this.cfg.voice = DEFAULTS.voice; this.cfg.speed = DEFAULTS.speed; } // a voice of the earlier speech model
+    if (!this.cfg.fine && having('zonos3', ['zonos3-server.exe', 'backbone-ptq.gguf', 'zac-keep2.gguf', 'steer.gguf'])) { if (!FINE.includes(this.cfg.voice)) this.cfg.voice = DEFAULTS.voice; this.cfg.fine = true; } // once, when the more natural voices arrive; an older one chosen after that stays
     this.key = crypto.randomBytes(24).toString('hex');
     this.recent = []; this.watch = new Map(); this.problem = ''; this.host = null; this.at = { state: 'off', error: '', learned: 0 }; this.chats = '';
   }

@@ -23,27 +23,14 @@ assert companion_lang.english_like("show me") and companion_lang.english_like("F
 assert not companion_lang.english_like("Ami tomake bhalo basi") and not companion_lang.english_like("mujhe yeh batao kya hua") and not companion_lang.english_like("")
 assert companion_lang.load("", "plain") == "plain", "without models she listens as before"
 
-# Hindi text goes to the second process, English stays; a stand-in plays that process.
-import base64, tempfile, wave  # noqa: E402,E401
+# The expressive voice speaks Hindi and everything of its own voices; the older one steps in for English only.
+import types as _t  # noqa: E402,E401
 
 import numpy as np  # noqa: E402
 
-sys.modules["ptts"] = types.ModuleType("ptts")
+sys.modules["ptts"] = _t.ModuleType("ptts")
 import companion_voice as cv  # noqa: E402
-
-tmp = tempfile.mkdtemp()
-fake = os.path.join(tmp, "fake.py")
-with open(fake, "w", encoding="utf-8") as f:
-    f.write("""import sys, json, base64
-print(json.dumps({"ready": True}), flush=True)
-for line in sys.stdin:
-    m = json.loads(line)
-    assert m["ref"].endswith("ref-delia.wav") and m["ref_text"]
-    print(json.dumps({"pcm": base64.b64encode(bytes(200)).decode()}), flush=True)
-    print(json.dumps({"end": True}), flush=True)
-""")
-os.makedirs(os.path.join(tmp, "model"))
-open(os.path.join(tmp, "model", "model.safetensors"), "w").close()
+import companion_zonos as cz  # noqa: E402
 
 
 class Tts:
@@ -58,13 +45,35 @@ class Tts:
         return A()
 
 
-indic = cv.Indic(sys.executable, os.path.join(tmp, "model"), fake)
-mouth = cv.Mouth(Tts(), {}, lambda o: None, indic, tmp)
-for _ in range(2):
-    assert [len(x) for x in mouth.speak({"text": "ठीक है।"}, lambda: False)] == [100]
-assert [len(x) for x in mouth.speak({"text": "Okay."}, lambda: False)] == [50]
-with wave.open(os.path.join(tmp, "ref-delia.wav")) as w:
-    assert w.getframerate() == 24000 and w.getnframes() == 50
-indic.p.stdin.close()
-indic.p.wait(10)
+class Fine:
+    broken, asked = False, []
+
+    def speak(self, text, voice, mood=None):
+        self.asked.append((text, voice, mood))
+        if self.broken:
+            raise OSError("gone")
+        yield np.zeros(300, np.float32)
+        yield np.full(1000, 0.5, np.float32)
+
+
+notes, fine = [], Fine()
+mouth = cv.Mouth(Tts(), {}, notes.append, fine)
+say = lambda **m: [len(x) for x in mouth.speak(m, lambda: False)]  # noqa: E731
+breath = int(0.16 * cz.RATE)
+assert say(text="ठीक है।", voice="delia") == [1000, breath] and mouth.rate == cz.RATE
+assert say(text="[laugh] Okay.", voice="savannah", mood="happy") == [1000, breath] and fine.asked[-1] == ("Okay.", "savannah", "happy")
+assert say(text="Okay.", voice="delia") == [50] and mouth.rate == cv.RATE and len(fine.asked) == 2
+fine.broken = True
+assert say(text="Okay.", voice="savannah") == [50] and "steps in" in notes[0]["note"] and mouth.rate == cv.RATE
+try:
+    say(text="ठीक है।", voice="savannah")
+    raise SystemExit("Hindi must not go to the English voice")
+except OSError:
+    pass
+assert [len(x) for x in cv.Mouth(Tts(), {}, None).speak({"text": "Okay.", "voice": "savannah"}, lambda: False)] == [50], "not installed: as before"
+# faster speech at the finer rate: about the length it should have
+st = cv.Stretch(1.25, cz.RATE)
+out = np.concatenate([st(np.sin(np.arange(44100) / 30).astype(np.float32)), st(np.zeros(0, np.float32), True)])
+assert abs(len(out) - 44100 / 1.25) < 2500, len(out)
+assert not cz.Zonos("nowhere").start() and set(cz.MOODS) == {"happy", "excited", "playful", "curious", "surprised", "sorry", "calm"}
 print("COMPANIONLANG OK")

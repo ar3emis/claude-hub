@@ -11,7 +11,8 @@ const { spawn } = require('child_process');
 const EventEmitter = require('events');
 const fs = require('fs'), os = require('os'), path = require('path');
 
-const VOICES = [['delia', 'Delia (warm, lively)'], ['hadley', 'Hadley (calm, clear)'], ['zoey', 'Zoey (bright)'], ['everly', 'Everly (soft)'], ['maeve', 'Maeve (British)'], ['lottie', 'Lottie (British, very expressive)']];
+const FINE = ['savannah', 'imogen', 'ananya']; // ZONOS3-Mini: a mood for each sentence, and Hindi and Bengali; the others are Phonon
+const VOICES = [['savannah', 'Savannah (natural, shows feeling)'], ['imogen', 'Imogen (British, natural, shows feeling)'], ['ananya', 'Ananya (Indian, natural, shows feeling)'], ['delia', 'Delia (warm, lively)'], ['hadley', 'Hadley (calm, clear)'], ['zoey', 'Zoey (bright)'], ['everly', 'Everly (soft)'], ['maeve', 'Maeve (British)'], ['lottie', 'Lottie (British, very expressive)']];
 const FOLLOW = 90e3; // so long after "sent to the chat" a further send is not spoken about
 // \W takes Hindi and Bengali letters for punctuation, so "not a letter" is spelled out.
 const GAP = '[^\\p{L}\\p{M}\\p{N}_]*', whole = (words, many) => new RegExp(`^${GAP}(?:(?:${words})${GAP})${many || ''}$`, 'iu');
@@ -62,7 +63,8 @@ const OLD = 3 * 60e3, ASKS = /\?|\b(again|repeat|pardon|sorry|louder|(say|said|t
 const TALK = 90e3; // after she spoke
 // Tools that only look or wait. She can leave them at once when you speak.
 const LOOKS = /^wisp wisp_(wait|eval|screenshot|snapshot|read|tabs|open|navigate|profiles|scroll)$|^windows-mcp (Wait|Screenshot|Snapshot)$|^pc (look|pc_status)$|^hub (hub_read|hub_find|pc_status)$|^(Read|Glob|Grep|ToolSearch)$/;
-const TAG = /\[(laugh|chuckle|sigh)\]/gi, shown = (t) => t.replace(TAG, '').replace(/\s+/g, ' ').trim(); // sounds she makes: heard, not written on the orb
+const MOOD = /\[(happy|excited|playful|curious|surprised|sorry|calm)\]\s*/gi, bare = (t) => t.replace(MOOD, '').trim(); // how a sentence sounds: until the next one
+const TAG = /\[(laugh|chuckle|sigh|happy|excited|playful|curious|surprised|sorry|calm)\]/gi, shown = (t) => t.replace(TAG, '').replace(/\s+/g, ' ').trim(); // sounds she makes: heard, not written on the orb
 const KEEP_TOKENS = 90e3; // a longer conversation is started afresh at a quiet moment, with a recap: it stays quick
 const T = { silent: 9000, tool: 120e3, still: 8e3, busy: 2500, slow: 3000, stale: 20e3, ping: 5000, dead: 20e3, mic: 10e3 }; // after this long without a sign of life a part counts as stuck
 
@@ -132,7 +134,7 @@ class Engine {
       this.log(m.soft ? 'progress from a chat' : 'news from a chat'); return this.say2(m.text);
     }
     if (m.t === 'typed') return this.typed(m.text);
-    if (m.t === 'test') return this.speak(`Oh, hi! I'm ${this.cfg.name}. [chuckle] Just talk to me whenever you like... I'm listening.`, true);
+    if (m.t === 'test') return this.speak(FINE.includes(this.cfg.voice) ? `[happy] Oh, hi! I'm ${this.cfg.name}. [curious] So, what are we working on today?` : `Oh, hi! I'm ${this.cfg.name}. [chuckle] Just talk to me whenever you like... I'm listening.`, true);
     if (m.t === 'forget') { this.learned = 0; if (this.ear) this.ear.send({ forget: 1 }); }
   }
   set(cfg) {
@@ -267,7 +269,7 @@ class Engine {
   // late: you have just said something new. What she wanted to say long before that is not spoken any more; Claude knows it.
   flush(late) {
     const l = this.later, old = []; this.later = [];
-    for (const x of l) if (x.note) this.note('her', x.note); else if (late && Date.now() - x.at > T.stale) old.push(x.text); else this.begin(x.text);
+    for (const x of l) if (x.note) this.note('her', x.note); else if (late && Date.now() - x.at > T.stale) old.push(bare(x.text)); else this.begin(x.text);
     if (old.length) this.told = `${this.told ? this.told + ' ' : ''}The user did not hear this from you, because they were talking: "${old.join(' ').slice(0, 600)}" Say it now too, in a few words, unless it no longer matters.`;
   }
   resume() { this.sayLost(); const l = this.more; this.more = null; if (l) { this.t0 = Date.now(); this.say2(l, true); } } // it was only a noise: the question before it still wants its answer
@@ -312,7 +314,7 @@ class Engine {
   }
   get canned() { return CANNED[this.lang] || CANNED.en; }
   // The language of what you said. Nothing but a few English letters ("ok") says nothing about it.
-  speaks(text) { const l = langOf(text); if (l !== 'en' || wordsOf(text).length > 1) this.lang = l; if (l !== 'en' && this.mouth) this.mouth.send({ warm: 1 }); }
+  speaks(text) { const l = langOf(text); if (l !== 'en' || wordsOf(text).length > 1) this.lang = l; }
   pick(l) { let i; do i = Math.floor(Math.random() * l.length); while (l.length > 1 && l[i] === this.picked); return (this.picked = l[i]); }
   note(who, text) { if (who === 'her') { this.talked = Date.now(); this.question = /\?\W*$/.test(text); this.asides = []; } const r = { at: Date.now(), who, text }; this.recent.push(r); if (this.recent.length > 60) this.recent.shift(); this.link.hub({ t: 'note', row: r }); }
 
@@ -354,7 +356,7 @@ HOW YOU SPEAK. Your words are spoken aloud by an expressive voice that follows y
 - Your very first words are the substance: the answer, or what you found, or what you are about to do to the thing they named. Never open with filler ("Sure", "Got it", "Okay", "On it", "Alright", "Let me see", "Hmm"), also not as a sentence of its own.
 - Let the feeling show in the words and the rhythm: pleased when something worked, sympathetic when it broke, curious, a bit playful. Use ! and ? where the voice should move, commas and "..." where a person would hesitate.
 - Match their mood: calm and brief when they are busy or annoyed, never cheerful about a problem.
-- You may write [laugh], [chuckle] or [sigh] for a real sound, only where a person really would, at most once in several answers.
+${FINE.includes(this.cfg.voice) ? `- Your voice can feel. Begin a sentence with [happy], [excited], [playful], [curious], [surprised], [sorry] or [calm] and it sounds that way, until the next one: "[sorry] Ah, the upload broke again. [curious] Should I try the other server?" Use it in most answers, whenever a person would sound like that: good news, bad news, a question, a joke. Leave it out for plain facts. Write these tags only, no [laugh] and no other.` : '- You may write [laugh], [chuckle] or [sigh] for a real sound, only where a person really would, at most once in several answers.'}
 - Numbers as people say them: "about half", "three-ish minutes", not exact figures unless asked.
 Stop when the answer is said: no offers, no "anything else?", no question unless you cannot go on without the answer. No markdown, lists, ids, paths, links or emojis. Never describe your steps. Nothing is said for you while you work: when a job will take more than a moment (looking something up, operating an app, reading a chat), first say one short sentence that names the thing, like "Checking what the trailer chat did." Then work, then say the outcome. Before hub_send say nothing: one sentence afterwards. Say plainly when something failed.
 
@@ -409,7 +411,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     this.sign = Date.now();
     if (m.type === 'stream_event') {
       const e = m.event;
-      if (e.type === 'content_block_start') { this.block = e.content_block.type === 'text' ? { buf: '', all: '', gen: this.gen, quiet: null } : null; if (e.content_block.type === 'tool_use') this.tool(e.content_block); }
+      if (e.type === 'content_block_start') { this.mood = ''; this.block = e.content_block.type === 'text' ? { buf: '', all: '', gen: this.gen, quiet: null } : null; if (e.content_block.type === 'tool_use') this.tool(e.content_block); }
       else if (e.type === 'content_block_delta' && e.delta.text && this.block) {
         const b = this.block; b.buf += e.delta.text; b.all += e.delta.text;
         if (b.quiet == null && b.all.trim()) { b.quiet = /^-\s*$/.test(b.all.trim()) ? null : /^-/.test(b.all.trim()); if (b.quiet === false) { this.crash = this.stuck = 0; if (this.draft == null) this.lost = null; } }
@@ -464,7 +466,8 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   // ---------- speaking ----------
   speak(text, small) {
     if (!this.live() || !this.mouth) return;
-    if (!small && !this.bad && text !== this.canned.AGAIN && !/\?["')\]]*$/.test(text) && this.saidIt(text)) { this.dropped = true; return this.log('said a moment ago: not said again'); }
+    const tag = [...text.matchAll(MOOD)][0]; if (tag) this.mood = tag[1].toLowerCase(); if (!bare(text)) return; text = (!small && this.mood ? `[${this.mood}] ` : '') + bare(text);
+    if (!small && !this.bad && bare(text) !== this.canned.AGAIN && !/\?["')\]]*$/.test(text) && this.saidIt(bare(text))) { this.dropped = true; return this.log('said a moment ago: not said again'); }
     if (this.hearing || this.held) { if (!small) { this.words++; this.later.push({ at: Date.now(), text, draft: this.draft != null }); } return; } // never while you talk
     if (!small && !this.words++ && !this.t0) this.log(this.acted ? 'outcome spoken' : 'news spoken');
     this.begin(text, small);
@@ -480,19 +483,20 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   // What you really heard of her in the last minutes, and what is waiting to be spoken.
   saidIt(text) {
     const now = Date.now(); this.spokenOf = this.spokenOf.filter((x) => now - x.at < OLD); if (this.mayRepeat) return false;
-    return nothingNew(text, this.spokenOf.map((x) => x.gist).concat(this.later.filter((x) => x.text).map((x) => gist(x.text))));
+    return nothingNew(text, this.spokenOf.map((x) => x.gist).concat(this.later.filter((x) => x.text).map((x) => gist(bare(x.text)))));
   }
   begin(text, small) {
     const at = this.t0; if (at) { if (!small) { this.log(`answer begins after ${Date.now() - at} ms (${this.meta})`); this.mineSure(); } this.t0 = 0; }
     this.utter(text, at, small);
   }
   utter(text, at, small) {
+    const mood = (/^\[(\w+)\] /.exec(text) || [])[1]; text = bare(text);
     const id = `${this.gen}:${this.sid = (this.sid || 0) + 1}`, v = VOICES.find((x) => x[0] === this.cfg.voice) || VOICES[0];
-    const q = { id, text, at, small: !!small }; this.queue.push(q); this.spokenOf.push({ q, at: Date.now(), gist: gist(text) }); this.spokeAt = Date.now(); this.mouth.send({ id, text, voice: v[0], speed: this.cfg.speed }); this.ui();
+    const q = { id, text, at, small: !!small }; this.queue.push(q); this.spokenOf.push({ q, at: Date.now(), gist: gist(text) }); this.spokeAt = Date.now(); this.mouth.send({ id, text, voice: v[0], speed: this.cfg.speed, mood }); this.ui();
   }
   mineSure() { if (this.sure && this.ear) this.ear.send({ adapt: 1 }); this.sure = false; } // it was meant for her, so it was your voice
   voiced(m) {
-    if (m.ready) return this.ui();
+    if (m.ready) return this.ui(); if (m.note) return this.log('voice: ' + m.note);
     const q = this.queue.find((x) => x.id === m.id); if (!q) return; // hushed meanwhile
     if (m.pcm) { // it comes in pieces, while she is still working the sentence out
       if (q.at) { this.log(`first sound after ${Date.now() - q.at} ms`); q.at = 0; }
@@ -522,7 +526,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   unheard() { const now = Date.now(); this.spokenOf = this.spokenOf.filter(({ q }) => (q.said ? q.run !== this.voiceOut || !q.run || now - q.run.at > q.from * 1000 + 700 : !this.queue.includes(q))); }
   hush() { if (this.playing || this.queue.length) this.hushed = Date.now(); this.unheard(); this.gen++; this.queue = []; this.playing = false; this.voiceOut = null; if (this.mouth) this.mouth.send({ hush: 1 }); this.link.window({ k: 'hush' }); }
 }
-module.exports = { Engine, Helper, named, nearName, short, sentences, firstPiece, spoken, nothingNew, gist, langOf, NOISE, HUSH, CANNED, T, VOICES };
+module.exports = { Engine, Helper, named, nearName, short, sentences, firstPiece, spoken, nothingNew, gist, langOf, NOISE, HUSH, CANNED, T, VOICES, FINE };
 
 // As a process: the Hub on parentPort, the window on the port it hands over.
 if (process.parentPort) {

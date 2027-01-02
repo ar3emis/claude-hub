@@ -137,6 +137,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const k0 = sent.length; said('show me'); assert.strictEqual(sent.length, k0 + 1); init(); block('-'); done(); assert.strictEqual(sent.length, k0 + 2); assert.ok(/follow-up to you/.test(JSON.stringify(sent[sent.length - 1])));
     init(); block('Here it is.'); done(); texts(); e.queue = []; e.spokeAt = 0; e.playedAt = 0; }
 
+  // ---- a mood for each sentence: heard, never written; it lasts until the next one
+  { e.hush(); Object.assign(e, { pending: null, turn: false, acted: false, queue: [], playing: false, hearing: false, later: [], spokenOf: [], t0: 0, draft: null }); mouth.length = 0; up.length = 0; said('Iris, did the upload work this time?'); init(); block('[sorry] Ah, it broke again. The server hung up. [curious] Should I try the other one?'); done();
+    assert.deepStrictEqual(mouth.filter((m) => m.text).map((m) => [m.text, m.mood]), [['Ah, it broke again.', 'sorry'], ['The server hung up.', 'sorry'], ['Should I try the other one?', 'curious']]); assert.ok(up.some((m) => m.t === 'note' && m.row.text === 'Ah, it broke again. The server hung up. Should I try the other one?'));
+    const old = e.cfg; e.cfg = Object.assign({}, old, { voice: 'savannah' }); assert.ok(/Your voice can feel/.test(e.prompt())); e.cfg = old; assert.ok(/\[chuckle\]/.test(e.prompt())); e.hush(); mouth.length = 0; }
   // ---- several questions: the older one is never forgotten
   { const clean = () => { e.hush(); Object.assign(e, { pending: null, turn: false, acted: false, queue: [], playing: false, hearing: false, later: [], news: [], more: null, told: '', t0: 0, toldAt: 0, bad: '', spokenOf: [], lost: null, twice: [], cur: '', draft: null }); e.jobs.clear(); clearTimeout(e.slow); clearTimeout(e.still); texts(); ctl.length = 0; }, last = () => sent[sent.length - 1];
     const play = (m) => { e.voiced({ id: m.id, pcm: 'A'.repeat(64000 * 2), rate: 24000 }); e.voiced({ id: m.id, end: 1 }); };
