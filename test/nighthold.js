@@ -35,6 +35,7 @@ assert.deepEqual(night.candidates(runner, now).map((s) => s.title), ['prio', 'ba
 // nothing without a request; while held the request waits
 assert.deepEqual(night.tick(runner), []);
 put('resume-idle.json', { at: now / 1000 }); hold(3600, 5); night.tick(runner); assert.deepEqual(take(), []);
+store.state.settings.resumeSlots = 3; // no limit unless somebody sets one
 hold(-1, 5); room = false; night.tick(runner);
 assert.deepEqual(take(), ['prio', 'background', 'newer'], '3 at once, the one without quota waits');
 assert.equal(fs.existsSync(path.join(STATE, 'resume-idle.json')), false);

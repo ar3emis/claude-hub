@@ -257,6 +257,19 @@ function voice() {
     'f.update({"phonon/"+n:m+n for n in ("config.json","model.q8.gguf","tokenizer.json","default-voice.safetensors")})',
     'f.update({"phonon/voices/"+n+".safetensors":v+i+".safetensors" for n,i in (("delia","nGzMHMPAWGaJFHOo"),("hadley","bXwrkHhURL1VFJdG"),("zoey","NbpkqMVS3CJeq2j8"),("everly","vjFyp2BcCyTlUmYb"),("maeve","6PWnV0Nq4wu7RVBT"),("lottie","m9MxpY6IUGXtWp76"))})',
     'for n,u in f.items():', '    p=os.path.join(d,*n.split("/"))', '    if not os.path.exists(p): os.makedirs(os.path.dirname(p),exist_ok=True); urllib.request.urlretrieve(u,p+".part"); os.replace(p+".part",p)'].join('\n'), comp], o);
+  // Hindi and Bengali for the voice companion: a small Whisper to tell the language and AI4Bharat's recognizers (MIT), and,
+  // with an NVIDIA card, OmniVoice to speak them in her voice (code Apache 2.0, weights CC BY-NC), in a Python of its own.
+  run('python', ['-c', [
+    'import sys,os', 'from huggingface_hub import hf_hub_download as get', 'd=sys.argv[1]',
+    'for n in ("encoder","decoder"): get("csukuangfj/sherpa-onnx-whisper-tiny","tiny-"+n+".int8.onnx",local_dir=os.path.join(d,"lang-id"))',
+    'for f in ("tokens.txt","hi/model.int8.onnx","bn/model.int8.onnx"): get("NiranjanYadavIN/indicconformer-sherpa-onnx",f,local_dir=os.path.join(d,"indic-asr"))'].join('\n'), dir], o);
+  if (quiet(() => run('nvidia-smi', ['-L']), '')) {
+    const venv = path.join(dir, 'indic-venv'), py = path.join(venv, ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
+    if (!fs.existsSync(py)) run('python', ['-m', 'venv', venv], o);
+    run(py, ['-m', 'pip', 'install', 'torch', 'torchaudio', '--index-url', 'https://download.pytorch.org/whl/cu128'], o);
+    run(py, ['-m', 'pip', 'install', 'omnivoice', 'soundfile'], o);
+    run('python', ['-c', 'import sys;from huggingface_hub import snapshot_download;snapshot_download("k2-fsa/OmniVoice",local_dir=sys.argv[1])', path.join(dir, 'omnivoice')], o);
+  } else say('No NVIDIA card: she understands Hindi and Bengali, but cannot speak them.');
   say('Speech is ready. Restart Claude Hub.');
 }
 

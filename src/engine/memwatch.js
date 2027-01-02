@@ -24,7 +24,7 @@ function judge(st, m, o, now) {
   const floor = +o.ramFloorGb > 0 ? +o.ramFloorGb : 10, cap = +o.vramWarnPct > 0 ? +o.vramWarnPct : 93, again = (o.againMin || 10) * 60e3;
   const notes = [];
   const lowRam = m.freeGb < floor, highV = m.vram ? m.vram.pct > cap : false;
-  if (lowRam) { if (!st.ram || now - st.ramAt >= again) { st.ram = true; st.ramAt = now; notes.push({ title: `Low memory: ${m.freeGb} GB of RAM free`, body: `Less than ${floor} GB is free. Chats that start by themselves and heavy jobs wait until there is room; close what you do not need.`, kind: 'warn' }); } }
+  if (lowRam) { if (!st.ram || now - st.ramAt >= again) { st.ram = true; st.ramAt = now; notes.push({ title: `Low memory: ${m.freeGb} GB of RAM free`, body: `Less than ${floor} GB is free. Heavy jobs wait until there is room; close what you do not need.`, kind: 'warn' }); } }
   else if (m.freeGb >= floor + 2) st.ram = false;
   if (highV) { if (!st.vram || now - st.vramAt >= again) { st.vram = true; st.vramAt = now; notes.push({ title: `Graphics memory ${m.vram.pct}% full`, body: `${m.vram.usedGb} of ${m.vram.totalGb} GB is in use (limit ${cap}%). Renders and Unreal slow down or fail when it fills up.`, kind: 'warn' }); } }
   else if (m.vram && m.vram.pct <= cap - 5) st.vram = false;

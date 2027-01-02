@@ -57,7 +57,7 @@ function pump(runner, now = Date.now()) {
   if (!D.left.length || active(now)) return [];
   if (now - D.at > 12 * H) { D.left = []; save(); return []; }
   const busy = store.state.sessions.filter((s) => (s.kind || 'chat') === 'chat' && s.role !== 'manager' && !s.mirror && (runner.procs.has(s.id) || s.status === 'running')).length;
-  let free = (store.state.settings.resumeSlots || 3) - busy;
+  let free = (store.state.settings.resumeSlots || Infinity) - busy;
   const started = [];
   for (const id of [...D.left]) {
     if (free <= 0) break;

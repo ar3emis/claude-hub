@@ -13,13 +13,21 @@ const fs = require('fs'), os = require('os'), path = require('path');
 
 const VOICES = [['delia', 'Delia (warm, lively)'], ['hadley', 'Hadley (calm, clear)'], ['zoey', 'Zoey (bright)'], ['everly', 'Everly (soft)'], ['maeve', 'Maeve (British)'], ['lottie', 'Lottie (British, very expressive)']];
 const FOLLOW = 90e3; // so long after "sent to the chat" a further send is not spoken about
-const NOISE = /^\W*((um+|uh+|h?mm+|mhm|ah+|oh|er+|huh)\W*)*$/i;
-const HUSH = /^\W*(stop|stop (it|talking|speaking)|be quiet|quiet|shush|shh+|enough|okay stop|ok stop|never ?mind|cancel( that)?)\W*$/i;
-const ACKS = ['On it.', 'Sure!', 'Okay, one sec.', 'Got it.', 'Yep, doing it now.', 'Alright, let me do that.'], STILL = ['Still on it, hang on.', 'Almost, this one takes a moment.'], FAILED = "Hmm, sorry, that didn't work.", AGAIN = 'Sorry, I got stuck there. Say it again?';
+// \W takes Hindi and Bengali letters for punctuation, so "not a letter" is spelled out.
+const GAP = '[^\\p{L}\\p{M}\\p{N}_]*', whole = (words, many) => new RegExp(`^${GAP}(?:(?:${words})${GAP})${many || ''}$`, 'iu');
+const NOISE = whole('um+|uh+|h?mm+|mhm|ah+|oh|er+|huh|हम्म+|উম+|হুম+', '*');
+const HUSH = whole('stop|stop (?:it|talking|speaking)|be quiet|quiet|shush|shh+|enough|okay stop|ok stop|never ?mind|cancel(?: that)?|स्टॉप|रुको|रुक जाओ|रुकिए|चुप|चुप रहो|बस|बस करो|থামো|থামুন|থাম|চুপ|চুপ করো|ব্যস|স্টপ');
+// What she says by herself, in the language you spoke last.
+const CANNED = {
+  en: { ACKS: ['On it.', 'Sure!', 'Okay, one sec.', 'Got it.', 'Yep, doing it now.', 'Alright, let me do that.'], STILL: ['Still on it, hang on.', 'Almost, this one takes a moment.'], FAILED: "Hmm, sorry, that didn't work.", AGAIN: 'Sorry, I got stuck there. Say it again?', MOMENT: ['One sec.', 'Let me see.', 'Hmm, one moment.'], NOTED: ['Okay, noted.', 'Mhm, got it.', 'Sure, that too.'], NODS: ['Mhm.', 'Okay.', 'Yeah.', 'Right.'], DONE: 'Done.', OKAY: 'Okay.' },
+  hi: { ACKS: ['अभी करती हूँ।', 'ज़रूर!', 'ठीक है, एक सेकंड।', 'समझ गई।'], STILL: ['अभी काम चल रहा है, रुकिए।', 'बस थोड़ा और समय लगेगा।'], FAILED: 'माफ़ कीजिए, यह नहीं हो पाया।', AGAIN: 'माफ़ कीजिए, मैं अटक गई थी। फिर से कहेंगे?', MOMENT: ['एक सेकंड।', 'देखती हूँ।'], NOTED: ['ठीक है, नोट कर लिया।', 'हाँ, वह भी।'], NODS: ['हूँ।', 'अच्छा।', 'हाँ।'], DONE: 'हो गया।', OKAY: 'ठीक है।' },
+  bn: { ACKS: ['এখনই করছি।', 'নিশ্চয়ই!', 'ঠিক আছে, এক সেকেন্ড।', 'বুঝেছি।'], STILL: ['এখনও কাজ চলছে, একটু দাঁড়ান।', 'আর একটু সময় লাগবে।'], FAILED: 'দুঃখিত, এটা হল না।', AGAIN: 'দুঃখিত, আমি আটকে গিয়েছিলাম। আবার বলবেন?', MOMENT: ['এক সেকেন্ড।', 'দেখছি।'], NOTED: ['ঠিক আছে, মনে রাখলাম।', 'হ্যাঁ, ওটাও।'], NODS: ['হুম।', 'আচ্ছা।', 'হ্যাঁ।'], DONE: 'হয়ে গেছে।', OKAY: 'ঠিক আছে।' },
+};
+const langOf = (t) => (/[\u0980-\u09FF]/.test(t) ? 'bn' : /[\u0904-\u0939\u0958-\u0963]/.test(t) ? 'hi' : 'en');
 // Is it for her? Short things ("yes", "hello", "send it") say nothing about whom they are meant for, the user may be on the
 // phone: they count only with her name (2026-12-30). Longer speech is judged by Claude, with what else is known.
 const SMALL = new Set('a ah all alright and are bye bit cool course definitely do doing exactly fine for go going good goodbye got great he hello hey hi hm how i i\'ll i\'m is it it\'s its just know later let maybe me mean mhm morning much my nice night no nope not of oh ok okay perfect please problem really right say see she sorry sounds still sure talk thank thanks that that\'s the then there they think this to today tomorrow too true uh um very wait we welcome well what who why yeah yep yes you you\'re'.split(' '));
-const wordsOf = (t) => String(t || '').toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) || [];
+const wordsOf = (t) => String(t || '').toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'[\p{L}]+)?/gu) || [];
 function near(a, b) { // at most one letter different, more or less
   if (a === b) return true; if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 4) return false;
   let i = 0; while (i < a.length && a[i] === b[i]) i++; let j = 0; while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
@@ -28,7 +36,7 @@ function near(a, b) { // at most one letter different, more or less
 const HAIL = /^(hey|hi|hello|okay|ok|oh|so|yes|yeah|no|and|well|thanks|please)$/;
 // Did the user say her name? Exactly: anywhere. Misheard ("Aris", "a wrist"): only where one calls somebody, at the start or the end.
 function named(text, name) {
-  const w = wordsOf(text), n = wordsOf(name).join(' '); if (!n || !w.length) return false; if (` ${w.join(' ')} `.includes(` ${n} `) || w.includes(n + "'s")) return true;
+  const w = wordsOf(text), n = wordsOf(name).join(' '); if (!n || !w.length) return false; if (n === 'iris' && w.some((x) => /^(आ[इई]रिस|आयरिस|ऐरिस|আইরিস|আইরিশ|আয়রিস)/.test(x))) return true; if (` ${w.join(' ')} `.includes(` ${n} `) || w.includes(n + "'s")) return true;
   let i = 0; while (i < 2 && i < w.length - 1 && HAIL.test(w[i])) i++;
   const like = (x) => near(x, n.replace(/ /g, '')) || (n === 'iris' && /^[aei]{0,2}y?w?r+[aeiouy]+(s|ss|sh|st|th)$/.test(x) && /^[aei]/.test(x));
   return like(w[i]) || (i + 1 < w.length && w[i].length < 3 && like(w[i] + w[i + 1])) || like(w[w.length - 1]);
@@ -39,14 +47,12 @@ const short = (text) => { const w = wordsOf(text); return w.length <= 3 || w.eve
 const EMPTY = new Set('a ah all alright also and are at be been but by can did do does done for from get go going got great had has have hey hmm i i\'ll i\'m i\'ve in is it it\'s its just me my nice now of oh ok okay on one ooh really right so still sure that that\'s the them then there they this to too up was we well will with yeah yep yes you your already again'.split(' '));
 const gist = (t) => new Set(wordsOf(t).filter((x) => !EMPTY.has(x)).map((x) => (/\d/.test(x) || x.length < 6 ? x : x.slice(0, 5))));
 const nothingNew = (text, old) => { const g = gist(text); return wordsOf(text).length >= 4 && g.size >= 2 && old.some((o) => [...g].every((x) => o.has(x))); };
-const OLD = 3 * 60e3, ASKS = /\?|\b(again|repeat|pardon|sorry|louder|(say|said|tell|read|explain)\b.*\bme|what (was|did|is)|(didn't|did not|couldn't|can't|don't) (hear|catch|get|understand))\b/i; // then she may say it again
-const NODS = ['Mhm.', 'Okay.', 'Yeah.', 'Right.'], NOTED = ['Okay, noted.', 'Mhm, got it.', 'Sure, that too.']; // in a long pause of yours, and while her hands are busy
+const OLD = 3 * 60e3, ASKS = /\?|\b(again|repeat|pardon|sorry|louder|(say|said|tell|read|explain)\b.*\bme|what (was|did|is)|(didn't|did not|couldn't|can't|don't) (hear|catch|get|understand))\b|फिर से|दोबारा|क्या कहा|আবার|কী বললে|কি বললে|কী বললেন/i; // then she may say it again
 // For so long after she spoke a short sentence needs no name: it goes on with the talk (2027-01-01: every third "left alone"
 // was a follow-up to her). Claude still decides. A bare "okay" that answers no question needs no reply.
-const TALK = 45e3, BARE = /^\W*((ok|okay|o'?kay|alright|all right|right|thanks|thank you|thank you (so|very) much|nice|great|good|cool|perfect|fine|yeah|yes|yep|i see|bye|you|so|oh|well|and|the)\W*)+$/i;
+const TALK = 45e3, BARE = whole("ok|okay|o'?kay|alright|all right|right|thanks|thank you|thank you (?:so|very) much|nice|great|good|cool|perfect|fine|yeah|yes|yep|i see|bye|you|so|oh|well|and|the|ठीक है|अच्छा|धन्यवाद|शुक्रिया|हाँ|ঠিক আছে|আচ্ছা|ধন্যবাদ|হ্যাঁ", '+');
 // Tools that only look or wait. She can leave them at once when you speak.
 const LOOKS = /^wisp wisp_(wait|eval|screenshot|snapshot|read|tabs)$|^windows-mcp (Wait|Screenshot|Snapshot)$|^pc look$/;
-const MOMENT = ['One sec.', 'Let me see.', 'Hmm, one moment.'];
 const TAG = /\[(laugh|chuckle|sigh)\]/gi, shown = (t) => t.replace(TAG, '').replace(/\s+/g, ' ').trim(); // sounds she makes: heard, not written on the orb
 const KEEP_TOKENS = 90e3; // a longer conversation is started afresh at a quiet moment, with a recap: it stays quick
 const T = { silent: 9000, tool: 120e3, still: 12e3, slow: 3000, stale: 20e3, ping: 5000, dead: 20e3, mic: 10e3 }; // after this long without a sign of life a part counts as stuck
@@ -83,7 +89,7 @@ const spoken = (t) => t.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([
 // Cuts finished sentences off the front of a growing text. all: the text is complete, give the rest too.
 function sentences(buf, all) {
   const out = []; let m;
-  while ((m = /^([\s\S]*?[.!?…]["')\]]?)(\s+)(?=\S)/.exec(buf))) {
+  while ((m = /^([\s\S]*?[.!?…।॥]["')\]]?)(\s+)(?=\S)/.exec(buf))) {
     if (/(^|\s)(Mr|Mrs|Ms|Dr|vs|e\.g|i\.e|No)\.$/i.test(m[1])) { const more = /^[\s\S]*?[.!?…]["')\]]?\s+(?=\S)/.exec(buf.slice(m[0].length)); if (!more) break; out.push(m[0] + more[0]); buf = buf.slice(m[0].length + more[0].length); continue; }
     out.push(m[1]); buf = buf.slice(m[0].length);
   }
@@ -92,7 +98,7 @@ function sentences(buf, all) {
 }
 
 // A long first sentence may be begun at a comma: she starts talking sooner. A short one is spoken in one go, it sounds better.
-function firstPiece(buf) { const m = /^\s*([\s\S]{44,}?[,;:—])\s+(?=\S)/.exec(buf); return m && m[1].length >= 45 && !/[.!?…]\s/.test(m[1]) ? { out: [spoken(m[1])], rest: buf.slice(m[0].length) } : null; }
+function firstPiece(buf) { const m = /^\s*([\s\S]{44,}?[,;:—])\s+(?=\S)/.exec(buf); return m && m[1].length >= 45 && !/[.!?…।॥]\s/.test(m[1]) ? { out: [spoken(m[1])], rest: buf.slice(m[0].length) } : null; }
 
 // link: { hub(message), window(message) }; o: { dir, python, voice (folder of the .py files), env }
 class Engine {
@@ -149,7 +155,7 @@ class Engine {
     if (this.acted ? quiet > T.tool : quiet > (now - this.p.born < 40e3 ? 25e3 : T.silent)) { // Claude does not answer: another process, another account
       const lost = this.acted ? null : this.pending; this.log(`Claude gave no sign for ${Math.round(quiet / 1000)} s${this.acted ? ' in a tool' : ''}: started again`);
       this.avoid.set(this.p.acc, now + 5 * 60e3); this.endBrain(); this.stuck = (this.stuck || 0) + 1;
-      if (lost && this.stuck < 3) this.say2(lost, true); else { this.stuck = 0; this.brain(); if (lost || this.words === 0) this.speak(AGAIN); }
+      if (lost && this.stuck < 3) this.say2(lost, true); else { this.stuck = 0; this.brain(); if (lost || this.words === 0) this.speak(this.canned.AGAIN); }
     }
   }
   // What came in while you two were busy, all at once and marked when it is old.
@@ -180,7 +186,7 @@ class Engine {
     if (m.ev === 'words') { if (this.hearing) this.ui({ you: (this.parts + m.text).slice(-160), live: true }); return; } // what she has understood so far, while you talk
     if (m.ev === 'part') { this.parts += m.text + ' '; return; } // you talk on and on: nothing is answered before you stop
     if (m.ev === 'on') return this.undraft();
-    if (m.ev === 'pause') { if (Date.now() - (this.spokeAt || 0) < 60e3 && !this.playing && !this.queue.length) this.utter(this.pick(NODS)); return; } // a listener's "mhm", only in a talk with her
+    if (m.ev === 'pause') { if (Date.now() - (this.spokeAt || 0) < 60e3 && !this.playing && !this.queue.length) this.utter(this.pick(this.canned.NODS)); return; } // a listener's "mhm", only in a talk with her
     if (m.ev === 'draft') return this.prepare((this.parts + m.text).trim(), m);
     if (m.ev === 'echo') { this.log(`the PC's own sound, not you: ${Math.round(m.share * 100)}% of the words, loudness ${m.loud}, over ${m.secs} s`); if (m.part) return; return this.heard({ ev: 'other', secs: 0 }); }
     if (m.ev === 'other' && m.secs >= 1) { this.voices.push(Date.now()); if (this.voices.length > 30) this.voices.shift(); }
@@ -190,7 +196,7 @@ class Engine {
       const text = (this.parts + m.text).trim(); this.parts = ''; this.hearing = false; clearTimeout(this.deaf);
       if (this.draft != null && this.draft === text && !this.redo) return this.confirm(text, m);
       const order = this.draft === text && this.redo; this.undraft(); if (order) this.told = 'You were stopped before the tool ran, to be sure the user had finished. They have: carry it out now.';
-      this.flush(true); this.hear(text, m); if (order && !/__(sleep|show|hub_send|hub_new)$/.test(order)) { this.utter(this.pick(ACKS)); this.acked = true; }
+      this.flush(true); this.hear(text, m); if (order && !/__(sleep|show|hub_send|hub_new)$/.test(order)) { this.utter(this.pick(this.canned.ACKS)); this.acked = true; }
     }
   }
 
@@ -243,7 +249,7 @@ class Engine {
     this.pending = null; this.thinking = false; this.t0 = 0; this.more = this.kept; this.told = 'The user had not finished: your reply to the last message was not heard. What follows is everything they said, from the start.'; this.ui();
   }
   confirm(text, m) {
-    this.draft = null; this.note('you', text); this.t0 = this.turn || this.later.length ? Date.now() : 0; this.meta = this.about(m); this.ui({ you: text }); this.flush(); if (this.t0) this.slowly(text, m);
+    this.draft = null; this.note('you', text); this.speaks(text); this.t0 = this.turn || this.later.length ? Date.now() : 0; this.meta = this.about(m); this.ui({ you: text }); this.flush(); if (this.t0) this.slowly(text, m);
   }
   // late: you have just said something new. What she wanted to say long before that is not spoken any more; Claude knows it.
   flush(late) {
@@ -262,13 +268,13 @@ class Engine {
       if (this.question && Date.now() - this.talked < 30e3) this.ui({ her: `Say “${this.cfg.name}, …” if that was for me` });
       this.resume(); return this.ui();
     }
-    this.note('you', text);
+    this.note('you', text); this.speaks(text);
     if (HUSH.test(text) && (this.turn || this.playing || this.queue.length || this.more || Date.now() - (this.hushed || 0) < 6000)) { this.hush(); this.more = null; this.t0 = 0; this.interrupt(); this.pending = null; this.thinking = false; this.told = 'The user told you to stop.'; this.log('told to stop'); return this.ui({ you: text }); }
     this.ui({ you: text }); this.ask(text, m); this.muse(m.secs || 0);
   }
   // Written in her chat window: meant for her, also with the microphone off (she then answers in writing only).
   typed(text) {
-    if (!this.cfg.on) return; this.hush(); this.forgetTurn(); this.note('you', text); this.ask(text, { typed: true });
+    if (!this.cfg.on) return; this.hush(); this.forgetTurn(); this.note('you', text); this.speaks(text); this.ask(text, { typed: true });
   }
   ask(text, m) {
     this.t0 = Date.now(); this.acked = false; this.mayRepeat = ASKS.test(text); this.meta = m.typed ? 'typed' : this.about(m); this.sure = !m.typed && m.pc == null && (m.sim == null || m.sim >= 0.42); clearTimeout(this.acking); this.acking = null;
@@ -287,13 +293,16 @@ class Engine {
   // No word after three seconds, and it was surely for her: you hear that she is at it.
   slowly(text, m) {
     clearTimeout(this.slow); if (m.typed || !(named(text, this.cfg.name) || this.inTalk())) return; const at = this.t0;
-    this.slow = setTimeout(() => { if (this.t0 === at && !this.acked && this.draft == null && !this.hearing && !this.held && this.live() && this.mouth && !this.playing && !this.queue.length) { this.acked = true; this.utter(this.pick(MOMENT)); } }, T.slow);
+    this.slow = setTimeout(() => { if (this.t0 === at && !this.acked && this.draft == null && !this.hearing && !this.held && this.live() && this.mouth && !this.playing && !this.queue.length) { this.acked = true; this.utter(this.pick(this.canned.MOMENT)); } }, T.slow);
   }
   // Her hands are busy and you add something: a word that it was heard.
   muse(secs) {
     clearTimeout(this.musing); if (!this.acted || Date.now() - (this.spokeAt || 0) > 40e3 || secs < 1) return;
-    this.musing = setTimeout(() => { if (this.t0 && this.turn && !this.hearing && !this.playing && !this.queue.length) { this.acked = true; this.utter(this.pick(NOTED)); } }, 700);
+    this.musing = setTimeout(() => { if (this.t0 && this.turn && !this.hearing && !this.playing && !this.queue.length) { this.acked = true; this.utter(this.pick(this.canned.NOTED)); } }, 700);
   }
+  get canned() { return CANNED[this.lang] || CANNED.en; }
+  // The language of what you said. Nothing but a few English letters ("ok") says nothing about it.
+  speaks(text) { const l = langOf(text); if (l !== 'en' || wordsOf(text).length > 1) this.lang = l; if (l !== 'en' && this.mouth) this.mouth.send({ warm: 1 }); }
   pick(l) { let i; do i = Math.floor(Math.random() * l.length); while (l.length > 1 && l[i] === this.picked); return (this.picked = l[i]); }
   note(who, text) { if (who === 'her') { this.talked = Date.now(); this.question = /\?\W*$/.test(text); this.asides = []; } const r = { at: Date.now(), who, text }; this.recent.push(r); if (this.recent.length > 60) this.recent.shift(); this.link.hub({ t: 'note', row: r }); }
 
@@ -323,6 +332,8 @@ WORDS THAT MAKE NO SENSE. In long speech a piece is often misheard and comes out
 Short answers and follow-ups ("yes", "which one?", "the second") reach you without your name for a moment after you spoke; answer them like any other sentence to you. A bare "okay" or "thanks" needs no answer: reply -. Later a short word reaches you only with your name. So when you need a yes or no, ask for it that way: "Should I send it? Say '${n}, yes'."
 
 DO WHAT WAS ASKED, now, with your tools. Never say you did something you did not do, and never answer an order with only words when a tool can carry it out. Several things in one sentence are all done.
+
+LANGUAGE. The user speaks English, Hindi or Bengali. Answer in the language of their last words, in that language's own script (देवनागरी, বাংলা), never in Latin letters, and in everyday spoken words, not formal ones; names of apps and technical words may stay English. You speak as a woman ("करती हूँ"). What you hand to a chat with hub_send or hub_new you write in English. The words reach you without punctuation in Hindi and Bengali, and may have small mistakes: go by what was meant.
 
 HOW YOU SPEAK. Your words are spoken aloud by an expressive voice that follows your wording and punctuation, so write the way a warm, quick-witted friend talks, never like a text or an assistant:
 - NEVER say back what the user just said: no repeating, quoting, rephrasing or summing up their words, no "So you want...", "You said...", "Got it, you'd like...". They know what they said and it annoys them. Say only what is new to them. When there is nothing new to say, two words are enough: "Okay." "Will do."
@@ -394,7 +405,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
       } else if (e.type === 'content_block_stop' && this.block) {
         const b = this.block; this.block = null;
         if (b.quiet === false && b.gen === this.gen) { sentences(b.buf, true).out.forEach((x) => this.tellOr(b, x)); let said = shown(spoken(b.all));
-          if (b.kept) { if (named(b.kept.join(' '), this.cfg.name)) b.kept.forEach((x) => this.speak(x)); else { said = said.slice(0, Math.max(0, said.indexOf(shown(b.kept[0])))).trim(); this.log('a question after the work was handed over: not asked'); if (!this.words && !said) { said = 'Okay.'; this.speak(said); } } }
+          if (b.kept) { if (named(b.kept.join(' '), this.cfg.name)) b.kept.forEach((x) => this.speak(x)); else { said = said.slice(0, Math.max(0, said.indexOf(shown(b.kept[0])))).trim(); this.log('a question after the work was handed over: not asked'); if (!this.words && !said) { said = this.canned.OKAY; this.speak(said); } } }
           if (!said) return; if (this.hearing) this.later.push({ note: said, draft: this.draft != null }); else this.note('her', said); }
         else if (b.quiet !== false && b.gen === this.gen && this.t0) { this.log(`not meant for her (${Date.now() - this.t0} ms; ${this.meta})`); this.t0 = 0; this.aside(); const i = this.recent.map((r) => r.who).lastIndexOf('you'); if (i >= 0) this.recent.splice(i, 1); this.link.window({ k: 'skip' }); }
       }
@@ -414,8 +425,8 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
       this.tries = 0; this.error = 'Claude did not answer: ' + String(m.result || m.subtype).slice(0, 160); this.ui(); setTimeout(() => { this.error = ''; this.avoid.clear(); this.brain(); this.ui(); }, 30e3).unref(); return;
     }
     if (!cut && !this.t0) this.mayRepeat = false;
-    if (this.dropped && !cut && !this.words) { if (this.t0) this.speak('Okay.'); } // all of it was said before: one word, and only to an answer you wait for
-    else if (this.acted && !cut && !this.words && !(this.followUp && this.passed)) this.speak(this.bad ? FAILED : 'Done.'); // she worked and forgot to say how it went
+    if (this.dropped && !cut && !this.words) { if (this.t0) this.speak(this.canned.OKAY); } // all of it was said before: one word, and only to an answer you wait for
+    else if (this.acted && !cut && !this.words && !(this.followUp && this.passed)) this.speak(this.bad ? this.canned.FAILED : this.canned.DONE); // she worked and forgot to say how it went
     this.turn = false; this.acted = false; // what was written meanwhile starts a turn of its own: its "init" sets this again
     if (this.passed && !cut) this.toldAt = Date.now();
     if (!cut) { this.tries = 0; this.pending = null; this.t0 = 0; }
@@ -429,7 +440,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     const name = c.name.replace(/^mcp__/, '').replace('__', ' '); this.acted = this.thinking = true; this.job = { name, at: Date.now() };
     // You go on with feedback in pieces: the next piece for a chat goes in without another "on it" and "sent".
     if (/hub_send$/.test(c.name) && Date.now() - (this.toldAt || 0) < FOLLOW) this.followUp = true; if (c.id) this.jobs.set(c.id, this.job); if (this.t0) { this.log(`order understood, first tool after ${Date.now() - this.t0} ms: ${name} (${this.meta})`); this.mineSure(); }
-    this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words && !this.stilled) { this.stilled = true; this.speak(this.pick(STILL), true); } }, T.still); // once per order, however many steps it takes
+    this.ack(c.name); clearTimeout(this.still); this.still = setTimeout(() => { if (this.turn && this.acted && !this.words && !this.stilled) { this.stilled = true; this.speak(this.pick(this.canned.STILL), true); } }, T.still); // once per order, however many steps it takes
     this.ui({ doing: name });
   }
   // After a request went to a chat she has nothing to ask: a question then is held back, and what follows it. Only one that
@@ -438,13 +449,13 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   // Work has begun and nothing was said yet: a word at once, so you know you were heard. The outcome follows.
   ack(tool) {
     if (!this.t0 || this.acking || this.acked || this.followUp || /__(sleep|show|hub_send|hub_new)$/.test(tool)) return; // given to a chat in a moment: "it has it" is the only word about it
-    this.acking = setTimeout(() => { this.acking = null; if (this.t0 && this.turn) this.speak(this.pick(ACKS), true); }, 60);
+    this.acking = setTimeout(() => { this.acking = null; if (this.t0 && this.turn) this.speak(this.pick(this.canned.ACKS), true); }, 60);
   }
 
   // ---------- speaking ----------
   speak(text, small) {
     if (!this.live() || !this.mouth) return;
-    if (!small && !this.bad && text !== AGAIN && !/\?["')\]]*$/.test(text) && this.saidIt(text)) { this.dropped = true; return this.log('said a moment ago: not said again'); }
+    if (!small && !this.bad && text !== this.canned.AGAIN && !/\?["')\]]*$/.test(text) && this.saidIt(text)) { this.dropped = true; return this.log('said a moment ago: not said again'); }
     if (this.hearing || this.held) { if (!small) { this.words++; this.later.push({ at: Date.now(), text, draft: this.draft != null }); } return; } // never while you talk
     if (!small && !this.words++ && !this.t0) this.log(this.acted ? 'outcome spoken' : 'news spoken');
     this.begin(text, small);
@@ -494,7 +505,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
   unheard() { const now = Date.now(); this.spokenOf = this.spokenOf.filter(({ q }) => (q.said ? q.run !== this.voiceOut || !q.run || now - q.run.at > q.from * 1000 + 700 : !this.queue.includes(q))); }
   hush() { if (this.playing || this.queue.length) this.hushed = Date.now(); this.unheard(); this.gen++; this.queue = []; this.playing = false; this.voiceOut = null; clearTimeout(this.musing); if (this.mouth) this.mouth.send({ hush: 1 }); this.link.window({ k: 'hush' }); }
 }
-module.exports = { Engine, Helper, named, short, sentences, firstPiece, spoken, nothingNew, gist, T, VOICES };
+module.exports = { Engine, Helper, named, short, sentences, firstPiece, spoken, nothingNew, gist, langOf, NOISE, HUSH, CANNED, T, VOICES };
 
 // As a process: the Hub on parentPort, the window on the port it hands over.
 if (process.parentPort) {

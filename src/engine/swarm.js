@@ -88,12 +88,11 @@ async function start(o) {
         const a = store.account(k.kid.accountId);
         note(`Finished "${k.t.title}" on ${a ? a.label : '?'}${r && r.ok === false ? ' (with errors)' : ''}.`);
       };
-      const maxPar = Math.max(1, store.state.accounts.filter((a) => a.enabled && a.signedIn).length * (store.state.settings.maxPerAccount || 3));
       await new Promise((resolve) => {
         const inflight = new Set();
         const pump = () => {
           for (const k of kids) {
-            if (k.started || inflight.size >= maxPar) continue;
+            if (k.started) continue;
             const deps = (k.t.depends || []).filter((d) => kids[d] && kids[d] !== k);
             if (deps.some((d) => !kids[d].done)) continue;
             const pr = startTask(k).catch((e) => { k.done = true; note(`"${k.t.title}" failed: ${e.message}`); }).finally(() => { inflight.delete(pr); pump(); });

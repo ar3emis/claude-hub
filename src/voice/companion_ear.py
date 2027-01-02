@@ -410,9 +410,20 @@ def main():
             vad.pop()
         return r
 
+    import companion_lang
+
+    def english(x):
+        return pk.tidy(pk.read(x))
+
+    try:
+        heard = companion_lang.load(os.environ.get("HUB_SPEECH_DIR", ""), english)
+    except Exception as e:  # noqa: BLE001 - English still works
+        say({"error": "Hindi and Bengali are off: " + repr(e)})
+        heard = english
+
     def write(x):
         with reading:
-            return pk.tidy(pk.read(x))
+            return heard(x)
 
     def learn(path):  # from a dictation: the owner pressed the mic button and spoke
         with wave.open(path, "rb") as w:
@@ -442,7 +453,11 @@ def main():
     over = TurnEnd(over) if os.path.exists(over) else None
     if over:
         over(np.zeros(RATE, np.float32))
-    pc = Speakers(lambda x: write(x)) if os.name == "nt" else None
+    def pc_words(x):  # the PC's own sound: compared as before, and it must not change what language the user is taken for
+        with reading:
+            return english(x)
+
+    pc = Speakers(pc_words) if os.name == "nt" else None
     ear = Ear(speech, alike, write, say, front, over=over, pc=pc)
     embed(np.zeros(2 * RATE, np.float32))
     write(np.zeros(3 * RATE, np.float32))

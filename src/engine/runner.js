@@ -312,11 +312,6 @@ class Runner extends EventEmitter {
       if (!clear) return { error: opts.recovery ? 'recovery cancelled' : 'cancelled while waiting for the running copy' };
       if (this.procs.has(sid)) return this.send(sid, prompt, opts); // you wrote meanwhile: it goes into that turn
     }
-    // Only so many chats work at once (Settings > Chats): one that starts by itself waits for a free place.
-    if (this.placeGated(s, opts)) {
-      const w = await this.waitPlace(s, prompt, opts); if (w) return w;
-      if (this.procs.has(sid)) return this.send(sid, prompt, opts); // you wrote meanwhile: it goes into that turn
-    }
     // What the chat shows for this turn: the user's own message as theirs; anything automatic as a note that says who sent it.
     if (opts.parts) for (const pt2 of opts.parts) this.emitEv(sid, { k: 'auto', by: pt2.from, text: pt2.text, at: pt2.at || undefined, qid: opts.qid });
     else if (opts.from) this.emitEv(sid, { k: 'auto', by: opts.from, text: prompt, at: opts.at || undefined, qid: opts.qid });
@@ -1602,46 +1597,6 @@ class Runner extends EventEmitter {
   }
   // Can this chat run a turn on a real account now? Nothing is woken without quota: on 2026-12-16 the Priority chats
   // were started every 4 minutes all evening while every account was at its limit.
-  // Turns that start by themselves wait while less than the floor of RAM is free; what the user sends always starts.
-  ramRoom() { return path.resolve(store.DIR) !== path.resolve(process.env.APPDATA || require('os').homedir(), 'ClaudeHub') || require('os').freemem() / 2 ** 30 >= (+store.state.settings.ramFloorGb || 10); }
-  // How many chats may work at the same time. 0 = no limit. Unset: one per 10 GB of RAM, at least 3. What the user
-  // writes always starts, and so do interrupted turns, role chats and a chat whose turn at Unreal has come; a chat that
-  // only waits for the task it delegated does not count.
-  maxChats() {
-    const v = store.state.settings.maxChats;
-    if (v === 0 || v === '0') return 0;
-    if (+v > 0) return Math.round(+v);
-    if (path.resolve(store.DIR) !== path.resolve(process.env.APPDATA || require('os').homedir(), 'ClaudeHub')) return 0;
-    return Math.max(3, Math.round(require('os').totalmem() / 2 ** 30 / 10));
-  }
-  busyChats() {
-    const br = require('./bridge'); let n = 0;
-    for (const id of this.procs.keys()) if (!(br.isHolding && br.isHolding(id))) n++;
-    for (const [id, at] of this.placeStarting || []) { if (this.procs.has(id) || Date.now() - at > 60e3) this.placeStarting.delete(id); else n++; }
-    return n;
-  }
-  placeFree() { const max = this.maxChats(); return !max || (this.busyChats() < max && !(this.placeQ && this.placeQ.length)); }
-  placeGated(s, opts) {
-    const mine = !opts.auto && !opts.from && !opts.parts && (!opts.by || /^you\b/i.test(opts.by));
-    return !mine && !opts.recovery && !opts.grant && !s.role && !!this.maxChats();
-  }
-  async waitPlace(s, prompt, opts) {
-    this.placeQ = this.placeQ || []; this.placeStarting = this.placeStarting || new Map();
-    const sid = s.id, go = () => { this.placeStarting.set(sid, Date.now()); return null; };
-    if (this.placeFree()) return go();
-    if (this.placeQ.includes(sid)) { this.enqueue(s, prompt, opts); store.save(); this.emit('state'); return { queued: true }; }
-    this.placeQ.push(sid);
-    const leave = () => { const i = this.placeQ.indexOf(sid); if (i >= 0) this.placeQ.splice(i, 1); };
-    const stopped0 = !!s.userStopped, paused0 = !!s.paused;
-    this.emitEv(sid, { k: 'notice', text: `Waiting for a free place: ${this.busyChats()} chats are working and the limit is ${this.maxChats()} (Settings > Chats). It starts by itself.` });
-    for (;;) {
-      await new Promise((r) => setTimeout(r, this.placePollMs || 1500));
-      if (this.quitting || !store.session(sid) || s.archived || (s.userStopped && !stopped0) || (s.paused && !paused0)) { leave(); return { error: 'cancelled while waiting for a free place' }; }
-      if (this.procs.has(sid)) { leave(); return null; }
-      const max = this.maxChats();
-      if (!max || (this.placeQ[0] === sid && this.busyChats() < max)) { leave(); return go(); }
-    }
-  }
   hasRoom(s) { const r = this.routeFor(s, 'continue'); return !!(r && !r.local && !r.blocked && !r.lowHeadroom); }
   // Why and when an idle chat is continued by itself; null when it is not. Checks that find nothing to do come further
   // and further apart (10, 20, 40, 60 min) and stop after five: 820 of 1058 background checks up to 2026-12-17 did nothing.
@@ -1677,8 +1632,7 @@ class Runner extends EventEmitter {
     let started = 0;
     for (const { s, why, day } of due) {
       if (started >= 2) break;                                  // not all at once when quota comes back
-      if (!s.priority && this.procs.size >= 6) break;
-      if (!this.hasRoom(s) || !this.ramRoom() || !this.placeFree()) continue;       // waits for quota and free RAM, then goes on at once
+      if (!this.hasRoom(s)) continue;       // waits for quota, then goes on at once. No limit on how many chats work.
       started++;
       s.autoWakes = [...day, now]; s.autoWoke = true; s.bgPending = false; s.turnEndAt = now; store.save(); // a failed send waits a full interval before the next try
       const prompt = why === 'bg'

@@ -62,7 +62,7 @@ class Companion extends EventEmitter {
     this.problem = !dir || !ears || !python ? 'The voice models are missing. Run "node scripts/hub.js voice" in the source folder, then switch it on again.' : '';
     if (this.problem) { this.emit('cfg', this.cfg); return this.ui(); }
     fs.mkdirSync(path.join(store.DIR, 'companion'), { recursive: true });
-    const o = { dir: store.DIR, python, voice: unpacked('voice'), sample: path.join(store.DIR, 'voice-last.wav'), env: { HUB_COMPANION_DIR: dir, HUB_COMPANION_PROFILE: PROFILE, HUB_PARAKEET_DIR: ears, HUB_COMPANION_EXE: process.execPath, HUB_COMPANION_NAME: this.cfg.name, CLAUDEHUB_DATA: store.DIR } };
+    const o = { dir: store.DIR, python, voice: unpacked('voice'), sample: path.join(store.DIR, 'voice-last.wav'), env: { HUB_COMPANION_DIR: dir, HUB_SPEECH_DIR: path.dirname(dir), HUB_COMPANION_PROFILE: PROFILE, HUB_PARAKEET_DIR: ears, HUB_COMPANION_EXE: process.execPath, HUB_COMPANION_NAME: this.cfg.name, CLAUDEHUB_DATA: store.DIR } };
     const h = this.host = this.spawn(Object.assign({}, process.env, { HUB_COMPANION: JSON.stringify(o) })); this.chats = ''; this.alive = Date.now();
     h.on('message', (m) => { if (this.host === h) this.from(m); });
     h.on('exit', (code) => { if (this.host !== h) return; this.host = null; log(`her process ended (${code})`); this.at.state = 'loading'; this.ui(); this.again = setTimeout(() => { if (this.cfg.on) this.start(); }, 1500); });
