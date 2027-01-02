@@ -49,8 +49,9 @@ const gist = (t) => new Set(wordsOf(t).filter((x) => !EMPTY.has(x)).map((x) => (
 const nothingNew = (text, old) => { const g = gist(text); return wordsOf(text).length >= 4 && g.size >= 2 && old.some((o) => [...g].every((x) => o.has(x))); };
 const OLD = 3 * 60e3, ASKS = /\?|\b(again|repeat|pardon|sorry|louder|(say|said|tell|read|explain)\b.*\bme|what (was|did|is)|(didn't|did not|couldn't|can't|don't) (hear|catch|get|understand))\b|फिर से|दोबारा|क्या कहा|আবার|কী বললে|কি বললে|কী বললেন/i; // then she may say it again
 // For so long after she spoke a short sentence needs no name: it goes on with the talk (2027-01-01: every third "left alone"
-// was a follow-up to her). Claude still decides. A bare "okay" that answers no question needs no reply.
-const TALK = 45e3, BARE = whole("ok|okay|o'?kay|alright|all right|right|thanks|thank you|thank you (?:so|very) much|nice|great|good|cool|perfect|fine|yeah|yes|yep|i see|bye|you|so|oh|well|and|the|ठीक है|अच्छा|धन्यवाद|शुक्रिया|हाँ|ঠিক আছে|আচ্ছা|ধন্যবাদ|হ্যাঁ", '+');
+// was a follow-up to her). A follow-up then always reaches her and is answered, also one or two words (asked
+// 2027-01-02: "show me" got nothing). Only the PC's own sound saying those words is left out.
+const TALK = 90e3; // after she spoke
 // Tools that only look or wait. She can leave them at once when you speak.
 const LOOKS = /^wisp wisp_(wait|eval|screenshot|snapshot|read|tabs)$|^windows-mcp (Wait|Screenshot|Snapshot)$|^pc look$/;
 const TAG = /\[(laugh|chuckle|sigh)\]/gi, shown = (t) => t.replace(TAG, '').replace(/\s+/g, ' ').trim(); // sounds she makes: heard, not written on the orb
@@ -230,13 +231,17 @@ class Engine {
   // Short and without her name: not for her, unless it goes on from a question she is still thinking about.
   // You two are talking: she spoke a moment ago and nothing plays on the PC.
   inTalk() { return Date.now() - Math.max(this.spokeAt || 0, this.playedAt || 0) < TALK; }
-  follows(text, m) { return this.inTalk() && !(m && m.pc != null) && (this.question || !BARE.test(text)); }
+  follows(text, m) {
+    if (!this.inTalk()) return false;
+    const said = wordsOf(text).join(' '), pc = m && m.pc ? ` ${wordsOf(String(m.pc)).join(' ')} ` : '';
+    return !(said && pc.includes(` ${said} `));
+  }
   mayBe(text, m) { return !short(text) || named(text, this.cfg.name) || this.follows(text, m) || !!this.more || !!(this.turn && !this.acted && this.pending); }
   // What else tells whether it was meant for her. Claude decides with it.
   signs(text, m) {
     const now = Date.now(), n = this.cfg.name, ago = (t) => (now - t < 90e3 ? `${Math.max(1, Math.round((now - t) / 1000))} s ago` : ''), l = [named(text, n) ? `they said your name` : 'your name was not said'];
     const talk = this.talked && ago(this.talked); l.push(talk ? `you two last exchanged words ${talk}${this.question ? ', your last words were a question' : ''}` : 'you two were not talking');
-    if (short(text) && !named(text, n) && this.inTalk()) l.push('it is short and came right after you spoke, so it is most likely an answer or a follow-up to you');
+    if (short(text) && !named(text, n) && this.inTalk()) l.push('it is short and came right after you spoke: it is a follow-up to you, answer it, never reply -');
     const as = this.asides.filter((t) => now - t < 120e3).length, v = this.voices.filter((t) => now - t < 60e3).length;
     if (as) l.push(`${as === 1 ? 'something' : as + ' things'} they said in the last two minutes ${as === 1 ? 'was' : 'were'} not for you`);
     if (v) l.push('another voice was heard in the last minute');
@@ -277,6 +282,7 @@ class Engine {
     if (!this.cfg.on) return; this.hush(); this.forgetTurn(); this.note('you', text); this.speaks(text); this.ask(text, { typed: true });
   }
   ask(text, m) {
+    this.owed = !m.typed && short(text) && this.follows(text, m) ? text : null; this.again = null;
     this.t0 = Date.now(); this.mayRepeat = ASKS.test(text); this.meta = m.typed ? 'typed' : this.about(m); this.sure = !m.typed && m.pc == null && (m.sim == null || m.sim >= 0.42); 
     const now = this.turn && !this.acted && this.pending, more = [this.more, now].filter(Boolean).join('\n'); this.more = null; if (now) this.interrupt(); // still only thinking: answer all of it together
     else if (this.canLeave(text, m)) { // she only waits for a page: you come first (2027-01-01: you waited up to 50 s for a word)
@@ -318,7 +324,7 @@ FIRST decide whether it was meant for you. The user may be on the phone, talking
 - When things they said just before were not for you and another voice was heard, they are probably in a conversation: then only your name or an unmistakable order to a PC counts.
 If it is not for you, reply with exactly - and nothing else, and use no tool. When you are not sure, it is also -: never ask whether they meant you, and never ask back about something odd that nobody would ask of you. They will say your name. The recognition makes mistakes: go by what was most likely meant. The user may correct you ("I meant you").
 WORDS THAT MAKE NO SENSE. In long speech a piece is often misheard and comes out as nonsense. NEVER ask about it and never mention it aloud: they cannot know what you heard, and having to explain it again annoys them. Take the likely meaning from the rest and do everything that is clear. In a message to a chat you may add the unclear piece at the end as "[unclear in the speech recognition: ...]", so nothing is lost. Ask only when without the answer nothing useful can be done at all, and then before you act. Once you have done the work or handed it to a chat you ask nothing more: the chat asks by itself when it needs something. When they tell you not to ask, say "Okay." and nothing else.
-Short answers and follow-ups ("yes", "which one?", "the second") reach you without your name for a moment after you spoke; answer them like any other sentence to you. A bare "okay" or "thanks" needs no answer: reply -. Later a short word reaches you only with your name. So when you need a yes or no, ask for it that way: "Should I send it? Say '${n}, yes'."
+Follow-ups ("yes", "show me", "which one?", "thanks") reach you without your name for a while after you spoke. ALWAYS answer them, also one or two words: do what they ask, or say a word or two. Never reply - to one; "show me" means show what you two were just talking about. Later a short word reaches you only with your name. So when you need a yes or no, ask for it that way: "Should I send it? Say '${n}, yes'."
 
 DO WHAT WAS ASKED, now, with your tools. Never say you did something you did not do, and never answer an order with only words when a tool can carry it out. Several things in one sentence are all done.
 
@@ -396,6 +402,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
         if (b.quiet === false && b.gen === this.gen) { sentences(b.buf, true).out.forEach((x) => this.tellOr(b, x)); let said = shown(spoken(b.all));
           if (b.kept) { if (named(b.kept.join(' '), this.cfg.name)) b.kept.forEach((x) => this.speak(x)); else { said = said.slice(0, Math.max(0, said.indexOf(shown(b.kept[0])))).trim(); this.log('a question after the work was handed over: not asked'); if (!this.words && !said) { said = this.canned.OKAY; this.speak(said); } } }
           if (!said) return; if (this.hearing) this.later.push({ note: said, draft: this.draft != null }); else this.note('her', said); }
+        else if (b.quiet !== false && b.gen === this.gen && this.t0 && this.owed) { this.again = this.owed; this.owed = null; this.log(`stayed quiet on a follow-up: asked again (${this.meta})`); }
         else if (b.quiet !== false && b.gen === this.gen && this.t0) { this.log(`not meant for her (${Date.now() - this.t0} ms; ${this.meta})`); this.t0 = 0; this.aside(); const i = this.recent.map((r) => r.who).lastIndexOf('you'); if (i >= 0) this.recent.splice(i, 1); this.link.window({ k: 'skip' }); }
       }
       return;
@@ -417,6 +424,7 @@ CARE. Delete to the recycle bin, never for good. Never end a program, a render o
     if (this.dropped && !cut && !this.words) { if (this.t0) this.speak(this.canned.OKAY); } // all of it was said before: one word, and only to an answer you wait for
     else if (this.acted && !cut && !this.words && !(this.followUp && this.passed)) this.speak(this.bad ? this.canned.FAILED : this.canned.DONE); // she worked and forgot to say how it went
     this.turn = false; this.acted = false; // what was written meanwhile starts a turn of its own: its "init" sets this again
+    if (this.again && !cut) { const q = this.again; this.again = null; this.jobs.clear(); return void this.say2(`[That was a follow-up to you, not to anybody else. Answer it now, in one short sentence or by doing it. Do not reply -.]\nThe user said: ${q}`, true); }
     if (this.passed && !cut) this.toldAt = Date.now();
     if (!cut) { this.tries = 0; this.pending = null; this.t0 = 0; }
     if (!this.pending) this.thinking = false;

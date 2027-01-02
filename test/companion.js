@@ -34,7 +34,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const q = mouth.splice(0); assert.deepStrictEqual(q.map((m) => m.text), ['It is still running, nothing to do yet.', 'Fine']); assert.strictEqual(e.state(), 'speaking');
   assert.strictEqual(q[0].voice, 'delia'); for (const m of q) { e.voiced({ id: m.id, pcm: 'AAAA', rate: 24000 }); e.voiced({ id: m.id, pcm: 'AAAA', rate: 24000 }); assert.strictEqual(e.state(), 'speaking'); e.voiced({ id: m.id, end: 1 }); }
   assert.strictEqual(plays.length, 5, 'four pieces and the end'); assert.strictEqual(win.filter((m) => m.her).length, 2, 'the text shows once per sentence'); e.played(); assert.strictEqual(e.state(), 'listening');
-  rows('idle'); said('Thanks, Iris'); assert.ok(/bbbbbbbb \| Trailer \| - \| idle/.test(sent[1]) && !/Radar/.test(sent[1]), sent[1]); init();
+  rows('idle'); e.spokeAt = e.playedAt = 0; said('Thanks, Iris'); assert.ok(/bbbbbbbb \| Trailer \| - \| idle/.test(sent[1]) && !/Radar/.test(sent[1]), sent[1]); init();
   block('-'); done(); assert.strictEqual(texts().length, 0, 'not meant for her: silent'); assert.strictEqual(e.state(), 'listening'); assert.ok(up.some((m) => m.t === 'log' && /not meant for her/.test(m.line)) && win.some((m) => m.k === 'skip'));
   let n = sent.length; said('Hmm.'); said(''); e.heard({ ev: 'other', secs: 3, sim: 0.1 }); assert.strictEqual(sent.length, n);
 
@@ -107,7 +107,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const x of ['Hello', 'Yes', 'Yes, please.', 'Okay, thank you.', 'Hello, how are you?', 'Send it']) quiet(x);
     assert.ok(up.some((m) => m.t === 'log' && /without her name/.test(m.line)) && !up.some((m) => m.t === 'note'), 'nothing of it is kept');
     let k0 = sent.length; said('Yes, Iris'); assert.strictEqual(sent.length, k0 + 1); assert.ok(/\[Signs: they said your name; you two were not talking; 6 things they said in the last two minutes were not for you\]/.test(sent[k0]), sent[k0]);
-    init(); block('Should I send it?'); done(); texts(); e.queue = []; e.played(); win.length = 0; k0 = sent.length; said('Yes'); assert.strictEqual(sent.length, k0 + 1, 'an answer to her question needs no name'); assert.ok(/short and came right after you spoke/.test(sent[k0])); init(); block('-'); done(); win.length = 0; e.question = true; e.talked = Date.now(); e.spokeAt = e.playedAt = Date.now() - 60e3; quiet('Yes'); assert.ok(win.some((m) => /Say “Iris, …”/.test(m.her || '')), 'shows how to answer her');
+    init(); block('Should I send it?'); done(); texts(); e.queue = []; e.played(); win.length = 0; k0 = sent.length; said('Yes'); assert.strictEqual(sent.length, k0 + 1, 'an answer to her question needs no name'); assert.ok(/short and came right after you spoke/.test(sent[k0])); init(); block('-'); done(); assert.strictEqual(sent.length, k0 + 2, 'silent on a follow-up: asked again'); init(); block('Done.'); done(); texts(); e.queue = []; win.length = 0; e.question = true; e.talked = Date.now(); e.spokeAt = e.playedAt = Date.now() - 120e3; quiet('Yes'); assert.ok(win.some((m) => /Say “Iris, …”/.test(m.her || '')), 'shows how to answer her');
     // longer speech reaches Claude with what else is known; what the PC plays is told
     k0 = sent.length; said('Can you check why the render from last night has stopped', { pc: 'in this video I will show you' }); assert.ok(/your name was not said; you two last exchanged words \d+ s ago, your last words were a question; .*the PC is playing sound that says: "in this video/.test(sent[k0]), sent[k0]); assert.strictEqual(e.sure, false, 'her idea of your voice is not changed while the PC talks');
     init(); block('-'); done(); assert.ok(!e.recent.some((r) => /render from last night/.test(r.text)), 'what was not for her is forgotten');
@@ -127,6 +127,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     // more feedback for a chat she has just confirmed: sent, not talked about again; a failure is still said
     pass('hub_send', OK, 'The trailer chat has it.'); assert.deepStrictEqual(pass('hub_send', OK, 'Sent that too.', true), []); assert.deepStrictEqual(pass('hub_send', OK, 'Okay.', true), []);
     assert.strictEqual(pass('hub_send', '{"error":"no single chat matches that"}', 'That did not go through.', true).length, 1); }
+
+  // a follow-up of one or two words is never lost: it reaches her, and if she stays quiet she is asked again
+  { Object.assign(e, { spokeAt: Date.now(), question: false, queue: [], playing: false, turn: false, pending: null, t0: 0, draft: null, hearing: false, more: null, again: null });
+    assert.ok(e.mayBe('show me', {}) && e.mayBe('Okay.', {}) && e.mayBe('show me', { pc: 'some music' }) && !e.mayBe('show me', { pc: 'now show me the menu' }));
+    const k0 = sent.length; said('show me'); assert.strictEqual(sent.length, k0 + 1); init(); block('-'); done(); assert.strictEqual(sent.length, k0 + 2); assert.ok(/follow-up to you/.test(JSON.stringify(sent[sent.length - 1])));
+    init(); block('Here it is.'); done(); texts(); e.queue = []; e.spokeAt = 0; e.playedAt = 0; }
 
   // ---- nothing is said twice: not by her, not as news from a chat, not after you talked over her; asked to, she says it again
   { const N = (a, ...b) => H.nothingNew(a, b.map(H.gist)); assert.ok(N('The trailer render is finished now.', 'Okay, the render of the trailer finished.')); assert.ok(!N('The trailer render is finished now.', 'The radar render is finished.')); assert.ok(!N('The render is at 60 percent.', 'The render is at 50 percent.')); assert.ok(!N("The render didn't finish.", 'The render did finish.')); assert.ok(!N('Okay.', 'Okay.'));
@@ -149,8 +155,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const use = (name, id, ago) => { ev({ type: 'content_block_start', content_block: { type: 'tool_use', name, id } }); e.jobs.get(id).at -= ago; };
     clean(); said('Iris, how is the trailer going now'); init(); block('It is done.'); done(); texts(); e.queue = []; e.played(); assert.ok(ear.some((m) => m.talk));
     let k0 = sent.length; said('Which one?'); assert.strictEqual(sent.length, k0 + 1, 'a short follow-up needs no name'); init(); block('The second.'); done(); assert.deepStrictEqual(texts(), ['The second.']); e.queue = []; e.played();
-    k0 = sent.length; said('Okay, thank you.'); assert.strictEqual(sent.length, k0, 'a bare thanks needs no answer'); said('Which one?', { pc: 'a video' }); assert.strictEqual(sent.length, k0, 'not while a video talks');
-    e.spokeAt = e.playedAt = Date.now() - 50e3; said('Which one?'); assert.strictEqual(sent.length, k0, 'later it needs her name');
+    k0 = sent.length; said('Which one?', { pc: 'and which one of these' }); assert.strictEqual(sent.length, k0, 'the PC saying those words is not you'); said('Okay, thank you.'); assert.strictEqual(sent.length, k0 + 1, 'a thanks is answered too'); init(); block('Anytime.'); done(); texts(); e.queue = []; e.played(); k0 = sent.length;
+    e.spokeAt = e.playedAt = Date.now() - 120e3; said('Which one?'); assert.strictEqual(sent.length, k0, 'later it needs her name');
     // she waits for a page for a minute: you speak, she leaves it, answers and goes on afterwards
     clean(); said('Iris, ask the page for a long report'); init(); use('mcp__wisp__wisp_wait', 'w1', 20e3); use('mcp__wisp__wisp_eval', 'w2', 20e3); k0 = sent.length; said('And how long will this take you');
     assert.deepStrictEqual(ctl, ['interrupt']); assert.ok(/cut short because the user spoke[\s\S]*how long will this take/.test(sent[k0]), sent[k0]); cut(); assert.ok(e.pending, 'your words are kept'); init(); texts(); block('Two minutes.'); done(); assert.deepStrictEqual(texts(), ['Two minutes.']);
