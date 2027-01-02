@@ -20,6 +20,9 @@ $out.assemble = Need 'assemble'; $out.filmLater = Need 'film'
 $l = Read-Lean $p; $out.kept = @($l.runs).Count
 foreach ($r in $l.runs) { if (-not $r.kind) { $r.at = '2020-01-01T00:00:00' } }; Save-Lean $l
 $out.old = Need 'other'
+$p = 'X:\\None\\Two.uproject'; Add-LeanRun $p 9545 0 $false 10824 'py:visit' | Out-Null; Add-LeanRun $p 16099 0 $false 28132 'py:visit' | Out-Null
+$out.two = Need 'import'; $out.own = Need 'py:visit'
+$p = 'X:\\None\\One.uproject'; Add-LeanRun $p 20000 0 $false 30000 'build' | Out-Null; $out.capped = Need 'import'
 $env:UE_RUN_KIND = ''; $out.k1 = Get-RunKind @('/Game/M', '-game', '-x'); $out.k2 = Get-RunKind @('-ExecCmds=py F:/a/Skin_In.py A'); $out.k3 = Get-RunKind @('-run=Cook'); $out.k4 = Get-RunKind @('-x')
 $env:UE_RUN_KIND = 'Film'; $out.k5 = Get-RunKind @('-game')
 ConvertTo-Json $out -Compress
@@ -27,6 +30,6 @@ ConvertTo-Json $out -Compress
 const r = cp.spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', timeout: 120000 });
 assert.strictEqual(r.status, 0, r.stdout + r.stderr);
 assert.deepStrictEqual(JSON.parse(r.stdout), {
-  empty: '8/0', nokind: '18/23', unseen: '18/23', film: '7/12', assemble: '18/23', filmLater: '5/8', kept: 15, old: '8/8',
+  empty: '8/0', nokind: '18/23', unseen: '18/23', film: '7/12', assemble: '18/23', filmLater: '5/8', kept: 15, old: '8/8', two: '10.3/11.6', own: '16.7/28.5', capped: '12/16',
   k1: '-game', k2: 'py:skin_in', k3: 'run:cook', k4: '', k5: 'film' });
 console.log('RUNKIND OK'); process.exit(0);

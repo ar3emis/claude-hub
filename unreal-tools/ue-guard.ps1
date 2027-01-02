@@ -184,7 +184,7 @@ if (Get-Command Wait-JobRoom -ErrorAction SilentlyContinue) {
   $ram = "$PID-ue-$(Get-Random)"
   # As much as runs of this kind have really used: RAM, and all they reserve (Windows backs that with the page file).
   $need1 = Get-RunNeed $project $kind; $size = $need1.ram; $all = $need1.all
-  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5 $all { Set-Waiting })) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Sized as a run of the kind '$kind' (set UE_RUN_KIND to name it yourself: each kind is sized from its own runs). Call again in a few minutes and do other work meanwhile."; exit 3 }
+  if (-not (Wait-JobRoom $ram $size 0 "Unreal headless $(Split-Path $project -Leaf)" 5 $all { Set-Waiting })) { "BLOCKED (memory): $($script:JobWhy).$(Get-DeadNote) Sized as a run of the kind '$kind'$(if ($need1.guess) { ', a guess from other runs of the project as none of this kind is on record' }) (set UE_RUN_KIND to name it yourself: each kind is sized from its own runs). Call again in a few minutes and do other work meanwhile."; exit 3 }
 }
 $p = Start-Process "$bin\UnrealEditor-Cmd.exe" -ArgumentList $line -PassThru -NoNewWindow
 if ($ram) { Move-JobEntry $ram $p.Id }

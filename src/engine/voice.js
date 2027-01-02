@@ -119,7 +119,12 @@ class Worker extends EventEmitter {
     job.t1 = Date.now(); this.busy = job;
     this.p.stdin.write(JSON.stringify({ id: job.id, wav: job.file, final: job.kind === 'seg' && this.name === 'careful' }) + '\n');
   }
-  unload() { if (this.p && this.idle()) { this.unloading = true; try { this.p.stdin.end(); } catch {} const p = this.p; setTimeout(() => { try { p.kill(); } catch {} }, 1500); } }
+  // force: also one that has been stuck on a job for 2 minutes (it held its memory for good and was never idle).
+  unload(force) {
+    if (force && this.p && this.busy && Date.now() - this.busy.t1 > 120e3) { this.busy = null; this.queue = []; }
+    if (this.p && !this.unloading && this.idle()) { this.unloading = true; try { this.p.stdin.end(); } catch {} const p = this.p; setTimeout(() => { try { p.kill(); } catch {} }, 1500); return true; }
+    return false;
+  }
 }
 
 class Voice extends EventEmitter {
@@ -302,7 +307,10 @@ class Voice extends EventEmitter {
   // they go; the next press of the mic loads them again.
   spare(freeGb) {
     const used = Math.max(...[this.quick, this.careful].map((w) => w.lastDone || w.readyAt || 0));
-    if (freeGb < 10 && !this.recording && used && Date.now() - used > 10 * 60e3 && (this.quick.p || this.careful.p)) { log(`unloaded: only ${freeGb.toFixed(1)} GB of RAM free`); this.unload(); }
+    if (freeGb < 10 && !this.recording && used && Date.now() - used > 10 * 60e3 && (this.quick.p || this.careful.p)) {
+      const done = [this.quick, this.careful].filter((w) => w.unload(true)).map((w) => w.name);
+      if (done.length) log(`unloaded ${done.join(' and ')}: only ${freeGb.toFixed(1)} GB of RAM free`);
+    }
   }
   unload() { if (this.recording) return; this.quick.unload(); this.careful.unload(); }
 }

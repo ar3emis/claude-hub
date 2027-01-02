@@ -48,20 +48,22 @@ function Get-RunKind($extra) {
 # How much a run of this kind needs, in GB (ram; all = with what the page file backs, 0 = not known), from earlier runs of
 # the same kind. One size for every run of a project locked it out for good (2026-12-30): its biggest job did not fit any
 # more, so nothing ran, and that job never left the list. A kind not seen yet goes by the last day's runs without a kind,
-# then by the middle of what is on record.
+# then by the middle of what is on record: the lower middle and never more than 12 GB of RAM and 16 GB in all, because it is
+# a guess. (2027-01-02: with two runs on record the guess was the bigger one, a character build, and a first import
+# could not start, so it never got a size of its own.)
 function Get-RunNeed($project, $kind) {
   $runs = @((Read-Lean $project).runs); $middle = $false
   $use = @(if ($kind) { $runs | Where-Object { $_.kind -eq $kind } })
   if (-not $use.Count) { $use = @($runs | Where-Object { -not $_.kind -and ((Get-Date) - [datetime]$_.at).TotalHours -lt 24 }) }
   if (-not $use.Count) { $use = $runs; $middle = $true }
-  $pick = { param($name, $none)
+  $pick = { param($name, $none, $most)
     $v = @($use | ForEach-Object { $_.$name } | Where-Object { $_ } | Sort-Object)
     if (-not $v.Count) { return $none }
-    $mb = if ($middle) { $v[[math]::Floor($v.Count / 2)] } else { $v[-1] }
+    $mb = if ($middle) { $v[[math]::Floor(($v.Count - 1) / 2)] } else { $v[-1] }
     $gb = [math]::Round($mb / 1024 + 1, 1)
-    if ($middle) { [math]::Max(8, $gb) } else { $gb }
+    if ($middle) { [math]::Min([double]$most, [math]::Max(8.0, [double]$gb)) } else { $gb }
   }
-  @{ ram = (& $pick 'peakMb' 8); all = (& $pick 'commitMb' 0) }
+  @{ ram = (& $pick 'peakMb' 8 12); all = (& $pick 'commitMb' 0 16); guess = $middle }
 }
 # A run that failed naming something that was off gets it back for good on this project.
 function Add-LeanRun($project, $peakMb, $exit, $applied, $commitMb = 0, $kind = '') {
