@@ -52,24 +52,24 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // you go on: that answer is never heard, and Claude gets the whole of it, told that it is one
   hears('me'); hears('draft', 'I finished it, Iris.'); init(); block('Oh nice!'); hears('on'); assert.strictEqual(ctl.length, i0 + 1); cut(); assert.strictEqual(texts().length, 0);
   hears('draft', 'I finished it, Iris. Now open the next one.'); assert.ok(/had not finished[\s\S]*The user said: I finished it, Iris\. Now open the next one\.$/.test(sent[sent.length - 1])); assert.ok(!/I finished it, Iris\.\n/.test(e.pending), 'not twice');
-  // an order: no tool runs before you have stopped, then a word at once and it is done
-  init(); tool('mcp__windows-mcp__App'); assert.ok(!e.acted); assert.strictEqual(ctl.length, i0 + 2); cut(); k = sent.length; hears('said', 'I finished it, Iris. Now open the next one.'); assert.strictEqual(sent.length, k + 1); assert.strictEqual(texts().length, 1, 'acknowledged'); init(); tool('mcp__windows-mcp__App'); assert.ok(e.acted); await wait(120); assert.strictEqual(texts().length, 0, 'only once');
+  // an order: no tool runs before you have stopped, then it is done, with no filler
+  init(); tool('mcp__windows-mcp__App'); assert.ok(!e.acted); assert.strictEqual(ctl.length, i0 + 2); cut(); k = sent.length; hears('said', 'I finished it, Iris. Now open the next one.'); assert.strictEqual(sent.length, k + 1); assert.strictEqual(texts().length, 0, 'no filler before the real answer'); init(); tool('mcp__windows-mcp__App'); assert.ok(e.acted); await wait(120); assert.strictEqual(texts().length, 0, 'only once');
   // you talk while she works: the outcome waits until you have finished
   e.queue = []; hears('me'); block('It is open.'); done(); assert.strictEqual(texts().length, 0); hears('other'); assert.deepStrictEqual(texts(), ['It is open.']); e.queue = [];
   // you go on while she still thinks about the first part: one answer to both. Only a noise: the question stands
   said('Where is the report'); init(); hears('me'); cut(); hears('said', 'the one from Monday'); assert.ok(/Where is the report[\s\S]*the one from Monday/.test(e.pending)); init(); hears('me'); cut(); k = sent.length; hears('said', 'Hmm.'); assert.strictEqual(sent.length, k + 1); assert.ok(/from Monday/.test(sent[k])); init(); block('On your desk.'); done(); assert.deepStrictEqual(texts(), ['On your desk.']); e.queue = [];
   // you talk on and on: nothing is sent before the end, then all of it
   k = sent.length; hears('me'); hears('part', 'First part.'); hears('part', 'Second part.'); assert.strictEqual(sent.length, k); hears('said', 'The end.'); assert.strictEqual(sent.length, k + 1); assert.ok(sent[k].endsWith('The user said: First part. Second part. The end.')); init(); block('Okay.'); done(); texts(); e.queue = [];
-  // a long stop in the middle of a thought: a short "mhm", only in a talk with her
-  hears('me'); hears('pause'); assert.ok(/^(Mhm|Okay|Yeah|Right)\.$/.test(texts()[0])); e.queue = []; e.spokeAt = 0; hears('pause'); assert.strictEqual(texts().length, 0); hears('other');
+  // a long stop in the middle of a thought: nothing is said into it
+  hears('me'); hears('pause'); assert.strictEqual(texts().length, 0); hears('other');
   // dictation or the switch in the middle of a sentence: nothing of it comes later
   hears('me'); hears('draft', 'Tell me a good joke.'); init(); block('Why not.'); e.hub({ t: 'hold', on: true }); e.hub({ t: 'hold', on: false }); done(); assert.ok(!e.hearing && e.draft == null && !e.later.length); assert.strictEqual(texts().length, 0); e.told = ''; e.hushed = 0; ctl.length = 1;
   // you talk: she stops talking, and what was still coming is dropped
   e.speak('Long story'); const m1 = mouth.filter((m) => m.text).pop(); e.voiced({ id: m1.id, pcm: 'AAAA', rate: 24000 }); let h = hushes; e.heard({ ev: 'me', sim: 0.5 }); assert.strictEqual(hushes, h + 1); assert.strictEqual(e.state(), 'hearing');
   said('Tell me more, Iris'); init(); n = sent.length; said('Stop.'); assert.strictEqual(sent.length, n, 'stop needs no answer'); assert.strictEqual(ctl.length, 2); cut(); assert.strictEqual(e.state(), 'listening');
 
-  // work begins without a word: she says at once that she heard you; when she forgets the outcome, it is said
-  texts(); said('Open the calculator, Iris'); init(); tool('mcp__windows-mcp__App'); tool('mcp__windows-mcp__App'); await wait(120); let t = texts(); assert.strictEqual(t.length, 1); assert.ok(/^(On it|Sure|Okay|Got it|Yep|Alright)/.test(t[0])); block('It is open.'); done(); assert.deepStrictEqual(texts(), ['It is open.']);
+  // work begins: no canned "on it", her first words are the real ones; when she forgets the outcome, it is said
+  texts(); said('Open the calculator, Iris'); init(); tool('mcp__windows-mcp__App'); tool('mcp__windows-mcp__App'); await wait(120); let t = texts(); assert.strictEqual(t.length, 0); block('It is open.'); done(); assert.deepStrictEqual(texts(), ['It is open.']);
   said('Close it, Iris'); init(); tool('mcp__windows-mcp__App'); e.reply({ type: 'user', message: { content: [{ type: 'tool_result', content: 'no window', is_error: true }] } }); done(); assert.deepStrictEqual(texts().slice(-1), ["Hmm, sorry, that didn't work."]); assert.ok(up.some((m) => m.t === 'log' && /tool windows-mcp App: .*failed: no window/.test(m.line)));
   assert.ok(!up.some((m) => m.t === 'log' && /calculator|trailer/i.test(m.line)), 'what was said is never logged');
 
@@ -140,9 +140,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     e.say2('[event] the trailer chat works on it'); init(); block('The trailer chat is changing the titles.'); done(); assert.deepStrictEqual(texts(), [], 'old news stays silent');
     // stopped before it sounded: it was not heard, so it may still be said
     clean(); said('Iris, how far along is the trailer now'); init(); block('The trailer needs another hour.'); done(); texts(); e.hush(); assert.deepStrictEqual(talk('Iris, go on with the trailer please', 'The trailer needs another hour.'), ['The trailer needs another hour.']);
-    // a request for a chat: one word about it, not "on it" and then "it has it". Long work: "still on it" once, not at every step
+    // a request for a chat: one word about it, not "on it" and then "it has it". Long work: "still on it" once, not at every step, and nothing canned before it
     clean(); said('Iris, tell the trailer chat to use blue titles'); init(); tool('mcp__hub__hub_send'); await wait(90); assert.deepStrictEqual(texts(), []); block('It has it.'); done(); assert.deepStrictEqual(texts(), ['It has it.']);
-    clean(); const st = H.T.still; H.T.still = 90; said('Iris, look through the whole website for me'); init(); for (let i = 0; i < 3; i++) { tool('mcp__wisp__wisp_read'); await wait(140); } H.T.still = st; assert.strictEqual(texts().length, 2, 'on it, still on it'); block('All fine there.'); done(); clean(); }
+    clean(); const st = H.T.still; H.T.still = 90; said('Iris, look through the whole website for me'); init(); for (let i = 0; i < 3; i++) { tool('mcp__wisp__wisp_read'); await wait(140); } H.T.still = st; assert.strictEqual(texts().length, 1, 'still on it, and no "on it" before'); block('All fine there.'); done(); clean(); }
 
   // ---- follow-ups, and you come before what she waits for
   { const clean = () => { e.hush(); Object.assign(e, { pending: null, turn: false, acted: false, queue: [], playing: false, hearing: false, later: [], news: [], more: null, told: '', t0: 0, toldAt: 0, bad: '', spokenOf: [], question: false }); e.jobs.clear(); clearTimeout(e.acking); clearTimeout(e.slow); e.acking = null; texts(); ctl.length = 0; };
@@ -157,8 +157,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     // real work is not cut off, and somebody else's voice cuts nothing
     clean(); said('Iris, clean up the folder please now'); init(); use('PowerShell', 'w3', 20e3); said('And how long will this take you'); assert.deepStrictEqual(ctl, []); done();
     clean(); said('Iris, ask the page for a long report'); init(); use('mcp__wisp__wisp_wait', 'w4', 20e3); said('And how long will this take you', { sim: 0.1 }); assert.deepStrictEqual(ctl, []); done();
-    // Claude is slow: a word after a while, once
-    clean(); const slow = H.T.slow; H.T.slow = 40; said('Iris, what do you think about the trailer'); await wait(120); assert.strictEqual(texts().length, 1); init(); block('I like it.'); done(); assert.deepStrictEqual(texts(), ['I like it.']); H.T.slow = slow;
+    // Claude is slow: nothing canned is said meanwhile
+    clean(); said('Iris, what do you think about the trailer'); await wait(120); assert.strictEqual(texts().length, 0); init(); block('I like it.'); done(); assert.deepStrictEqual(texts(), ['I like it.']);
     // news while she works comes after the work, together; what she could not say for long is not said after your next words
     clean(); said('Iris, open the folder with the trailer'); init(); tool('PowerShell'); k0 = sent.length; e.hub({ t: 'event', text: '[event] one is done' }); e.hub({ t: 'event', text: '[event] two is done' }); assert.strictEqual(sent.length, k0); block('It is open.'); done(); texts(); e.queue = []; e.news[0].at -= 5 * 60e3; e.tellNews(); assert.strictEqual(sent.length, k0 + 1); assert.ok(/5 minutes ago[\s\S]*one is done[\s\S]*two is done/.test(sent[k0])); init(); block('-'); done();
     clean(); e.hearing = true; e.speak('The old answer is here.'); e.later[0].at -= 30e3; said('Iris, show me something else instead please'); assert.ok(/did not hear this[\s\S]*The old answer/.test(sent[sent.length - 1])); assert.deepStrictEqual(texts(), []); init(); block('Here.'); done(); clean(); }

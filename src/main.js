@@ -1839,6 +1839,7 @@ app.whenReady().then(async () => {
   if (!process.env.CLAUDEHUB_SELFTEST) { manager.start(runner); localBrain.start(runner); }
   if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/nighthold').start(runner); // 06:00: idle chats continue
   if (!process.env.CLAUDEHUB_SELFTEST || process.env.CLAUDEHUB_SELFTEST_SCHED) scheduler.start(runner);
+  if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/jobs').start(runner, (n) => send('hub:notify', n)); // renders and other long work that no chat has to wait for
   slots.startWatch(runner); // live views of chats running elsewhere keep updating
   if (!process.env.CLAUDEHUB_SELFTEST) { try { const n = require('./engine/unrealtools').install(); if (n.length) bootLog('Unreal scripts updated: ' + n.join(', ')); } catch (e) { bootLog('Unreal scripts not updated: ' + e.message); } }
   if (!process.env.CLAUDEHUB_SELFTEST) { slots.startWatchdog(runner); slots.startAutopilot(runner); } // keeps the Unreal queue moving
@@ -1858,7 +1859,7 @@ app.whenReady().then(async () => {
   if (!process.env.CLAUDEHUB_SELFTEST) require('./engine/memwatch').start(() => store.state.settings, (m) => send('hub:mem', m), (n) => send('hub:notify', n)); // free RAM and graphics memory, always shown
   require('./engine/keeper').start(runner); // the GitHub chat
   // Hosted Claude turns outlive a restart; any other running turn would be cut off, so an update waits for it.
-  require('./engine/source').start((n) => send('hub:notify', n), () => require('electron').powerMonitor.getSystemIdleTime() >= 180 && [...runner.procs.values()].every((p) => p && p.meta && p.dir) && !store.state.sessions.some((s) => s.recovering) && !(((slots.raw() || {}).ue || []).length)); // and between Unreal jobs
+  require('./engine/source').start((n) => send('hub:notify', n), () => require('electron').powerMonitor.getSystemIdleTime() >= 180 && [...runner.procs.values()].every((p) => p && p.meta && p.dir) && !store.state.sessions.some((s) => s.recovering)); // renders and Unreal go on: they do not run inside this app
   setTimeout(() => runner.backfillTitles().catch(() => {}), 20000);
 });
 // You clicked the Start menu / desktop icon while it already runs (e.g. started at sign-in): bring that window up.

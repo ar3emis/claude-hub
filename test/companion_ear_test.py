@@ -49,10 +49,10 @@ said, *_ = run([(NO, 1), (ME, 2), (NO, 3)], " and")
 assert len(said) == 1 and 5.1 < said[0][0] < 5.4, said
 said, *_ = run([(NO, 1), (ME, 2), (NO, 0.3), (ME, 1), (NO, 2)])
 assert len(said) == 1 and abs(mine(said[0][1]) - 3) < 0.1, said
-# the voice itself tells: a finished sentence is a draft at once and ends after a second; a pause to think does not end it
+# the voice itself tells: a finished sentence is a draft at once and ends soon after; a pause to think does not end it
 kinds = lambda out: [m["ev"] for _, m in out if m.get("ev") in ("draft", "on", "pause", "said", "part")]  # noqa: E731
 said, out, *_ = run([(NO, 1), (ME, 2), (NO, 3)], over=lambda x: 0.97)
-assert len(said) == 1 and 3.95 < said[0][0] < 4.15 and kinds(out) == ["draft", "said"], (said, kinds(out))
+assert len(said) == 1 and 3.7 < said[0][0] < 3.95 and kinds(out) == ["draft", "said"], (said, kinds(out))
 assert [m for _, m in out if m.get("ev") == "draft"][0]["text"] == said[0][1]["text"] and [a for a, m in out if m.get("ev") == "draft"][0] < 3.3
 # sentences with a breath between them (0.8 s): the draft is taken back, everything arrives as one
 said, out, *_ = run([(NO, 1), (ME, 2), (NO, 0.8), (ME, 2), (NO, 0.8), (ME, 1), (NO, 3)], over=lambda x: 0.97)

@@ -38,7 +38,7 @@ DROP = int(0.6 * RATE)  # silence that ends somebody else's speech
 ENDS, OPEN, PLAIN = int(1.2 * RATE), int(2.2 * RATE), int(1.5 * RATE)  # silence that ends "…done." / "…and" / anything else
 # The same when the voice itself tells (turn_end.py). It is sure at the end of nearly every sentence, also when the next one
 # follows: 0.24 s here cut the user off all the time (2026-12-29).
-SURE, LIKELY, THINKING = int(1.0 * RATE), int(1.5 * RATE), int(3.0 * RATE)
+SURE, LIKELY, THINKING = int(0.8 * RATE), int(1.2 * RATE), int(2.5 * RATE)  # 1.0 / 1.5 / 3.0 felt slow (2027-01-02)
 MORE = int(0.4 * RATE)  # longer still in a long story: more sentences usually follow
 NOD = int(1.3 * RATE)  # a stop in the middle of a thought after which a listener would say "mhm"
 LIVE = int(0.7 * RATE)  # while you talk, what was said so far is read this often
@@ -233,7 +233,7 @@ class Ear:
             text, wait = self.text[1], silence(self.text[1], self.melody, self.voiced)
             if self.quiet >= wait:
                 self.done(self.before + text)
-            elif not self.drafted and text and not self.foreign() and wait <= LIKELY + MORE and ((self.melody or 0) > 0.8 or text.rstrip().endswith("?")):
+            elif not self.drafted and text and not self.foreign() and wait <= LIKELY + MORE and ((self.melody or 0) > 0.5 or text.rstrip().endswith("?")):
                 self.drafted = True
                 self.out(dict(self.about(self.before + text), ev="draft"))
             elif wait >= OPEN and self.quiet >= NOD and self.voiced - self.nodded >= 3 * RATE:

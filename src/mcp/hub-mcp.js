@@ -124,6 +124,24 @@ const STOOLS = [
   { name: 'list_schedules', op: 'list', description: 'List the scheduled tasks (id, title, when, next run, enabled).', inputSchema: { type: 'object', properties: {} } },
   { name: 'cancel_schedule', op: 'cancel', description: 'Remove a scheduled task by id or exact title.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
 ];
+// Background jobs: every chat of its own gets these.
+const JTOOLS = [
+  { name: 'job_start', op: 'start', description: 'Run long work that must not depend on this chat: a render, bake, encode, export or long script. It goes on when your turn ends, when this chat is closed or Claude Hub is reinstalled, and is started again after a crash or a restart of the PC, so make it safe to run twice (skip frames that are already done). You are sent a message when it ends: end your turn instead of waiting. Give ram (GB) and vram (GB) for heavy jobs: it then waits in the PC\'s job queue by itself.', inputSchema: { type: 'object', properties: {
+    title: { type: 'string', description: 'Short name.' }, program: { type: 'string', description: 'Full path or name of the program (not a shell line).' }, args: { type: 'array', items: { type: 'string' } }, cwd: { type: 'string', description: 'Folder to run in.' }, ram: { type: 'number' }, vram: { type: 'number' },
+  }, required: ['program'] } },
+  { name: 'job_list', op: 'list', annotations: { readOnlyHint: true }, description: 'Background jobs and how they stand, with their output files.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'job_stop', op: 'stop', description: 'Stop a background job. Only one of your own, or when the user asks.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+];
+function jcall(op, args) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify({ parent: PARENT, op, args });
+    const req = http.request({ host: '127.0.0.1', port: port(), path: '/job', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      let out = ''; res.on('data', (d) => (out += d)); res.on('end', () => { try { resolve(JSON.parse(out)); } catch { resolve({ error: out || `HTTP ${res.statusCode}` }); } });
+    });
+    req.on('error', (e) => resolve({ error: `Claude Hub is not reachable (${e.message})` }));
+    req.end(body);
+  });
+}
 function scall(op, args) {
   return new Promise((resolve) => {
     const body = JSON.stringify({ parent: PARENT, op, args });
@@ -170,7 +188,11 @@ async function answer(m) {
   const { id, method, params } = m;
   if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'claude-hub', version: '1.0.0' } } });
   if (method === 'tools/call') await hubUp();
-  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE, ...PEERS] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...PEERS] } });
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: ROLE === 'task' ? [IMAGE, ...PEERS] : ROLE === 'manager' ? [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...MTOOLS.map(({ op, ...t }) => t)] : [TOOL, AGENT, AGENT_SEND, IMAGE, ...STOOLS.map(({ op, ...t }) => t), ...JTOOLS.map(({ op, ...t }) => t), ...PEERS] } });
+  if (method === 'tools/call' && params && ROLE !== 'task' && JTOOLS.some((t) => t.name === params.name)) {
+    const r = await jcall(JTOOLS.find((t) => t.name === params.name).op, params.arguments || {});
+    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(r, null, 1) }], isError: !!r.error } });
+  }
   if (method === 'tools/call' && params && STOOLS.some((t) => t.name === params.name)) {
     const a = params.arguments || {}; if (params.name === 'schedule_task' && a.target === 'new_chat') a.target = 'new';
     const r = await scall(STOOLS.find((t) => t.name === params.name).op, a);
